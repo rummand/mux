@@ -4,6 +4,8 @@ import { db, json, now } from "./db.js";
 export interface Tenant {
   id: string; name: string; description: string; color: string; status: "active" | "paused";
   rpm_limit: number; tpm_limit: number; monthly_token_budget: number; monthly_usd_budget: number;
+  /** USD a day on paid models (the Mac's own cost nothing), from local midnight; 0 is none. A hard backstop. */
+  daily_usd_budget: number;
   default_route: string; allowed: string[]; aliases: Record<string, string>; log_bodies: boolean; max_parallel: number; created_at: number;
   /** Which machines its requests may run on: any, own (never a cloud API) or servers (router/border.ts). */
   data_border: "any" | "own" | "servers";
@@ -20,13 +22,13 @@ export const getTenant = (id: string): Tenant | undefined => {
 export function upsertTenant(t: Partial<Tenant> & { id: string }): Tenant {
   const prev = getTenant(t.id);
   const next = {
-    name: t.id, description: "", color: "#6366f1", status: "active", rpm_limit: 0, tpm_limit: 0, monthly_token_budget: 0, monthly_usd_budget: 0,
+    name: t.id, description: "", color: "#6366f1", status: "active", rpm_limit: 0, tpm_limit: 0, monthly_token_budget: 0, monthly_usd_budget: 0, daily_usd_budget: 0,
     default_route: "auto", allowed: [], aliases: {}, log_bodies: false, max_parallel: 0, data_border: "any", created_at: now(), ...prev, ...t,
   } as Tenant;
-  db.prepare(`INSERT INTO tenants(id, name, description, color, status, rpm_limit, tpm_limit, monthly_token_budget, monthly_usd_budget, default_route, allowed, aliases, log_bodies, max_parallel, data_border, created_at)
-    VALUES(@id, @name, @description, @color, @status, @rpm_limit, @tpm_limit, @monthly_token_budget, @monthly_usd_budget, @default_route, @allowed, @aliases, @log_bodies, @max_parallel, @data_border, @created_at)
+  db.prepare(`INSERT INTO tenants(id, name, description, color, status, rpm_limit, tpm_limit, monthly_token_budget, monthly_usd_budget, daily_usd_budget, default_route, allowed, aliases, log_bodies, max_parallel, data_border, created_at)
+    VALUES(@id, @name, @description, @color, @status, @rpm_limit, @tpm_limit, @monthly_token_budget, @monthly_usd_budget, @daily_usd_budget, @default_route, @allowed, @aliases, @log_bodies, @max_parallel, @data_border, @created_at)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, color=excluded.color, status=excluded.status,
-      rpm_limit=excluded.rpm_limit, tpm_limit=excluded.tpm_limit, monthly_token_budget=excluded.monthly_token_budget, monthly_usd_budget=excluded.monthly_usd_budget,
+      rpm_limit=excluded.rpm_limit, tpm_limit=excluded.tpm_limit, monthly_token_budget=excluded.monthly_token_budget, monthly_usd_budget=excluded.monthly_usd_budget, daily_usd_budget=excluded.daily_usd_budget,
       default_route=excluded.default_route, allowed=excluded.allowed, aliases=excluded.aliases, log_bodies=excluded.log_bodies, max_parallel=excluded.max_parallel, data_border=excluded.data_border`)
     .run({ ...next, allowed: JSON.stringify(next.allowed), aliases: JSON.stringify(next.aliases), log_bodies: next.log_bodies ? 1 : 0 });
   return next;

@@ -63,7 +63,7 @@ export interface Route { name: string; description: string; kind: Model["kind"];
 /** GET /routes/intent: Arch-Router on auto routes — how often it decided, where to, how fast, and the words it reads. */
 export interface IntentRouting { model: string | null; asked: number; routed: number; other: number; failed: number; byRoute: Record<string, number>; p50Ms: number | null; p95Ms: number | null; lastError: string | null; routes: { name: string; intent: string; own: boolean }[] }
 export interface Tenant {
-  id: string; name: string; description: string; color: string; status: "active" | "paused"; rpm_limit: number; tpm_limit: number; monthly_token_budget: number; monthly_usd_budget?: number;
+  id: string; name: string; description: string; color: string; status: "active" | "paused"; rpm_limit: number; tpm_limit: number; monthly_token_budget: number; monthly_usd_budget?: number; daily_usd_budget?: number;
   default_route: string; allowed: string[]; aliases: Record<string, string>; log_bodies: boolean; max_parallel: number; created_at: number;
   /** Which machines its requests may run on (server/src/router/border.ts). */
   data_border?: "any" | "own" | "servers";

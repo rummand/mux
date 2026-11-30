@@ -20,6 +20,7 @@ function hit(key: string, limit: number, what: string) {
 }
 
 const monthStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); };
+const dayStart = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
 const spentCache = new Map<string, { at: number; n: number }>();
 function spent(col: "tenant_id" | "key_id", id: string): number {
   const k = `${col}:${id}`;
@@ -30,14 +31,19 @@ function spent(col: "tenant_id" | "key_id", id: string): number {
   return row.n;
 }
 
-let usdCache: { at: number; byTenant: Map<string, number> } | null = null;
-function spentUsd(tenantId: string): number {
-  if (!usdCache || Date.now() - usdCache.at > 30_000) {
-    const rows = db.prepare("SELECT tenant_id, COALESCE(SUM(cost_usd), 0) usd FROM requests WHERE ts >= ? GROUP BY tenant_id").all(monthStart()) as { tenant_id: string; usd: number }[];
-    usdCache = { at: Date.now(), byTenant: new Map(rows.map((r) => [r.tenant_id, r.usd])) };
+const usdCache: Record<"month" | "day", { at: number; since: number; byTenant: Map<string, number> } | null> = { month: null, day: null };
+/** USD a tenant has spent on paid models this month or today (read at most every 30 s, and again when the period turns). */
+function spentUsd(tenantId: string, period: "month" | "day" = "month"): number {
+  const since = period === "month" ? monthStart() : dayStart();
+  const c = usdCache[period];
+  if (!c || c.since !== since || Date.now() - c.at > 30_000) {
+    const rows = db.prepare("SELECT tenant_id, COALESCE(SUM(cost_usd), 0) usd FROM requests WHERE ts >= ? GROUP BY tenant_id").all(since) as { tenant_id: string; usd: number }[];
+    usdCache[period] = { at: Date.now(), since, byTenant: new Map(rows.map((r) => [r.tenant_id, r.usd])) };
   }
-  return usdCache.byTenant.get(tenantId) ?? 0;
+  return usdCache[period]!.byTenant.get(tenantId) ?? 0;
 }
+/** Forget the cached spend, so a budget changed by hand or in a test applies at once. */
+export function resetSpendCache() { usdCache.month = null; usdCache.day = null; spentCache.clear(); }
 
 export function check(tenant: Tenant, key: ApiKey) {
   if (tenant.status !== "active") throw new LimitError(`${tenant.name} is paused in mux`, 3600, "tenant_paused");
@@ -51,6 +57,10 @@ export function check(tenant: Tenant, key: ApiKey) {
     throw new LimitError(`${tenant.name} has used its ${tenant.monthly_token_budget.toLocaleString()} tokens for this month`, 86400, "budget_exceeded");
   if (tenant.monthly_usd_budget && spentUsd(tenant.id) >= tenant.monthly_usd_budget)
     throw new LimitError(`${tenant.name} has spent its $${tenant.monthly_usd_budget} on paid models this month`, 86400, "budget_exceeded");
+  if (tenant.daily_usd_budget && spentUsd(tenant.id, "day") >= tenant.daily_usd_budget) {
+    const opens = dayStart() + 86_400_000;
+    throw new LimitError(`${tenant.name} has spent its $${tenant.daily_usd_budget} a day on paid models; it opens again at midnight`, Math.max(60, Math.ceil((opens - Date.now()) / 1000)), "budget_exceeded");
+  }
   if (key.monthly_token_budget && spent("key_id", key.id) >= key.monthly_token_budget)
     throw new LimitError(`the key ${key.name} has used its ${key.monthly_token_budget.toLocaleString()} tokens for this month`, 86400, "budget_exceeded");
 }
