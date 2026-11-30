@@ -4,20 +4,19 @@
 #   ./deploy/bloom-dev.sh
 # On the Railway gateway (it keeps its own tenants): the tenant `bloom-dev`, apart from Bloom's customer tenant —
 #   no bodies logged; routes interactive, agent and code; default agent; local first (the routes decide, Claude only
-#   where a route lists it); a hard cap on paid models of 400 kr a day and 6,000 kr a month (DKK_PER_USD, default 6.5,
-#   turns them into mux's USD budgets; the Mac's own models cost nothing).
+#   where a route lists it). No budget caps: the owner, 30 November 2026, "bloom can use mux all it wants there are no
+#   limitations" (BLOOM_DEV_DAY_USD / BLOOM_DEV_MONTH_USD set one if that ever changes; 0 is none).
 # A key for it (kept if the one in ~/.mux/bloom-dev.key still works through Railway, else a new one): written to
 #   ~/.mux/bloom-dev.key (mode 600) for bloom's builder host, and set as BLOOM_DEV_MUX_API_KEY on Railway's
 #   bloom-for-business service (which redeploys Bloom). The key is never printed.
-# Then one request through Railway with it, and what each route's models cost per 1,000 tokens.
+# Then one request through Railway with it.
 # Reads ~/.mux/railway.env (MUX_GATEWAY_URL, MUX_GATEWAY_ADMIN_TOKEN); the railway CLI must be logged in.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"
 KEY_FILE="$MUX_HOME/bloom-dev.key"
-DAY_KR=${BLOOM_DEV_DAY_KR:-400}
-MONTH_KR=${BLOOM_DEV_MONTH_KR:-6000}
-DKK_PER_USD=${DKK_PER_USD:-6.5}
+DAY_USD=${BLOOM_DEV_DAY_USD:-0}
+MONTH_USD=${BLOOM_DEV_MONTH_USD:-0}
 MUX_PROJECT=a5bf89be-0ec9-4d3d-afcc-40226c2a86f4
 BLOOM_PROJECT=cdd86140-22a5-488a-ab80-2b986e0b310b
 BLOOM_ENV=3ab0a8a2-0679-4271-80f0-f1b39f9ab99a
@@ -30,17 +29,15 @@ js() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const d=
 fail() { echo "✗ $*"; exit 1; }
 cd "$ROOT"
 
-DAY_USD=$(node -e "console.log(Math.floor($DAY_KR / $DKK_PER_USD * 100) / 100)")
-MONTH_USD=$(node -e "console.log(Math.floor($MONTH_KR / $DKK_PER_USD * 100) / 100)")
 TENANT=$(node -e '
   console.log(JSON.stringify({ name: "Bloom dev (Bloom builds Bloom)", description: "Bloom-dev and its builders (bloom-for-business #165, #174). Not the customer tenant.",
     status: "active", log_bodies: false, default_route: "agent", allowed: ["interactive", "agent", "code"], data_border: "any",
     daily_usd_budget: Number(process.argv[1]), monthly_usd_budget: Number(process.argv[2]) }))' "$DAY_USD" "$MONTH_USD")
 
-echo "── the gateway runs a mux with daily budgets?"
+echo "── the tenant bloom-dev on the gateway"
 gw PUT /tenants/bloom-dev "$TENANT" >/dev/null || fail "saving the tenant bloom-dev on $GW"
 HAS_DAILY=$(gw GET /tenants/bloom-dev | js 'console.log(d.daily_usd_budget === undefined ? "no" : "yes")')
-if [ "$HAS_DAILY" = no ]; then
+if [ "$HAS_DAILY" = no ] && [ "$DAY_USD" != 0 ]; then
   echo "  no: deploying origin/main to Railway's mux first (railway up from a clean worktree)"
   git fetch -q origin main
   WT=$(mktemp -d /tmp/mux-deploy.XXXXXX) && rmdir "$WT"
@@ -50,8 +47,7 @@ if [ "$HAS_DAILY" = no ]; then
   i=0; until [ "$(gw PUT /tenants/bloom-dev "$TENANT" >/dev/null 2>&1 && gw GET /tenants/bloom-dev | js 'console.log(d.daily_usd_budget === undefined ? "no" : "yes")' 2>/dev/null)" = yes ]; do
     i=$((i + 10)); [ $i -lt 900 ] || fail "the gateway still has no daily budgets after 15 minutes"; sleep 10; done
 fi
-gw GET /tenants/bloom-dev | js 'console.log("✓ tenant bloom-dev: routes " + d.allowed.join(", ") + "; default " + d.default_route + "; bodies " + (d.log_bodies ? "LOGGED" : "not logged") + "; cap $" + d.daily_usd_budget + " a day, $" + d.monthly_usd_budget + " a month")'
-echo "  (= $DAY_KR kr and $MONTH_KR kr at $DKK_PER_USD kr per USD; set DKK_PER_USD to the day's rate and run again to adjust)"
+gw GET /tenants/bloom-dev | js 'console.log("✓ tenant bloom-dev: routes " + d.allowed.join(", ") + "; default " + d.default_route + "; bodies " + (d.log_bodies ? "LOGGED" : "not logged") + "; budget " + (d.daily_usd_budget || d.monthly_usd_budget ? "$" + (d.daily_usd_budget || 0) + " a day, $" + (d.monthly_usd_budget || 0) + " a month" : "none"))'
 
 echo "── routes on the gateway"
 gw GET /routes | js 'for (const n of ["interactive","agent","code"]) { const r = d.find((x) => x.name === n); console.log("  " + n + ": " + (r ? (r.candidates.join(" → ") || "every chat model (none listed)") : "MISSING")) }'
@@ -86,16 +82,4 @@ curl -s -m 180 -D /tmp/bloom-dev.h -o /tmp/bloom-dev.json -H "Authorization: Bea
 grep -i -E '^HTTP|^x-mux-(model|route)' /tmp/bloom-dev.h | tr -d '\r' | sed 's/^/  /'
 rm -f /tmp/bloom-dev.h /tmp/bloom-dev.json
 
-echo "── what bloom-dev's routes cost (USD per 1,000 tokens, input / output)"
-gw GET /routes > /tmp/bloom-dev-routes.json
-gw GET /models | node -e '
-  const fs = require("fs"); const routes = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); let s = ""; process.stdin.on("data", (d) => s += d).on("end", () => {
-    const models = JSON.parse(s); const chat = models.filter((m) => m.kind === "chat" && m.enabled);
-    for (const n of ["interactive", "agent", "code"]) {
-      const r = routes.find((x) => x.name === n); const ids = r && r.candidates.length ? r.candidates : chat.map((m) => m.id);
-      console.log("  " + n);
-      for (const id of ids) { const m = models.find((x) => x.id === id); if (m) console.log("    " + id.padEnd(44) + " " + (m.cost_in / 1000).toFixed(4) + " / " + (m.cost_out / 1000).toFixed(4) + (m.cost_in || m.cost_out ? "" : "  (free: our machine)")); }
-    }
-  })' /tmp/bloom-dev-routes.json
-rm -f /tmp/bloom-dev-routes.json
 echo "✓ bloom-dev ready: key in ~/.mux/bloom-dev.key and BLOOM_DEV_MUX_API_KEY on Railway; base URL $GW"
