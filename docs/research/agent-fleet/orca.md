@@ -81,7 +81,7 @@ Permissions. The docs say plainly: "A worktree is an isolated checkout, not a se
 - **`orca serve`** — headless runtime. Flags: `--pairing-address <ip|host>`, `--bind <ip>`, `--port 6768`,
   `--mobile-pairing`, `--allow-public` / `--refuse-public`, `--supervise`, `--recipe-json`. Refuses public client
   addresses by default. Prints a pairing URL; one revocable token per paired client.
-- **`orca serve service install | status | uninstall`** — on macOS writes
+- **`orca serve service install [--port] [--bind] [--pairing-address] [--allow-public|--refuse-public] [--command] [--dry-run]`**, `status`, `uninstall` — runs `orca serve --supervise --no-pairing`; on macOS writes
   `~/Library/LaunchAgents/<label>.plist` and runs `launchctl bootstrap gui/<uid>`; logs to
   `~/Library/Logs/Orca/<label>.log`; crash-loop brake. On Linux a systemd user unit `orca-serve.service`.
 - **`orca pair [--mobile] --address <ip>`** — new pairing without restarting.
@@ -105,7 +105,8 @@ brew install --cask stablyai/orca/orca      # never bare `orca` (that is Plotly'
 orca status --json
 # headless on the Mac Studio, reachable over Tailscale:
 ORCA_SERVE_RUNTIME=orcad orca serve --pairing-address <tailscale-ip>      # foreground test
-orca serve service install --pairing-address <tailscale-ip>               # LaunchAgent (flags: UNVERIFIED which ones it accepts)
+orca serve service install --port 6768 --bind <tailscale-ip> --pairing-address <tailscale-ip>   # LaunchAgent; runs `orca serve --supervise --no-pairing`
+orca pair --address <tailscale-ip>                                        # pairing link (the service never logs one)
 orca account add --agent claude                                           # agent logins live on the server
 ```
 
@@ -134,8 +135,11 @@ Install and log in each agent CLI (`claude`, `codex`, `opencode`…) on the Mac 
 
 Best candidate to *be* the fleet runtime on the Mac Studio, with mux as its model backend:
 
-1. Run Orca as its own LaunchAgent next to `com.mux.server` (`orca serve service install`, orcad runtime), bound to
-   the Tailscale IP; the owner pairs laptop/phone to it.
+1. Run Orca as its own LaunchAgent next to `com.mux.server` (`orca serve service install --bind <tailscale-ip>`), bound to
+   the Tailscale IP; the owner pairs laptop/phone with `orca pair`. The generated plist does not set
+   `ORCA_SERVE_RUNTIME`, so on a packaged Mac app it uses the desktop app's server and needs the owner's GUI session
+   logged in (as mux's own LaunchAgents do); for orcad, add `ORCA_SERVE_RUNTIME=orcad` to the plist by hand (UNVERIFIED
+   that a reinstall keeps it — reinstalling rewrites the unit).
 2. In Settings → Agents, give Claude Code `ANTHROPIC_BASE_URL=http://127.0.0.1:7070`, `ANTHROPIC_AUTH_TOKEN=<a mux
    key for a "fleet" tenant>`, and model names mapped to mux routes (`code`, `agent`…). Give OpenCode/Aider/Goose
    `http://127.0.0.1:7070/v1`. Use mux's per-key RPM/TPM and "max parallel" to cap the fleet.
