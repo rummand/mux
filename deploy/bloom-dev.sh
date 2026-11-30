@@ -3,8 +3,9 @@
 # 30 November 2026: "Task mux to do what you need from that repo, mux can do everything itself"). Safe to run again.
 #   ./deploy/bloom-dev.sh
 # On the Railway gateway (it keeps its own tenants): the tenant `bloom-dev`, apart from Bloom's customer tenant —
-#   no bodies logged; routes interactive, agent and code; default agent; local first (the routes decide, Claude only
-#   where a route lists it). No budget caps: the owner, 30 November 2026, "bloom can use mux all it wants there are no
+#   no bodies logged; routes interactive, agent and code; default agent; the Mac's own models only (data_border own:
+#   never a cloud API or a free tier, even a model named outright; with no local model a request is refused, not sent
+#   out); no rpm or tpm limit; at most MAX_PARALLEL (6) requests in flight, to keep the Mac answering others. No caps: the owner, 30 November 2026, "bloom can use mux all it wants there are no
 #   limitations" (BLOOM_DEV_DAY_USD / BLOOM_DEV_MONTH_USD set one if that ever changes; 0 is none).
 # A key for it (kept if the one in ~/.mux/bloom-dev.key still works through Railway, else a new one): written to
 #   ~/.mux/bloom-dev.key (mode 600) for bloom's builder host, and set as BLOOM_DEV_MUX_API_KEY on Railway's
@@ -17,6 +18,7 @@ MUX_HOME="$HOME/.mux"
 KEY_FILE="$MUX_HOME/bloom-dev.key"
 DAY_USD=${BLOOM_DEV_DAY_USD:-0}
 MONTH_USD=${BLOOM_DEV_MONTH_USD:-0}
+MAX_PARALLEL=${BLOOM_DEV_MAX_PARALLEL:-6}
 MUX_PROJECT=a5bf89be-0ec9-4d3d-afcc-40226c2a86f4
 BLOOM_PROJECT=cdd86140-22a5-488a-ab80-2b986e0b310b
 BLOOM_ENV=3ab0a8a2-0679-4271-80f0-f1b39f9ab99a
@@ -31,8 +33,9 @@ cd "$ROOT"
 
 TENANT=$(node -e '
   console.log(JSON.stringify({ name: "Bloom dev (Bloom builds Bloom)", description: "Bloom-dev and its builders (bloom-for-business #165, #174). Not the customer tenant.",
-    status: "active", log_bodies: false, default_route: "agent", allowed: ["interactive", "agent", "code"], data_border: "any",
-    daily_usd_budget: Number(process.argv[1]), monthly_usd_budget: Number(process.argv[2]) }))' "$DAY_USD" "$MONTH_USD")
+    status: "active", log_bodies: false, default_route: "agent", allowed: ["interactive", "agent", "code"], data_border: "own",
+    rpm_limit: 0, tpm_limit: 0, monthly_token_budget: 0, max_parallel: Number(process.argv[3]),
+    daily_usd_budget: Number(process.argv[1]), monthly_usd_budget: Number(process.argv[2]) }))' "$DAY_USD" "$MONTH_USD" "$MAX_PARALLEL")
 
 echo "── the tenant bloom-dev on the gateway"
 gw PUT /tenants/bloom-dev "$TENANT" >/dev/null || fail "saving the tenant bloom-dev on $GW"
@@ -47,10 +50,23 @@ if [ "$HAS_DAILY" = no ] && [ "$DAY_USD" != 0 ]; then
   i=0; until [ "$(gw PUT /tenants/bloom-dev "$TENANT" >/dev/null 2>&1 && gw GET /tenants/bloom-dev | js 'console.log(d.daily_usd_budget === undefined ? "no" : "yes")' 2>/dev/null)" = yes ]; do
     i=$((i + 10)); [ $i -lt 900 ] || fail "the gateway still has no daily budgets after 15 minutes"; sleep 10; done
 fi
-gw GET /tenants/bloom-dev | js 'console.log("✓ tenant bloom-dev: routes " + d.allowed.join(", ") + "; default " + d.default_route + "; bodies " + (d.log_bodies ? "LOGGED" : "not logged") + "; budget " + (d.daily_usd_budget || d.monthly_usd_budget ? "$" + (d.daily_usd_budget || 0) + " a day, $" + (d.monthly_usd_budget || 0) + " a month" : "none"))'
+gw GET /tenants/bloom-dev | js 'console.log("✓ tenant bloom-dev: routes " + d.allowed.join(", ") + "; default " + d.default_route + "; bodies " + (d.log_bodies ? "LOGGED" : "not logged") + "; data border " + d.data_border + "; in flight at most " + (d.max_parallel || "unlimited") + "; budget " + (d.daily_usd_budget || d.monthly_usd_budget ? "$" + (d.daily_usd_budget || 0) + " a day, $" + (d.monthly_usd_budget || 0) + " a month" : "none"))'
 
 echo "── routes on the gateway"
-gw GET /routes | js 'for (const n of ["interactive","agent","code"]) { const r = d.find((x) => x.name === n); console.log("  " + n + ": " + (r ? (r.candidates.join(" → ") || "every chat model (none listed)") : "MISSING")) }'
+gw GET /models > /tmp/bloom-dev-models.json
+gw GET /routes | node -e '
+  const fs = require("fs"); const models = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); let s = ""; process.stdin.on("data", (d) => s += d).on("end", () => {
+    const routes = JSON.parse(s);
+    const ours = (m) => m && (m.backend === "node" || ["llamacpp", "mlx", "laya"].includes(m.backend));
+    for (const n of ["interactive", "agent", "code"]) {
+      const r = routes.find((x) => x.name === n);
+      if (!r) { console.log("  " + n + ": MISSING on the gateway"); continue; }
+      const ids = r.candidates.length ? r.candidates : models.filter((m) => m.kind === "chat" && m.enabled).map((m) => m.id);
+      const local = ids.filter((id) => ours(models.find((m) => m.id === id)));
+      console.log("  " + n + ": bloom-dev gets " + (local.join(" → ") || "NOTHING (no model of ours on it: its requests are refused)") + (ids.length > local.length ? "   (cloud left out: " + ids.filter((id) => !local.includes(id)).join(", ") + ")" : ""));
+    }
+  })' /tmp/bloom-dev-models.json
+rm -f /tmp/bloom-dev-models.json
 
 echo "── the key"
 works() { [ -s "$KEY_FILE" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $(cat "$KEY_FILE")" "$GW/v1/models")" = 200 ]; }
