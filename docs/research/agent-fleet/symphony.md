@@ -175,7 +175,8 @@ Responses-compatible local endpoint is supplied.
 | **OpenSymphony** — github.com/kumanday/OpenSymphony, crate `opensymphony` | MIT | tag `v3.0.0`; head `eec821a` 2026-11-08 | OpenHands agent-server (WebSocket + REST), local Codex app-server, or any ACP v1 stdio agent | Linear (GraphQL only) | Rust. Hierarchy-aware scheduling (parents wait for sub-issues), multi-repo routing, desktop task-graph dashboard, tree-sitter code graph, "operational knowledge graph" memory. OpenHands path takes an OpenAI-compatible/LiteLLM base URL → can use mux `/v1/chat/completions` directly. Most capable port found. |
 | **symphony-cli** — github.com/broomva/symphony, crate `symphony-cli` | Apache-2.0 (NOTICE: independent, not affiliated with OpenAI) | crates.io 0.1.0 (14 downloads per ecosyste.ms); workspace `0.2.0` in repo; head `7ac6f3c` 2026-07-13 | Any CLI command (`codex.command: "claude --dangerously-skip-permissions"`) — not the app-server protocol | Linear, GitHub, **local Markdown files** | Rust. Markdown tracker means no SaaS at all: a directory of `.md` issues is the board. Small, early, low adoption. |
 
-Others exist (search turns up many "implement Symphony" repos); none checked beyond these two.
+Others exist (search turns up many "implement Symphony" repos); none checked beyond these two. Verbatim READMEs and
+licences of both ports are in `sources/opensymphony/` and `sources/symphony-cli/`.
 
 ## Strengths
 

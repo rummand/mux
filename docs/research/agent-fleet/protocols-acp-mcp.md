@@ -91,12 +91,12 @@ upsert by id), because that is also what a fleet dashboard needs.
 ### What a host (mux) must implement to drive agents over ACP
 
 1. **Process supervisor:** spawn `claude-agent-acp`, `codex-acp`, `gemini --acp`, `opencode acp`, `goose acp`,
-   `qwen --acp` (flag UNVERIFIED) … each in its worktree, optionally under `srt` or inside an Apple `container` VM
+   `qwen --acp` … each in its worktree, optionally under `srt` or inside an Apple `container` VM
    (`container exec -i agent-03 gemini --acp` works as an stdio pipe). Keep env minimal (base URL → mux, a per-agent
    mux key, `x-mux-trace-id` via env if the agent forwards headers).
 2. **JSON-RPC peer** over stdio (the official TypeScript library `@agentclientprotocol/sdk`, also Rust, Python,
-   Kotlin and Java; see `docs/libraries/`). mux's server is TypeScript, so use the TS SDK (package name per
-   `docs/libraries/typescript.mdx`).
+   Kotlin and Java; see `docs/libraries/`). mux's server is TypeScript, so use the TS SDK,
+   `npm install @agentclientprotocol/sdk` (`docs/libraries/typescript.mdx`).
 3. **`session/request_permission` → a human approval queue** on the dashboard (and push to the phone), with policy
    rules that auto-answer (e.g. allow `read` kinds, ask for `execute` outside an allow-list, always ask for network
    fetches to unknown hosts). A timeout answers with reject.
@@ -115,9 +115,9 @@ upsert by id), because that is also what a fleet dashboard needs.
 | Claude Code (Agent SDK) | `npx @agentclientprotocol/claude-agent-acp` (adapter, Apache-2.0, v0.113.0). Supports permission requests, diffs, plans, terminals, client MCP servers, subagent transcripts | repo README @ 0073280 |
 | Codex CLI | `codex-acp` adapter (agentclientprotocol/codex-acp v2.12.1). Codex's own **app-server** (JSON-RPC: `thread/*`, `item/commandExecution/requestApproval`…) is the richer native API used by OpenAI's IDE extension | ACP agents list; codex-rs/app-server/README.md |
 | Gemini CLI | `gemini --acp` (11 hits in source/docs; `--experimental-acp` remains as the older flag) | google-gemini/gemini-cli clone |
-| OpenCode | `opencode acp` | ACP agents list (docs page not re-read: UNVERIFIED flag) |
+| OpenCode | `opencode acp` | anomalyco/opencode source (packages/) |
 | Goose | `goose acp` ("automatically invoked by ACP-compatible clients") | block/goose docs/guides/goose-cli-commands.md |
-| Qwen Code | native ACP (also `acpx` lets other agents delegate to it) | QwenLM/qwen-code README |
+| Qwen Code | `qwen --acp` (older `--experimental-acp`); `acpx` lets other agents delegate to it | QwenLM/qwen-code README |
 | Copilot CLI, Cursor CLI, Kiro, Junie, Cline, OpenHands, Mistral Vibe, Kimi | native | ACP `docs/get-started/agents.mdx` |
 
 ### ACP vs driving terminals (PTYs) vs vendor SDKs
