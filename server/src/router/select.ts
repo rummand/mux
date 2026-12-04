@@ -73,9 +73,7 @@ export function resolve(tenant: Tenant, requested: string | undefined, kind: Kin
   if (pick) return { route: null, model: pick, via: `${named} → ${pick.id}` };
   // Anything else — "gpt-4o", "claude-sonnet-4-5", "" — is the tenant's default for that kind, so a SaaS written for a
   // hosted API works by changing only its base URL and key.
-  const fallback = kind === "embedding" ? "embed" : kind === "rerank" ? "rerank" : kind === "systemone" ? "systemone"
-    : kind === "transcription" ? "transcribe" : kind === "speech" ? "speak" : kind === "image" ? "image" : kind === "video" ? "video" : kind === "video-camera" ? "video-camera" : kind === "video-subject" ? "video-subject"
-    : kind === "depth" ? "depth" : kind === "reconstruct" ? "reconstruct" : kind === "backdrop" ? "backdrop" : kind === "document" ? "convert" : kind === "realtime" ? "realtime" : kind === "face" ? "face" : tenant.default_route || "auto";
+  const fallback = defaultRouteName(kind, tenant);
   const def = getRoute(fallback);
   if (!def) throw new RouteError(`no route ${fallback} for ${asked || "(no model)"}; create it on the Routes page`);
   return { route: def, model: null, via: asked ? `${asked} is not a mux route or model → ${tenant.id}'s default ${def.name}` : `default ${def.name}` };
@@ -144,6 +142,13 @@ export const isRouterModel = (m: Model, router = settings().intentRouterModel) =
   m.id === router || /arch-router/i.test(m.id) || /arch-router/i.test(m.upstream_model ?? "");
 
 /** The models to try, best first, and why. */
+/** The route that stands for a kind: what an unknown name gets, and what stands behind a model named outright. */
+export function defaultRouteName(kind: Kind, tenant: Tenant): string {
+  return kind === "embedding" ? "embed" : kind === "rerank" ? "rerank" : kind === "systemone" ? "systemone"
+    : kind === "transcription" ? "transcribe" : kind === "speech" ? "speak" : kind === "image" ? "image" : kind === "video" ? "video" : kind === "video-camera" ? "video-camera" : kind === "video-subject" ? "video-subject"
+    : kind === "depth" ? "depth" : kind === "reconstruct" ? "reconstruct" : kind === "backdrop" ? "backdrop" : kind === "document" ? "convert" : kind === "realtime" ? "realtime" : kind === "face" ? "face" : tenant.default_route || "auto";
+}
+
 export function decide(tenant: Tenant, requested: string | undefined, kind: Kind, f: Features | null, affinity?: string | null): Decision {
   const { route, model, via } = resolve(tenant, requested, kind);
   const feats = f ?? features({});
@@ -151,8 +156,9 @@ export function decide(tenant: Tenant, requested: string | undefined, kind: Kind
     // A tenant's data border holds even for a model named outright.
     const border = outside(tenant.data_border, model);
     if (border) throw new RouteError(`${model.id} is ${border}`, 403, "data_border");
-    // A model asked for by name is tried first; the tenant's default route stands behind it.
-    const def = getRoute(kind === "chat" ? tenant.default_route || "auto" : kind === "embedding" ? "embed" : kind);
+    // A model asked for by name is tried first; the tenant's default route stands behind it. (Looked up by the kind's
+    // own route name: `transcribe`, not "transcription" — 2026-12-04, the IDE's `whisper` had no backup and answered 503.)
+    const def = getRoute(defaultRouteName(kind, tenant));
     const backups = (def?.candidates ?? []).filter((id) => id !== model.id).map(getModel).filter((m): m is Model => !!m && m.kind === kind && !unfit(m, feats, tenant));
     const rescue = rescueModels(kind, feats, tenant, [model, ...backups]);
     return { route: null, candidates: [model, ...backups, ...rescue], reason: [via, `model ${model.id}`, rescue.length ? `rescue: ${rescue.map((m) => m.id).join(", ")}` : ""].filter(Boolean).join("; "), requested: requested ?? "" };

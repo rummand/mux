@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { readdirSync, statSync, truncateSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync, truncateSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Worker } from "node:worker_threads";
@@ -201,6 +202,72 @@ async function keepPinned() {
   report("pinned", "Pinned models are loaded", !down.length, down.length ? `not loaded: ${down.map((m) => m.id).join(", ")}` : "all pinned models loaded", fixed);
 }
 
+/**
+ * The voice's own services, which launchd runs beside mux (not model servers mux starts): speech to text (whisper),
+ * the Danish voice (piper) and the realtime ear (hear). The owner, 2026-12-04: "This voice connection needs to be up at
+ * all times." Each is asked for its health every tick; two misses in a row and launchd is told to start it again
+ * (`kickstart -k`), or to load it if it is not loaded at all (its plist is there). Whisper is also given a real
+ * compressed clip every few minutes: 2026-12-04 it answered its health check while every webm failed to convert.
+ */
+const VOICE: { label: string; url: string; transcribe?: string }[] = [
+  { label: "com.mux.whisper", url: "http://127.0.0.1:8310/", transcribe: "http://127.0.0.1:8310/v1/audio/transcriptions" },
+  { label: "com.mux.tts", url: "http://127.0.0.1:8311/health" },
+  { label: "com.mux.hear", url: "http://127.0.0.1:8326/health" },
+];
+const voiceFails = new Map<string, number>();
+const launchctl = (...args: string[]) => new Promise<string>((ok, no) => execFile("/bin/launchctl", args, { timeout: 15_000 }, (e, out, err) => e ? no(new Error((err || e.message).trim())) : ok(out)));
+const plistOf = (label: string) => join(homedir(), "Library/LaunchAgents", `${label}.plist`);
+/** A second of tone as webm/opus (made once with ffmpeg): the browser's own format, so the conversion is tried too. */
+let probeClip: Buffer | null | undefined;
+async function clip(): Promise<Buffer | null> {
+  if (probeClip !== undefined) return probeClip;
+  const file = join(config.home, "whisper-work", "probe.webm");
+  if (!existsSync(file)) {
+    await new Promise<void>((ok) => execFile("/opt/homebrew/bin/ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "libopus", file], { timeout: 20_000 }, () => ok()));
+  }
+  probeClip = existsSync(file) ? readFileSync(file) : null;
+  return probeClip;
+}
+async function voiceServices(deep: boolean) {
+  const uid = process.getuid?.() ?? 501;
+  let fixed = 0; const bad: string[] = []; let watched = 0;
+  for (const v of VOICE) {
+    if (!existsSync(plistOf(v.label))) continue; // not installed on this machine
+    watched++;
+    let ok = false; let why = "";
+    try { const r = await fetch(v.url, { signal: AbortSignal.timeout(5000) }); ok = r.status < 500; if (!ok) why = `health ${r.status}`; } catch (e) { why = (e as Error).message; }
+    if (ok && deep && v.transcribe) {
+      const audio = await clip();
+      if (audio) {
+        const form = new FormData();
+        form.append("file", new Blob([new Uint8Array(audio)], { type: "audio/webm" }), "probe.webm");
+        form.append("model", "whisper-1");
+        try { const r = await fetch(v.transcribe, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) }); ok = r.ok; if (!ok) why = `transcribing a webm clip: ${r.status} ${(await r.text()).slice(0, 120)}`; }
+        catch (e) { ok = false; why = `transcribing a webm clip: ${(e as Error).message}`; }
+      }
+    }
+    const n = ok ? 0 : (voiceFails.get(v.label) ?? 0) + 1;
+    voiceFails.set(v.label, n);
+    if (ok) { resolve("voice", v.label, "answers again"); continue; }
+    bad.push(`${v.label} (${why})`);
+    if (n < 2) continue;
+    const i = raise("voice", v.label, "high", `${v.label} is down: ${why}`);
+    const key = `voice:${v.label}`;
+    if (!due(key)) continue;
+    later(key, Math.min(backoff(i.attempts), 2 * 60_000)); // never wait long: the voice must be up
+    if (i.attempts >= 5 && i.status !== "escalated") escalate(i, "five restarts did not bring it back");
+    try {
+      const loaded = await launchctl("print", `gui/${uid}/${v.label}`).then(() => true, () => false);
+      if (loaded) await launchctl("kickstart", "-k", `gui/${uid}/${v.label}`);
+      else await launchctl("bootstrap", `gui/${uid}`, plistOf(v.label));
+      act(i, "healer", `${loaded ? "restarted" : "loaded"} ${v.label}`, true, why);
+      voiceFails.set(v.label, 0);
+      fixed++;
+    } catch (e) { act(i, "healer", `restart ${v.label}`, false, (e as Error).message); }
+  }
+  report("voice", "Voice services answer (whisper, piper, hear)", !bad.length, bad.length ? `down: ${bad.join("; ")}` : `${watched} up${deep ? ", whisper transcribed a webm clip" : ""}`, fixed);
+}
+
 /** A burst of 5xx answers from one model: restart it if it is ours; tell the doctor if it goes on. */
 async function errorSpikes() {
   const rows = db.prepare(`SELECT model_id, COUNT(*) n, SUM(CASE WHEN status >= 500 THEN 1 ELSE 0 END) e, MAX(error) err FROM requests WHERE ts >= ? AND model_id IS NOT NULL AND COALESCE(error_type, '') != 'node_resting' GROUP BY model_id`)
@@ -378,6 +445,7 @@ export async function tick() {
       await safely("models", probeModels);
       await safely("pinned", keepPinned);
       await safely("memory", memory);
+      await safely("voice", () => voiceServices(n % 9 === 0));
       if (n % 6 === 0) await safely("orphans", reapOrphans);
       if (n % 15 === 0) await safely("disk", disk);
     }
