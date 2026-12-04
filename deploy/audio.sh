@@ -27,6 +27,7 @@ for f in "$VOICE.onnx" "$VOICE.onnx.json"; do
 done
 
 agent() { # label, log name, program args (as <string> elements)
+  mkdir -p "$MUX_HOME/work"
   cat > "$AGENTS/$1.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -36,6 +37,8 @@ agent() { # label, log name, program args (as <string> elements)
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
+  <!-- whisper-server --convert writes its temporary WAV into the working folder; launchd's default is / (read-only). -->
+  <key>WorkingDirectory</key><string>$MUX_HOME/work</string>
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>$MUX_HOME/logs/$2.log</string>
   <key>StandardErrorPath</key><string>$MUX_HOME/logs/$2.log</string>
