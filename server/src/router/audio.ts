@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { Kind, Model } from "../models.js";
 import { acquire, ModelUnavailable, release } from "../runtime/manager.js";
 import { MuxError } from "./errors.js";
@@ -31,6 +33,36 @@ export function formField(body: Buffer, contentType: string, name: string): stri
     return Buffer.from(part.slice(end + 4).replace(/\r\n$/, ""), "latin1").toString("utf8").trim() || undefined;
   }
   return undefined;
+}
+
+/**
+ * The upload's audio as 16 kHz mono WAV, when it came as something else (a browser's webm/opus) and this machine has
+ * ffmpeg: whisper converts on its own, but the speech service behind whisper-turbo and roest-v3 reads WAV only, so a
+ * dictation fell through to models that could not read it (2026-12-04, the IDE: 503). The form is rebuilt with the
+ * file part replaced; anything unexpected (no file part, ffmpeg missing or failing) leaves the body as it came.
+ */
+const FFMPEG = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find((p) => existsSync(p));
+export async function asWav(body: Buffer, contentType: string): Promise<Buffer> {
+  const boundary = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
+  if (!boundary || !FFMPEG) return body;
+  const sep = `--${boundary[1] ?? boundary[2]}`;
+  const text = body.toString("latin1");
+  const head = /\r\nContent-Disposition: form-data; name="file"[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n/i.exec(`\r\n${text}`);
+  if (!head) return body;
+  const start = head.index - 2 + head[0].length;
+  const end = text.indexOf(`\r\n${sep}`, start);
+  if (start < 0 || end < 0) return body;
+  const audio = body.subarray(start, end);
+  if (audio.subarray(0, 4).toString("latin1") === "RIFF") return body;
+  const wav = await new Promise<Buffer | null>((done) => {
+    const p = execFile(FFMPEG, ["-loglevel", "error", "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024, timeout: 60_000 }, (e, out) => done(e || !out.length ? null : out));
+    p.stdin?.on("error", () => undefined);
+    p.stdin?.end(audio);
+  });
+  if (!wav) return body;
+  const partStart = Math.max(0, head.index - 2);
+  const newHead = Buffer.from(`${text.slice(partStart, start).replace(/filename="[^"]*"/i, 'filename="audio.wav"').replace(/Content-Type:[^\r\n]*/i, "Content-Type: audio/wav")}`, "latin1");
+  return Buffer.concat([body.subarray(0, partStart), newHead, wav, body.subarray(end)]);
 }
 
 /** The multipart body with a form field set (the `model` an upstream knows its model by); added when missing. */
@@ -112,6 +144,7 @@ async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, 
     if (candidates !== d.candidates) ctx.reason = `${d.reason}; voice ${String(voice).slice(0, 60)} → ${candidates.map((m) => m.id).join(", ") || "none"}`;
   }
   let last = "";
+  if (kind === "transcription" && !isJson) body = await asWav(body, contentType);
   for (const [i, m] of (ctx.noFallback ? candidates.slice(0, 1) : candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
     let up;

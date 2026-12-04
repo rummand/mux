@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byVoice, formField, voicesOf } from "../src/router/audio.js";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { asWav, byVoice, formField, voicesOf } from "../src/router/audio.js";
 
 test("the model of a transcription is read from the form, as OpenAI's clients send it", () => {
   const b = "----x1";
@@ -31,4 +35,25 @@ test("a voice asked for by name goes to the model that has it; models listing ot
   assert.equal(byVoice(route, ""), route);
   assert.deepEqual(voicesOf(other), null);
   assert.deepEqual(voicesOf({ caps: { voices: ["a", 3] } as never }), ["a"]);
+});
+
+test("a webm upload becomes 16 kHz WAV for the speech models, the other fields kept; a WAV is left as it came", { skip: !["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].some((p) => existsSync(p)) }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "mux-wav-"));
+  const webm = join(dir, "a.webm");
+  execFileSync(["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find((p) => existsSync(p))!, ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", "-c:a", "libopus", webm]);
+  const b = "----x2";
+  const ct = `multipart/form-data; boundary=${b}`;
+  const form = (file: Buffer, name: string, type: string) => Buffer.concat([
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper\r\n`),
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${type}\r\n\r\n`), file,
+    Buffer.from(`\r\n--${b}\r\nContent-Disposition: form-data; name="language"\r\n\r\nda\r\n--${b}--\r\n`),
+  ]);
+  const out = await asWav(form(readFileSync(webm), "a.webm", "audio/webm"), ct);
+  const text = out.toString("latin1");
+  assert.match(text, /filename="audio\.wav"\r\nContent-Type: audio\/wav\r\n\r\nRIFF/);
+  assert.equal(formField(out, ct, "model"), "whisper");
+  assert.equal(formField(out, ct, "language"), "da");
+  assert.ok(text.endsWith(`\r\n--${b}--\r\n`));
+  const wav = form(Buffer.from("RIFF....WAVE"), "b.wav", "audio/wav");
+  assert.equal(await asWav(wav, ct), wav);
 });
