@@ -39,6 +39,9 @@ export interface SessionStart {
   /** Opt-in: Bloom's talking face (docs/face.md). true, or {size (256–512 px), fps (10–30), format "jpeg"|"webp"}:
    *  mux then sends face.frame events, speaking frames in step with response.audio.delta. Off by default. */
   face?: boolean | FaceOptions;
+  /** A duplex trial's own knobs, passed to its wrapper as they are (MiniCPM-o: {prompt: "instructions"|"prefix"|
+   *  "prefix+instructions", ref_audio: "default"|"none"|"/path.wav", config: {…}}; docs/minicpm-o.md). */
+  engine_options?: Record<string, unknown>;
 }
 
 export type ClientEvent =
@@ -76,6 +79,7 @@ export function parseClient(raw: string): ClientEvent {
       for (const k of ["model", "llm", "voice", "instructions", "user"]) if (e[k] !== undefined && !isStr(e[k])) throw new ProtocolError("invalid_event", `session.start ${k} must be a string`);
       if (e.tools !== undefined && !Array.isArray(e.tools)) throw new ProtocolError("invalid_event", "session.start tools must be an array of OpenAI chat tools");
       if (e.messages !== undefined && !Array.isArray(e.messages)) throw new ProtocolError("invalid_event", "session.start messages must be an array of chat messages");
+      if (e.engine_options !== undefined && (!e.engine_options || typeof e.engine_options !== "object" || Array.isArray(e.engine_options))) throw new ProtocolError("invalid_event", "session.start engine_options must be an object");
       if (e.face !== undefined && typeof e.face !== "boolean") {
         const f = e.face as Record<string, unknown> | null;
         if (!f || typeof f !== "object" || Array.isArray(f)) throw new ProtocolError("invalid_event", "session.start face must be true, false or {size, fps, format}");

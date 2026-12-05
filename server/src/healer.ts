@@ -209,10 +209,15 @@ async function keepPinned() {
  * (`kickstart -k`), or to load it if it is not loaded at all (its plist is there). Whisper is also given a real
  * compressed clip every few minutes: 2026-12-04 it answered its health check while every webm failed to convert.
  */
-const VOICE: { label: string; url: string; transcribe?: string }[] = [
+export const VOICE: { label: string; url: string; transcribe?: string; model?: string }[] = [
   { label: "com.mux.whisper", url: "http://127.0.0.1:8310/", transcribe: "http://127.0.0.1:8310/v1/audio/transcriptions" },
   { label: "com.mux.tts", url: "http://127.0.0.1:8311/health" },
   { label: "com.mux.hear", url: "http://127.0.0.1:8326/health" },
+  // The duplex trials (owner, 2026-12-05: "secure that MUX have all these models installed so we can make them work").
+  // Their wrappers answer /health at once and load the model on the first session; Haru's exits after 15 idle
+  // minutes and launchd starts it again, so a single miss is normal. Left alone while their model is disabled in mux.
+  { label: "com.mux.haru", url: "http://127.0.0.1:8327/health", model: "haru-4b" },
+  { label: "com.mux.minicpm-o", url: "http://127.0.0.1:8322/health", model: "minicpm-o-4.5" },
 ];
 const voiceFails = new Map<string, number>();
 const launchctl = (...args: string[]) => new Promise<string>((ok, no) => execFile("/bin/launchctl", args, { timeout: 15_000 }, (e, out, err) => e ? no(new Error((err || e.message).trim())) : ok(out)));
@@ -233,6 +238,7 @@ async function voiceServices(deep: boolean) {
   let fixed = 0; const bad: string[] = []; let watched = 0;
   for (const v of VOICE) {
     if (!existsSync(plistOf(v.label))) continue; // not installed on this machine
+    if (v.model && getModel(v.model)?.enabled === false) { resolve("voice", v.label, `${v.model} is disabled in mux`); continue; }
     watched++;
     let ok = false; let why = "";
     try { const r = await fetch(v.url, { signal: AbortSignal.timeout(5000) }); ok = r.status < 500; if (!ok) why = `health ${r.status}`; } catch (e) { why = (e as Error).message; }
@@ -265,7 +271,7 @@ async function voiceServices(deep: boolean) {
       fixed++;
     } catch (e) { act(i, "healer", `restart ${v.label}`, false, (e as Error).message); }
   }
-  report("voice", "Voice services answer (whisper, piper, hear)", !bad.length, bad.length ? `down: ${bad.join("; ")}` : `${watched} up${deep ? ", whisper transcribed a webm clip" : ""}`, fixed);
+  report("voice", "Voice services answer (whisper, piper, hear, haru, minicpm-o)", !bad.length, bad.length ? `down: ${bad.join("; ")}` : `${watched} up${deep ? ", whisper transcribed a webm clip" : ""}`, fixed);
 }
 
 /** A burst of 5xx answers from one model: restart it if it is ours; tell the doctor if it goes on. */

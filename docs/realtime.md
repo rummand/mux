@@ -65,7 +65,7 @@ Speech comes back as pcm16 at the rate in each `response.audio.delta` (24 kHz fo
 
 | Event | Fields | |
 | --- | --- | --- |
-| `session.start` | `model?` (`"cascade"` default, `"haru-4b"`, `"minicpm-o-4.5"`, `"realtime"`, or a chat model = the LLM), `llm?` (chat route or model; default the tenant's default route), `voice?` (`af_heart`), `instructions?`, `tools?` (OpenAI chat tools), `tool_choice?`, `messages?` (the conversation so far, no system message), `auto_response?` (default true), `barge_in?` (default true), `user?`, `input_audio_format?` (`"pcm16"` only), `turn_silence_ms?` (300–3000), `hearing?` (`auto` · `energy` · `sidecar`), `face?` (`true`, or `{size 256–512, fps 10–30, format "jpeg"\|"webp"}`: Bloom's talking face, [`face.md`](face.md); off by default) | First, once |
+| `session.start` | `model?` (`"cascade"` default, `"haru-4b"`, `"minicpm-o-4.5"`, `"realtime"`, or a chat model = the LLM), `llm?` (chat route or model; default the tenant's default route), `voice?` (`af_heart`), `instructions?`, `tools?` (OpenAI chat tools), `tool_choice?`, `messages?` (the conversation so far, no system message), `auto_response?` (default true), `barge_in?` (default true), `user?`, `input_audio_format?` (`"pcm16"` only), `turn_silence_ms?` (300–3000), `hearing?` (`auto` · `energy` · `sidecar`), `face?` (`true`, or `{size 256–512, fps 10–30, format "jpeg"\|"webp"}`: Bloom's talking face, [`face.md`](face.md); off by default), `engine_options?` (a duplex trial's own knobs, passed to its wrapper: MiniCPM-o's `{prompt, ref_audio, config}`, [`minicpm-o.md`](minicpm-o.md)) | First, once |
 | binary frame / `input.audio` | pcm16 16 kHz / `{audio: base64}` | The microphone |
 | `input.text` | `text` | Typing mid-call: a user turn (interrupts Bloom if it is speaking) |
 | `response.create` | `messages?` (replaces the history: Bloom's masked conversation), `instructions?`, `say?` (speak this sentence, no LLM) | Ask for an answer now; with `auto_response: false` this is how every answer starts |
@@ -78,7 +78,7 @@ Speech comes back as pcm16 at the rate in each `response.audio.delta` (24 kHz fo
 
 | Event | Fields |
 | --- | --- |
-| `session.created` | `session_id`, `protocol`, `engine`, `llm`, `voice`, `hearing`, `auto_response`, `barge_in`, `input_audio {format, sample_rate, channels, frame_ms, binary_frames}`, `output_audio {format, sample_rate (null until the first sentence for the cascade), channels}`, `face` (`"starting"` when asked for and this mux has one, else null) |
+| `session.created` | `session_id`, `protocol`, `engine`, `llm`, `voice`, `hearing`, `auto_response`, `barge_in`, `input_audio {format, sample_rate, channels, frame_ms, binary_frames}`, `output_audio {format, sample_rate (null until the first sentence for the cascade), channels}`, `face` (`"starting"` when asked for and this mux has one, else null), `models` (the voice models, as `GET /v1/realtime/models` lists them: below) |
 | `vad.start` / `vad.end` | `at_ms` on the session's input clock (ms of audio received) |
 | `turn.end` | `at_ms` (the end of the last voiced audio), `confidence` (Smart Turn's probability; 0.5 for a silence) |
 | `transcript.partial` / `transcript.final` | `text` (+ `turn` on final) |
@@ -91,8 +91,34 @@ Speech comes back as pcm16 at the rate in each `response.audio.delta` (24 kHz fo
 | `face.ready` | `fps`, `width`, `height`, `format`, `identity`, `model`: the face's frames begin ([`face.md`](face.md)) |
 | `face.frame` | `response_id` (null for idle and listening), `index`, `pts_ms` (speaking: on that response's audio clock, the ms of its `response.audio.delta` before the frame's moment; else ms since session.start), `mode` (`idle` · `listening` · `speaking`), `format`, `image` (base64) |
 | `face.metrics` | per response, after its `response.done`: `status`, `frames`, `audio_ms`, `first_frame_ms` (first audio sent → first frame sent), `fps` (frames per second of audio), `lag_p50_ms`, `lag_max_ms` (a frame's send time minus its audio's), `lead_ms` |
-| `error` | `code`, `message`: the session goes on (a fatal one is followed by `session.ended`); `face_unavailable`, `face_unsupported` (a duplex engine) and `face_error` never end it |
-| `session.ended` | `reason`, `seconds`, `turns`, `usage`, `input_ms`, `output_ms`, `face_frames` (when the face was asked for) |
+| `error` | `code`, `message`, `model`, `why`, `hint` (+ `legacy_code`, and for `model_silent` `turn` and `did`): see *Errors* below. The session goes on (a fatal one is followed by `session.ended`); `face_unavailable`, `face_unsupported` (a duplex engine) and `face_error` never end it |
+| `session.ended` | `reason`, `seconds`, `turns`, `usage`, `input_ms`, `output_ms`, `face_frames` (when the face was asked for), `silent_turns` (a duplex session: turns reported `model_silent`) |
+
+### Errors (2026-12-05)
+
+Every failure is `{type:"error", code, message, model, why, hint}`, so Bloom can say in words why a model could not
+answer (owner, 2026-12-05: *"we also get some valuable feedback from the MUX when these models are not able to
+answer"*). `model` is the model it concerns (the duplex engine, the cascade's LLM, or `"cascade"`; null for the
+gateway's own); `why` is the reason in a sentence; `hint` is what to do, naming the fallback `"cascade"` where there is
+one; `message` is the sentence sent before 2026-12-05, unchanged.
+
+| `code` | When | Ends the session |
+| --- | --- | --- |
+| `model_not_installed` | the named duplex model is not on this mux (or no model is on its route) | yes |
+| `model_not_running` | its server is not running (its port refuses the connection), or it is disabled in mux | yes |
+| `model_unreachable` | its server answered but would not take the session (in another conversation; an error), went away mid-session, or the gateway cannot reach the Mac | yes |
+| `model_timeout` | it did not get ready in time (180 s: a first session loads the model) | yes |
+| `model_silent` | a duplex turn ended and no voice came back within `settings.realtimeSilentMs` (8 s); `turn`, and `did`: what the model did that turn, as its wrapper counts it (MiniCPM-o `{listen, speak, speak_audio, audio_chunks}`, Haru `{frames, voiced}`), also in `why` ("chose LISTEN 9 times and SPEAK 0 times") | no |
+| `llm_unavailable` | the cascade's LLM cannot be had (no such route or model, not allowed, every model failed or busy; through Railway: none on the Mac) | no (the turn fails) |
+| `tools_unsupported` | a duplex model was given tools: it goes on without them | no |
+| `face_unsupported` | a duplex model was asked for the face: it goes on with voice alone | no |
+
+Codes that replaced older ones carry the old one as `legacy_code`, for tenants that matched on it:
+`engine_unavailable` → `model_not_installed` · `model_not_running` · `model_unreachable` · `model_timeout`;
+`engine_closed` → `model_unreachable`; `response_failed` → `llm_unavailable` (when the LLM could not be had; a
+failure mid-answer stays `response_failed`); the gateway's `realtime_unavailable` and `upstream_error` →
+`model_unreachable`. The other codes (`invalid_json`, `transcription_failed`, `speech_failed`, `face_unavailable`, …)
+are as before, now with `model`, `why` and `hint` too.
 
 The deck's draft names map to these: `audio.append` → binary frame / `input.audio`; `text.send` → `input.text`;
 `vad {speaking}` → `vad.start` / `vad.end`; `turn.end` = `turn.end`; `text.delta` / `audio.delta` →
@@ -158,6 +184,38 @@ turns, tokens, input and output audio ms, engine, LLM, hearing, node, why it end
 gateway writes a `realtime.turn` row per `response.done` with its tokens to bloom's tenant (budgets and spend there),
 and its own `realtime_sessions` row with the node's name.
 
+## Which voice models: `GET /v1/realtime/models`
+
+With a key of a tenant in `settings.realtimeTenants` (the same key as the socket), on the Mac or through Railway (the
+gateway asks the Mac; with the Mac unreachable, each model says so). `session.created.models` carries the same list.
+
+```json
+{"object":"list","fallback":"cascade","data":[
+ {"id":"cascade","kind":"cascade","installed":true,"running":true,"ready":true,"why":null,"hint":null,"hearing":"sidecar",
+  "measured":{"date":"2026-11-27","what":"5 English turns: end of speech → first audio p50 827–904 ms on the Mac, …","speaks":true}},
+ {"id":"haru-4b","kind":"duplex","installed":true,"running":true,"ready":false,"loaded":false,"need_gb":12,
+  "why":"Haru failed the forced-text trial on 27 Nov: WER 0.36–1.38 (pass ≤ 0.25); it talks, but not the words Bloom's LLM writes, and it has no tools",
+  "hint":"it runs and you may try it, but use \"cascade\" for Bloom; measure again on the Mac: …","measured":{…}},
+ {"id":"minicpm-o-4.5","kind":"duplex", …},
+ {"id":"realtime","kind":"realtime", …},
+ {"id":"interactive","kind":"cascade","llm":"interactive", …}, …]}
+```
+
+- **cascade**: ready when the `speak` route (and, without the hear sidecar, `transcribe`) has a model; `hearing` says
+  which hearing a session gets now; the hint says so when the hear sidecar is down.
+- **haru-4b, minicpm-o-4.5** (`duplex`): `installed` = registered and enabled in mux; `running` = its wrapper answers
+  `GET /v1/models` within 1 s (`loaded`, `need_gb` are its own words); `ready` = both, and the last measurement on the
+  Mac says it speaks. That measurement is written in `server/src/realtime/voices.ts` from the docs (27 November: both
+  `ready: false`), and replaced by `settings.realtimeMeasured` when `deploy/duplex-speaks.mjs --save` runs on the Mac
+  (`./deploy/minicpm-o.sh --speaks`, `./deploy/haru.sh --speaks`). A model that cannot speak is listed with its
+  measured reason, never hidden; you may still open a session with it.
+- **realtime**: the route; ready when one of its models is.
+- **chat models** (`kind: "cascade"`, with `llm`): the chat routes, and the chat models on our own machines, that a
+  cascade session may name as `llm` (a voice turn stays inside the border `own`). `running` is whether it is loaded
+  now; one that is not loads on first use (a cold start, said in `hint`).
+
+The list is probed afresh at most every 5 s (a `session.start` does not wait on the probes each time).
+
 ## Duplex engines (trials)
 
 A model of kind `realtime` (route `realtime`) whose `base_url` is a wrapper on the Mac. mux admits a session like any
@@ -171,7 +229,15 @@ mux → engine   {"type":"start","instructions":…,"voice":null|"/path.wav","in
                {"type":"speak","text":…}      forced text (Haru only, experimental)   ·   {"type":"end"}
 engine → mux   {"type":"ready","sample_rate":24000,"frame_ms":…,"can_speak":bool}
                binary pcm16 at sample_rate (silence included)  ·  {"type":"text","text":…}  ·  {"type":"error",…}
+               {"type":"stats",…}   cumulative counts of what the model did (MiniCPM-o: listen, speak, speak_audio,
+                                    audio_chunks per result; Haru: frames, voiced, about once a second): model_silent
 ```
+
+`start` also carries `options` (session.start `engine_options`) when the caller gave some. A model named by itself
+(`haru-4b`) is that model only: if it cannot answer, the session says why rather than being answered by another model
+on the route `realtime`. The healer (`server/src/healer.ts`, check "voice") watches `com.mux.haru` (:8327) and
+`com.mux.minicpm-o` (:8322) with whisper, piper and hear: two missed health checks and launchd restarts it (or loads
+its plist); a model disabled in mux is left alone.
 
 mux turns the engine's voiced stretches into responses (a response ends after 1 s of silence from the model), its
 text into `response.text.delta`, and keeps running the energy VAD on the caller for `vad.*`, `turn.end` and the
@@ -220,6 +286,12 @@ them the energy VAD's silence: the turn decision is the biggest part of the budg
   it; a spoken turn came back as a response; `response.create {say}` came back as forced words); and
   `realtime-measure.mjs` against mux with fake stages (p50 1045 ms, 700 of them the energy VAD's silence; barge-in
   112 ms). `minicpm_o_server.py` has not run at all.
+- **Here (no models), the voice models and errors:** `server/test/realtime-voices.test.ts` runs fake duplex wrappers on
+  real ports (silent, speaking, busy, never ready, and a closed port): the listing (each field, a newer measurement
+  making a model ready, a dead port, a disabled model, through a gateway with the Mac up and down), `session.created`'s
+  `models`, every error code with its fields, `model_silent` with LISTEN/SPEAK counts, a speaking model not reported
+  silent, and the healer's list. `python server/realtime/test_minicpm_o_server.py` (numpy, websockets) runs the
+  MiniCPM-o wrapper against a fake Comni worker: the prepare message per setup and the counts it sends.
 - **Here (no models):** `npm test` runs `server/test/realtime.test.ts` (the session with fake stages: a whole turn,
   the metrics' order, barge-in, tools, timeouts, cancel, Bloom's own `response.create`, a transcribing hearing, a
   duplex engine, pacing; WAV, the sentence splitter, the energy VAD) and `realtime-ws.test.ts` (a real socket: who may

@@ -51,6 +51,21 @@ too, so the setup works: Haru simply does not speak a given sentence faithfully.
 133 ms frame, so speed is not the problem. Takes in `~/.mux/haru/forced/`, log in `~/.mux/logs/haru-forced-text.log`.
 Haru is installed (com.mux.haru on :8327, model haru-4b on the route realtime) as a trial.
 
+## Enabled again (2026-12-05)
+
+Owner, 2026-12-05: *"I want this full duplex up and running … secure that MUX have all these models installed so we
+can make them work."* `deploy/speed.sh` had stopped Haru on 27 November; every run of `./deploy/haru.sh` now enables
+the launchd agent and the model again, `speed.sh` leaves it alone, and the healer restarts `com.mux.haru` when its
+`/health` misses twice (Haru's process exits after 15 idle minutes and launchd starts it again, so one miss is normal).
+
+`GET /v1/realtime/models` lists `haru-4b` (docs/realtime.md): installed and running once haru.sh has run, but
+`ready: false` with the forced-text result as its `why`: it talks, but not the words Bloom's LLM writes, and it has no
+tools. A session can still open it (the orb may offer it as a trial). The wrapper now sends mux `stats` (`frames`,
+`voiced`, about once a second), so a turn Haru lets pass in silence is reported as `model_silent` with them.
+`./deploy/haru.sh --speaks` measures whether it answers a spoken question at all (`deploy/duplex-speaks.mjs`, 3 turns)
+and saves the verdict to mux; whether Haru *answers* is a different question from forced text, and it has not been
+measured on the Mac.
+
 ## Known limits
 
 - Vendor latency: p50 65 ms of processing on an M1 Max int8 plus up to 133 ms of framing; unmeasured on our M3 Ultra

@@ -35,6 +35,7 @@ SaaS (OpenAI / Anthropic SDK, curl)          Nexus (Railway → Funnel → Caddy
    ├─ /v1/embeddings  /v1/rerank
    ├─ /v1/audio/transcriptions  /v1/audio/speech   OpenAI audio: Whisper in; out Piper (Danish) and Kokoro (English, af_heart), by voice
    ├─ /v1/realtime           WebSocket: one person's voice conversation (VAD → STT → the chat route → speech, barge-in; duplex trials; opt-in talking face)
+   ├─ /v1/realtime/models    which voice models there are: installed, running, ready, and why not (the orb's choice)
    ├─ /v1/images/generations  /v1/images/edits     OpenAI images: FLUX.2 klein 4B (Q4) through mflux, local
    ├─ /v1/videos/generations  /v1/videos/{id}      async video jobs: Wan2.1-VACE-1.3B (depth control), local
    ├─ /v1/depth  /v1/reconstruct  /v1/reconstruct/{id}   measure: Depth Pro; MapAnything (cameras, metric points), local
@@ -375,7 +376,10 @@ speech through the `speak` route one sentence at a time, barge-in that stops the
 per-turn `metrics`. Allowed for `settings.realtimeTenants` only; one session per person; on Railway the gateway relays
 the socket to the Mac and meters it. `./deploy/realtime.sh` installs the sidecar and measures p50/p90
 (`deploy/realtime-measure.mjs`); `./deploy/haru.sh` and `./deploy/minicpm-o.sh` add the duplex trials `haru-4b` and
-`minicpm-o-4.5` (kind `realtime`). Protocol, pipeline, latency budget and licences: `docs/realtime.md`.
+`minicpm-o-4.5` (kind `realtime`), watched by the healer. `GET /v1/realtime/models` (and `session.created.models`)
+lists every voice model with `installed`, `running`, `ready` and, when not ready, `why` (measured on the Mac) and a
+`hint`; every failure on the socket is `{type:"error", code, model, why, hint}` (`model_silent` when a duplex model lets
+a turn pass with no voice, with what it did). Protocol, pipeline, latency budget and licences: `docs/realtime.md`.
 
 Bloom's face (2026-11-27, Talking to Bloom Phase 4a; the owner: "an agent that really looks and feels just as real as"
 Nuance Labs' Emma, "for now the animation, the face later"): a session that sends `session.start {face: true}` also

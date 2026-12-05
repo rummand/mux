@@ -29,6 +29,8 @@ export type DuplexEvent =
   | { type: "audio"; pcm: Buffer; rate: number }
   | { type: "text"; text: string }
   | { type: "error"; message: string }
+  /** Cumulative counts of what the model did, from its wrapper: {listen, speak, speak_audio} or {frames, voiced}. */
+  | { type: "stats"; stats: Record<string, number> }
   | { type: "closed"; reason: string };
 
 /** A full-duplex model (Haru-4B, MiniCPM-o 4.5): it hears every frame and speaks when it decides to. */
@@ -41,7 +43,7 @@ export interface DuplexEngine {
   speak(text: string): void;
   close(): void;
 }
-export type DuplexFactory = (opts: { model: string; instructions: string; voice?: string }, onEvent: (e: DuplexEvent) => void, signal: AbortSignal) =>
+export type DuplexFactory = (opts: { model: string; instructions: string; voice?: string; options?: Record<string, unknown> }, onEvent: (e: DuplexEvent) => void, signal: AbortSignal) =>
   Promise<DuplexEngine>;
 
 /** What a face is doing: at rest, listening to the person (small nods, gaze shifts), or speaking Bloom's audio. */

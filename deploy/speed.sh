@@ -10,9 +10,10 @@
 #                                    restarts a pinned model at once; a warm-up turn after each load), with room left
 #                                    for the hear sidecar (~2.5 GB), the face (5.3 GB peak) and Kokoro; refused, in
 #                                    words, if they do not fit
-#                                 3. the trials that do not work yet stop: Haru (failed its forced-text test) and
-#                                    MiniCPM-o (no speech): their launchd agents are stopped and their models disabled
-#                                    (./deploy/haru.sh, ./deploy/minicpm-o.sh bring them back)
+#                                 3. the duplex trials are left as they are (owner, 2026-12-05: "secure that MUX have
+#                                    all these models installed"): until then this step stopped Haru and MiniCPM-o;
+#                                    now they stay installed and watched by the healer, and load only for a session
+#                                    (GET /v1/realtime/models says whether each is ready, and why not)
 #                                 4. the hot models' interactive settings: 2+ slots (one kept for a person),
 #                                    `--cache-reuse 256` (a follow-up turn reuses the conversation's cached prefix),
 #                                    ngram speculation kept; priority on; thinking off for interactive turns
@@ -117,11 +118,11 @@ KEEP=$(js 'console.log(j.keep.join(" "))' < "$T/plan.json")
 OTHERS=$(js 'console.log(j.others.join(" "))' < "$T/plan.json")
 for id in $OTHERS; do api PATCH "/models/$id" '{"pinned":false}' > /dev/null && echo "  unpinned $id"; done
 
-echo "== The trials that do not work yet"
+echo "== The duplex trials (left installed; they load only for a session)"
 for t in haru-4b:com.mux.haru minicpm-o-4.5:com.mux.minicpm-o; do
   id=${t%%:*}; label=${t#*:}
-  if launchctl print "gui/$(id -u)/$label" > /dev/null 2>&1; then launchctl bootout "gui/$(id -u)/$label" 2>/dev/null && echo "  stopped $label"; fi
-  if api GET /models | js "process.exit(j.some(m => m.id === '$id' && (m.enabled || m.pinned)) ? 0 : 1)"; then api PATCH "/models/$id" '{"enabled":false,"pinned":false}' > /dev/null && echo "  disabled $id (./deploy/${id%%-*}.sh brings it back)"; else echo "  $id: already off"; fi
+  if launchctl print "gui/$(id -u)/$label" > /dev/null 2>&1; then echo "  $label: running"; else echo "  $label: not running (./deploy/${id%%-*}.sh)"; fi
+  if api GET /models | js "process.exit(j.some(m => m.id === '$id' && m.pinned) ? 0 : 1)"; then api PATCH "/models/$id" '{"pinned":false}' > /dev/null && echo "  unpinned $id (it loads for a session and lets go when idle)"; fi
 done
 
 echo "== Hot and quick: ${KEEP:-nothing}"

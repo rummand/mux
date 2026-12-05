@@ -4,6 +4,7 @@ import { ProtocolError, type ClientEvent, type ServerEvent, type SessionStart } 
 import { SentenceSplitter, clean } from "./sentences.js";
 import type { ChatTool, DuplexEngine, DuplexEvent, DuplexFactory, Face, FaceEvent, FaceFactory, FaceFrame, FaceOptions, Message, Speaker, Thinker, ToolCall, Transcriber, Usage } from "./stages.js";
 import { EnergyVad, type HearEvent, type Hearing, type HearingFactory } from "./vad.js";
+import { DUPLEX, FALLBACK, VoiceError, hintFor, type VoiceModel } from "./voices.js";
 
 /**
  * One person's voice conversation, with no socket in it: events in (`handle`, `audio`), events out (`deps.send`).
@@ -41,7 +42,14 @@ export interface SessionDeps {
   firstClauseChars?: number;
   defaultLlm?: string;
   defaultVoice?: string;
+  /** The voice models this mux has (voices.ts), sent with session.created as `models`; absent: models null. */
+  voices?: () => Promise<VoiceModel[]>;
+  /** A duplex turn that has not begun to answer this long after the caller's turn ended is reported as model_silent. */
+  silentMs?: number;
 }
+
+/** Extra fields of an error event: the model it concerns, why in words, what to do (the fallback), and more. */
+export interface ErrorDetail { model?: string | null; why?: string; hint?: string; legacy_code?: string; [k: string]: unknown }
 
 interface Response {
   id: string; turn: number; ac: AbortController; status: "in_progress" | "completed" | "interrupted" | "cancelled" | "failed";
@@ -122,7 +130,15 @@ export class Session {
   }
 
   private send(e: ServerEvent) { if (!this.ended || e.type === "session.ended") this.deps.send(e); }
-  private error(code: string, message: string) { this.send({ type: "error", code, message }); }
+  /**
+   * Every failure the caller hears of: {type:"error", code, message, model, why, hint}. `message` is the sentence
+   * tenants read before 2026-12-05 (kept as it was); `why` says it in Bloom's words; `hint` names what to do, and the
+   * fallback ("cascade"). A code that replaced an older one carries the old one as legacy_code.
+   */
+  private error(code: string, message: string, detail: ErrorDetail = {}) {
+    const model = detail.model !== undefined ? detail.model : this.engine === "cascade" ? (this.llm ?? "cascade") : this.engine;
+    this.send({ type: "error", code, message, ...detail, model, why: detail.why ?? message, hint: detail.hint ?? hintFor(code, model ?? FALLBACK) });
+  }
 
   /** A text frame from the caller, parsed. */
   async handle(e: ClientEvent): Promise<void> {
@@ -176,12 +192,14 @@ export class Session {
       this.hearing = new EnergyVad(onHear, { turnMs });
       this.hearingName = this.hearing.name;
       try {
-        this.duplex = await duplex({ model: name, instructions: this.instructions, voice: e.voice }, (d) => this.fromDuplex(d), this.end.signal);
+        this.duplex = await duplex({ model: name, instructions: this.instructions, voice: e.voice, ...(e.engine_options ? { options: e.engine_options } : {}) }, (d) => this.fromDuplex(d), this.end.signal);
       } catch (err) {
-        this.error("engine_unavailable", `${name}: ${(err as Error).message}`);
+        const v = err instanceof VoiceError ? err : null;
+        const why = v ? v.why : `${name}: ${(err as Error).message}`;
+        this.error(v ? v.code : "model_unreachable", `${name}: ${(err as Error).message}`, { model: v?.model ?? name, why, hint: v?.hint, legacy_code: "engine_unavailable" });
         return this.stop("engine unavailable");
       }
-      if (this.tools) this.error("tools_unsupported", `${name} is a duplex trial with no tool use; the tools are ignored`);
+      if (this.tools) this.error("tools_unsupported", `${name} is a duplex trial with no tool use; the tools are ignored`, { model: name, why: `${name} cannot call tools; the session goes on without them` });
     } else {
       this.engine = "cascade";
       this.llm = e.llm ?? (name && name !== "cascade" ? name : this.deps.defaultLlm);
@@ -193,15 +211,19 @@ export class Session {
     // face.ready when its frames begin; if it cannot, the conversation goes on with voice alone
     const wantFace = !!e.face;
     const faceStarting = wantFace && this.engine === "cascade" && !!this.deps.face;
+    // The voice models this mux has, as GET /v1/realtime/models lists them (cached for a few seconds)
+    const models = this.deps.voices ? await this.deps.voices().catch(() => null) : null;
+    if (this.ended) return;
     this.send({
       type: "session.created", session_id: this.id, protocol: "mux.realtime.v1", engine: this.engine, llm: this.llm ?? null, voice: this.voice,
       hearing: this.hearingName, auto_response: this.autoResponse, barge_in: this.bargeIn,
       input_audio: { format: "pcm16", sample_rate: INPUT_RATE, channels: 1, frame_ms: 20, binary_frames: true },
       output_audio: { format: "pcm16", sample_rate: this.duplex?.rate ?? null, channels: 1 },
       face: faceStarting ? "starting" : null,
+      models,
     });
     if (!wantFace) return;
-    if (this.engine !== "cascade") return this.error("face_unsupported", `${this.engine} is a duplex trial; the face follows the cascade's speech only`);
+    if (this.engine !== "cascade") return this.error("face_unsupported", `${this.engine} is a duplex trial; the face follows the cascade's speech only`, { model: this.engine, why: `${this.engine} has no talking face: the face follows the cascade's speech only` });
     if (!this.deps.face) return this.error("face_unavailable", "this mux has no talking face (docs/face.md); the session goes on with voice alone");
     const opts: FaceOptions = typeof e.face === "object" ? e.face : {};
     this.track(this.deps.face(opts, (ev) => this.fromFace(ev), this.end.signal).then((f) => {
@@ -310,6 +332,7 @@ export class Session {
     switch (h.type) {
       case "speech_start":
         this.send({ type: "vad.start", at_ms: Math.round(h.atMs) });
+        if (this.duplex) { this.clearSilent(); this.turnStats = { ...this.duplexStats }; }
         if (!this.capturing) {
           this.capturing = true;
           this.turnAudio = [...this.preroll];
@@ -333,7 +356,7 @@ export class Session {
         if (this.speechEndAt === null) this.speechEndAt = this.wallAt(h.atMs);
         this.send({ type: "turn.end", at_ms: Math.round(h.atMs), confidence: h.confidence });
         if (!this.current) this.face?.state("idle"); // the person is done: the face rests (thinking) until Bloom speaks
-        if (this.engine !== "cascade") { this.endCapture(); this.turns++; return; }
+        if (this.engine !== "cascade") { this.endCapture(); this.turns++; this.watchSilent(); return; }
         if (this.hearing?.transcribes) return; // its final follows
         const audio = Buffer.concat(this.endCapture());
         const marks = { speechEnd: this.speechEndAt, turnAt: this.turnAt };
@@ -470,7 +493,11 @@ export class Session {
     } catch (e) {
       if (!signal.aborted && r.status === "in_progress") {
         r.status = "failed";
-        this.error("response_failed", (e as Error).message);
+        // Bloom's LLM could not be had (not found, not allowed, every model failed or busy): llm_unavailable
+        const status = (e as { status?: number }).status ?? 0;
+        const llm = this.llm ?? "the default chat route";
+        if (status === 403 || status === 404 || status === 503 || status === 507) this.error("llm_unavailable", (e as Error).message, { model: this.llm ?? null, why: `${llm} could not answer: ${(e as Error).message}`, legacy_code: "response_failed" });
+        else this.error("response_failed", (e as Error).message, { model: this.llm ?? null, why: `${llm} failed mid-answer: ${(e as Error).message}` });
       }
     } finally {
       this.usage.prompt_tokens += r.usage.prompt_tokens;
@@ -597,8 +624,12 @@ export class Session {
   /** A duplex engine's voice and words: each stretch of its speech is one response. */
   private fromDuplex(d: DuplexEvent) {
     if (this.ended) return;
-    if (d.type === "error") return this.error("engine_error", d.message);
-    if (d.type === "closed") { this.error("engine_closed", d.reason); return this.stop(`engine closed: ${d.reason}`); }
+    if (d.type === "stats") { this.duplexStats = d.stats; return; }
+    if (d.type === "error") return this.error("engine_error", d.message, { model: this.engine, why: `${this.engine} reported: ${d.message}` });
+    if (d.type === "closed") {
+      this.error("model_unreachable", d.reason, { model: this.engine, why: `${this.engine}'s server went away mid-session: ${d.reason}`, legacy_code: "engine_closed" });
+      return this.stop(`engine closed: ${d.reason}`);
+    }
     let r = this.current;
     const open = () => {
       if (r) return r;
@@ -625,7 +656,7 @@ export class Session {
     const ms = msOf(pcm.length, d.rate);
     const voiced = rms(pcm) > 0.01;
     if (voiced) this.duplexSilentMs = 0; else this.duplexSilentMs += ms;
-    if (voiced) open();
+    if (voiced) { open(); this.clearSilent(); }
     const x = r ?? this.current;
     if (x) {
       if (voiced && x.firstAudio === null) x.firstAudio = this.now();
@@ -640,9 +671,42 @@ export class Session {
     }
   }
 
+  /** What the duplex model did (its wrapper's cumulative counts), now and when the caller's current turn began. */
+  private duplexStats: Record<string, number> = {};
+  private turnStats: Record<string, number> = {};
+  private silentTimer: ReturnType<typeof setTimeout> | null = null;
+  /** model_silent reports this session sent (session.ended). */
+  silentTurns = 0;
+  private clearSilent() { if (this.silentTimer) { clearTimeout(this.silentTimer); this.silentTimer = null; } }
+
+  /** The caller's turn ended on a duplex model: if no voice comes back in silentMs, say so, with what the model did. */
+  private watchSilent() {
+    this.clearSilent();
+    if (this.current) return; // it is already answering
+    const turn = this.turns;
+    const wait = this.deps.silentMs ?? 8000;
+    this.silentTimer = setTimeout(() => {
+      this.silentTimer = null;
+      if (this.ended || this.current) return;
+      const did: Record<string, number> = {};
+      for (const [k, v] of Object.entries(this.duplexStats)) did[k] = v - (this.turnStats[k] ?? 0);
+      this.silentTurns++;
+      const name = DUPLEX[this.engine]?.display.split(" (")[0] ?? this.engine;
+      const what = "listen" in did || "speak" in did
+        ? `it chose LISTEN ${did.listen ?? 0} times and SPEAK ${did.speak ?? 0} times this turn${(did.speak ?? 0) > 0 && !(did.speak_audio ?? 0) ? ", and its SPEAK steps made no audio" : ""}`
+        : "frames" in did ? `it stepped ${did.frames} frames, ${did.voiced ?? 0} of them voiced` : "its wrapper does not count what it did";
+      const within = wait >= 1000 ? `${+(wait / 1000).toFixed(1)} s` : `${wait} ms`;
+      this.error("model_silent", `${this.engine} sent no voice within ${within} of turn ${turn}`, {
+        model: this.engine, turn, did, why: `${name} heard turn ${turn} but answered with no audio within ${within}: ${what}`,
+      });
+    }, wait);
+    this.silentTimer.unref?.();
+  }
+
   /** The end: whatever is running stops, and session.ended says what the session used. */
   stop(reason: string) {
     if (this.ended) return;
+    this.clearSilent();
     if (this.current) this.interrupt(this.current, "cancelled");
     this.ended = true;
     this.end.abort();
@@ -654,6 +718,7 @@ export class Session {
     this.send({
       type: "session.ended", reason, seconds: Math.round((this.now() - this.t0) / 100) / 10, turns: this.turns, usage: this.usage, input_ms: Math.round(this.inputMs), output_ms: Math.round(this.outputMs),
       ...(this.cfg?.face ? { face_frames: this.faceFrames } : {}),
+      ...(this.duplex || this.silentTurns ? { silent_turns: this.silentTurns } : {}),
     });
     this.deps.close(reason);
   }

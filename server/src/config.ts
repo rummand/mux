@@ -111,6 +111,14 @@ export const defaultSettings = {
   /** The voice a session speaks with when session.start names none: Kokoro's af_heart (bloom's English voice). */
   realtimeVoice: "af_heart",
   /**
+   * What was last measured on this Mac about each voice model (GET /v1/realtime/models, docs/realtime.md "Which voice
+   * models"): {id: {date, what, speaks}}. The measure commands write it (deploy/duplex-speaks.mjs --save); an entry here
+   * replaces the one written in voices.ts. `speaks: false` keeps a model ready:false with `what` as its why.
+   */
+  realtimeMeasured: {} as Record<string, { date: string; what: string; speaks: boolean }>,
+  /** A duplex turn that has not begun to answer this long after the caller's turn ended is reported (error model_silent). */
+  realtimeSilentMs: 8000,
+  /**
    * Priority for a person waiting (owner, 27 November 2026: "yes, give Bloom's live answers priority"; server/src/priority.ts,
    * runtime/slots.ts). Off: every local model admits first come, first served (still measured), for before/after numbers.
    * Off by default: a node turns it on (deploy/speed.sh) once its gateway sends x-mux-priority, or the gateway's calls

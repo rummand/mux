@@ -16,6 +16,7 @@ import { PROTOCOL_VERSION, ProtocolError, parseClient, type ServerEvent } from "
 import { Session, type SessionDeps } from "./session.js";
 import { voiceClosed, voiceOpened } from "../priority.js";
 import { recordRealtimeTurn, type RealtimeMetrics } from "../speed.js";
+import { FALLBACK, hintFor, listVoices, voicesCached, type VoiceModel } from "./voices.js";
 
 /**
  * WebSocket /v1/realtime: one socket, one person's voice conversation (docs/realtime.md).
@@ -76,6 +77,28 @@ function record(ctx: Ctx, r: Record_, status: number) {
   finish(ctx, status);
 }
 
+/** An error event as every failure is sent: code, the old sentence, the model, why, and what to do. */
+export function errorEvent(code: string, message: string, model: string | null, extra: Record<string, unknown> = {}): ServerEvent {
+  return { type: "error", code, message, model, why: message, hint: hintFor(code, model ?? FALLBACK), ...extra };
+}
+
+/**
+ * GET /v1/realtime/models on a gateway: the node's own list (the models are on the Mac), asked as the gateway's tenant
+ * there; when the node cannot be reached, the known models with running false and that as their why.
+ */
+export async function nodeVoices(node: Provider | null, timeoutMs = 3000): Promise<VoiceModel[]> {
+  const down = (why: string): VoiceModel[] => ["cascade", "haru-4b", "minicpm-o-4.5", "realtime"].map((id) => ({
+    id, kind: id === "cascade" ? "cascade" as const : id === "realtime" ? "realtime" as const : "duplex" as const, display_name: id,
+    installed: false, running: false, ready: false, why, hint: "voice sessions run on the Mac: try again once it is back online", measured: null,
+  }));
+  if (!node) return down("no mux node is online for this gateway's voice sessions");
+  try {
+    const r = await fetch(`${node.base_url.replace(/\/$/, "")}${REALTIME_PATH}/models`, { headers: { authorization: `Bearer ${node.api_key}` }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!r.ok) return down(`${node.name} answered ${r.status} for its voice models`);
+    return ((await r.json()) as { data: VoiceModel[] }).data;
+  } catch (e) { return down(`${node.name} could not be reached: ${(e as Error).message}`); }
+}
+
 export interface RealtimeOptions {
   /** Stages for the tests; the real ones (adapters.ts) otherwise. */
   deps?: (caller: Caller) => Omit<SessionDeps, "send" | "close">;
@@ -84,6 +107,15 @@ export interface RealtimeOptions {
 }
 
 export function registerRealtime(app: FastifyInstance, opts: RealtimeOptions = {}) {
+  // Which voice models there are, and why one cannot answer (voices.ts): for a key that may open voice sessions
+  app.get(`${REALTIME_PATH}/models`, async (req, reply) => {
+    const who = authenticate(keyOf(req.raw));
+    if (!who) return reply.code(401).send({ error: { message: "a mux API key is required", type: "invalid_api_key", code: 401 } });
+    if (!realtimeAllowed(who.tenant)) return reply.code(403).send({ error: { message: `${who.tenant.name} may not open voice sessions (settings.realtimeTenants)`, type: "permission_denied", code: 403 } });
+    const gateway = opts.relayTo ? opts.relayTo() : config.role === "gateway" && !opts.deps ? realtimeNode() : undefined;
+    const data = gateway !== undefined ? await nodeVoices(gateway) : await listVoices(who.tenant);
+    return { object: "list", fallback: FALLBACK, data };
+  });
   const wss = new WebSocketServer({
     noServer: true, maxPayload: 4 * 1024 * 1024,
     // A browser offers mux.realtime.v1 with its key protocol; the answer names mux.realtime.v1, never the key.
@@ -148,6 +180,8 @@ function connected(ws: WebSocket, req: IncomingMessage, tenant: Tenant, key: Api
   };
   let closedBy = "";
   const s: Session = new Session({
+    voices: () => voicesCached(tenant),
+    silentMs: settings().realtimeSilentMs,
     ...(opts.deps ? opts.deps(caller) : {
       thinker: routeThinker(caller), speaker: routeSpeaker(caller), transcriber: routeTranscriber(caller),
       hearing: hearingFor(settings().realtimeHearUrl || null), duplex: duplexFor(caller), face: faceFor(caller),
@@ -167,8 +201,9 @@ function connected(ws: WebSocket, req: IncomingMessage, tenant: Tenant, key: Api
 
   let ready: Promise<void> = Promise.resolve();
   const fail = (e: unknown) => {
-    if (e instanceof ProtocolError) send({ type: "error", code: e.code, message: e.message });
-    else { const err = toMuxError(e); send({ type: "error", code: err.type, message: err.message }); }
+    const model = sessionRef?.started ? (sessionRef.engine === "cascade" ? sessionRef.llm ?? "cascade" : sessionRef.engine) : null;
+    if (e instanceof ProtocolError) send(errorEvent(e.code, e.message, model, { hint: "fix the event and send it again (docs/realtime.md)" }));
+    else { const err = toMuxError(e); send(errorEvent(err.type, err.message, model)); }
   };
   ws.on("message", (data: RawData, binary: boolean) => {
     if (binary) {
@@ -232,7 +267,7 @@ export const nodeSocketUrl = (base: string) => `${base.replace(/\/$/, "").replac
 function relay(ws: WebSocket, ctx: Ctx, node: Provider | null) {
   const id = `rt_gw_${ctx.id.slice(4)}`;
   if (!node) {
-    ws.send(JSON.stringify({ type: "error", code: "realtime_unavailable", message: "no mux node is online for this gateway's voice sessions" }));
+    ws.send(JSON.stringify(errorEvent("model_unreachable", "no mux node is online for this gateway's voice sessions", null, { legacy_code: "realtime_unavailable", hint: "voice sessions run on the Mac: try again once it is back online" })));
     ws.close(1013, "no node online");
     record(ctx, { id, ts: Date.now(), engine: null, llm: null, hearing: null, node: null, seconds: 0, turns: 0, prompt_tokens: 0, completion_tokens: 0, input_ms: 0, output_ms: 0, reason: "no node online" }, 503);
     return;
@@ -261,12 +296,12 @@ function relay(ws: WebSocket, ctx: Ctx, node: Provider | null) {
       let msg = body.slice(0, 300);
       try { msg = JSON.parse(body).error?.message ?? msg; } catch { /* plain */ }
       reason = `${node.name} refused the session (${res.statusCode}): ${msg}`;
-      if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: "error", code: res.statusCode === 401 || res.statusCode === 403 ? "realtime_unavailable" : "upstream_error", message: reason })); ws.close(1011, "node refused"); }
+      if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(errorEvent("model_unreachable", reason, null, { legacy_code: res.statusCode === 401 || res.statusCode === 403 ? "realtime_unavailable" : "upstream_error" }))); ws.close(1011, "node refused"); }
     });
   });
   up.on("error", (e) => {
     reason ||= `${node.name} could not be reached: ${e.message}`;
-    if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ type: "error", code: "upstream_error", message: reason })); ws.close(1011, "node unreachable"); }
+    if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(errorEvent("model_unreachable", reason, null, { legacy_code: "upstream_error" }))); ws.close(1011, "node unreachable"); }
   });
   up.on("message", (data, binary) => {
     if (!binary) {
@@ -304,7 +339,7 @@ function relay(ws: WebSocket, ctx: Ctx, node: Provider | null) {
           try { llm = gatewayLlm(ctx.tenant, e, node); } catch (err) {
             const m = toMuxError(err);
             reason = m.message;
-            ws.send(JSON.stringify({ type: "error", code: m.type, message: m.message }));
+            ws.send(JSON.stringify(errorEvent(m.type, m.message, e.llm ?? e.model ?? null, { why: `Bloom's LLM is not on the Mac: ${m.message}` })));
             ws.close(1008, "LLM not available");
             return;
           }

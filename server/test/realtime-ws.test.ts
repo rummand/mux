@@ -211,6 +211,11 @@ test("a gateway with no node online says so on the socket", async () => {
   const url = `http://127.0.0.1:${(lonely.server.address() as { port: number }).port}`;
   const ws = sock(url, { authorization: `Bearer ${bloomKey}` });
   const { events } = await open(ws);
-  assert.equal((await until(events, "error")).code, "realtime_unavailable");
+  const err = await until(events, "error");
+  // The structured error (2026-12-05), with the code tenants matched before kept as legacy_code
+  assert.equal(err.code, "model_unreachable");
+  assert.equal(err.legacy_code, "realtime_unavailable");
+  assert.match(String(err.why), /no mux node is online/);
+  assert.ok(err.hint);
   await lonely.close();
 });

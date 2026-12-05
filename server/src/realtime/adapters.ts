@@ -12,6 +12,7 @@ import { INPUT_RATE, parseWav, resample, wavOf } from "./audio.js";
 import type { SessionStart } from "./protocol.js";
 import type { DuplexEngine, DuplexEvent, DuplexFactory, Face, FaceEvent, FaceFactory, FaceFrame, FaceOptions, Speaker, Thinker, ToolCall, Transcriber } from "./stages.js";
 import { EnergyVad, type HearEvent, type Hearing, type HearingFactory } from "./vad.js";
+import { DUPLEX, VoiceError, classify, hintFor } from "./voices.js";
 
 /**
  * The real stages of a session on the machine that has the models (the Mac): every model call goes through mux's own
@@ -179,7 +180,9 @@ function connectHear(url: string, emit: (e: HearEvent) => void, turnMs?: number)
 /** Whether a name is a duplex engine on this mux: a model or route of kind realtime. */
 export function isDuplexName(name: string): boolean {
   const n = name.replace(/^mux\//, "");
-  return getRoute(n)?.kind === "realtime" || getModel(n)?.kind === "realtime";
+  // The duplex models mux knows how to install count even when they are not installed here: asking for one then says
+  // model_not_installed, rather than taking its name for a cascade's LLM
+  return n in DUPLEX || getRoute(n)?.kind === "realtime" || getModel(n)?.kind === "realtime";
 }
 
 /**
@@ -188,28 +191,36 @@ export function isDuplexName(name: string): boolean {
  * presence, and the memory floor (the wrapper's GET /models says what it needs free to load). The wrapper speaks
  * mux's engine protocol on /duplex (docs/realtime.md, "Duplex engines").
  */
-export function duplexFor(c: Caller): (model: string) => DuplexFactory | null {
+export function duplexFor(c: Caller, readyMs = 180_000): (model: string) => DuplexFactory | null {
   return (model) => {
     if (!isDuplexName(model)) return null;
     return async (opts, onEvent, signal) => {
-      const d = decide(c.tenant, model, "realtime", null);
-      let last = "";
-      for (const m of d.candidates) {
+      const n = model.replace(/^mux\//, "");
+      // What is known before trying: not installed, or installed and switched off (deploy/speed.sh, 27 Nov)
+      const known = getModel(n);
+      if (!getRoute(n) && (!known || known.kind !== "realtime")) throw new VoiceError("model_not_installed", n, `${n} is not installed on this mux`, hintFor("model_not_installed", n), "engine_unavailable");
+      if (known && !known.enabled) throw new VoiceError("model_not_running", n, `${n} is installed but disabled in mux`, hintFor("model_not_installed", n), "engine_unavailable");
+      // A model named by itself is that model only: the orb's choice is not answered by another one behind its route
+      // (decide's named-model fallback would send a dead haru-4b to the route realtime's MiniCPM-o, unsaid)
+      const d = decide(c.tenant, model, "realtime", null); // the tenant's allowed list still holds
+      const candidates = known && !getRoute(n) ? [known] : d.candidates;
+      let last: VoiceError | null = null;
+      for (const m of candidates) {
         let up;
-        try { up = await acquire(m); } catch (e) { last = `${m.id}: ${(e as Error).message}`; continue; }
+        try { up = await acquire(m); } catch (e) { last = classify(m.id, e); continue; }
         try {
-          return await connectDuplex(m.id, up.baseUrl, opts, onEvent, signal, () => release(m.id));
+          return await connectDuplex(m.id, up.baseUrl, opts, onEvent, signal, () => release(m.id), readyMs);
         } catch (e) {
           release(m.id);
-          last = `${m.id}: ${(e as Error).message}`;
+          last = classify(m.id, e);
         }
       }
-      throw new MuxError(503, "engine_unavailable", last || `no realtime model could take ${model}`);
+      throw last ?? new VoiceError("model_not_installed", n, `no duplex model is on the route ${n}`, hintFor("model_not_installed", n), "engine_unavailable");
     };
   };
 }
 
-function connectDuplex(name: string, base: string, opts: { instructions: string; voice?: string }, onEvent: (e: DuplexEvent) => void, signal: AbortSignal, onClose: () => void): Promise<DuplexEngine> {
+export function connectDuplex(name: string, base: string, opts: { instructions: string; voice?: string; options?: Record<string, unknown> }, onEvent: (e: DuplexEvent) => void, signal: AbortSignal, onClose: () => void, readyMs = 180_000): Promise<DuplexEngine> {
   const url = `${base.replace(/^http/, "ws").replace(/\/v1$/, "").replace(/\/$/, "")}/duplex`;
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url);
@@ -219,14 +230,18 @@ function connectDuplex(name: string, base: string, opts: { instructions: string;
     let closed = false;
     const close = () => { if (closed) return; closed = true; try { ws.close(); } catch { /* gone */ } onClose(); };
     // Loading a duplex model takes a while on the first session (Haru: ~10 GB from disk)
-    const timer = setTimeout(() => { ws.terminate(); reject(new Error("the engine did not get ready within 180 s")); }, 180_000);
+    const timer = setTimeout(() => { ws.terminate(); reject(new VoiceError("model_timeout", name, `${name} did not get ready within ${Math.round(readyMs / 1000)} s (it loads on the first session)`, hintFor("model_timeout", name), "engine_unavailable")); }, readyMs);
     signal.addEventListener("abort", () => { clearTimeout(timer); close(); }, { once: true });
     ws.once("error", (e) => { clearTimeout(timer); if (!ready) reject(e); });
-    ws.once("open", () => ws.send(JSON.stringify({ type: "start", instructions: opts.instructions, voice: opts.voice ?? null, input_sample_rate: INPUT_RATE })));
-    ws.on("close", (_code, why) => { if (ready && !closed) onEvent({ type: "closed", reason: String(why) || "the engine went away" }); closed = true; onClose(); });
+    ws.once("open", () => ws.send(JSON.stringify({ type: "start", instructions: opts.instructions, voice: opts.voice ?? null, input_sample_rate: INPUT_RATE, ...(opts.options ? { options: opts.options } : {}) })));
+    ws.on("close", (_code, why) => {
+      if (ready && !closed) onEvent({ type: "closed", reason: String(why) || "the engine went away" });
+      else if (!ready) { clearTimeout(timer); reject(new Error(String(why) || "the engine closed before it was ready")); }
+      closed = true; onClose();
+    });
     ws.on("message", (data, binary) => {
       if (binary) { onEvent({ type: "audio", pcm: Buffer.from(data as Buffer), rate }); return; }
-      let m: { type?: string; sample_rate?: number; text?: string; message?: string; can_speak?: boolean };
+      let m: { type?: string; sample_rate?: number; text?: string; message?: string; can_speak?: boolean; [k: string]: unknown };
       try { m = JSON.parse(String(data)); } catch { return; }
       if (m.type === "ready") {
         if (m.sample_rate) rate = m.sample_rate;
@@ -240,6 +255,12 @@ function connectDuplex(name: string, base: string, opts: { instructions: string;
           close: () => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "end" })); close(); },
         });
       } else if (m.type === "text" && m.text) onEvent({ type: "text", text: m.text });
+      else if (m.type === "stats") {
+        // What the model did, counted by its wrapper (MiniCPM-o: LISTEN/SPEAK steps; Haru: frames, voiced frames)
+        const stats: Record<string, number> = {};
+        for (const [k, v] of Object.entries(m)) if (k !== "type" && typeof v === "number") stats[k] = v;
+        onEvent({ type: "stats", stats });
+      }
       else if (m.type === "error") { if (!ready) { clearTimeout(timer); reject(new Error(m.message ?? "engine error")); } else onEvent({ type: "error", message: m.message ?? "engine error" }); }
     });
   });

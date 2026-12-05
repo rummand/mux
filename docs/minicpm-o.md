@@ -15,7 +15,7 @@ and Chinese; voice cloning from a reference clip. Assistant-tuned (unlike Haru).
 
 ## On mux
 
-- `./deploy/minicpm-o.sh`: builds llama.cpp-omni (`feat/web-demo`, Metal) in `~/.mux/minicpm-o`, downloads the GGUF
+- `./deploy/minicpm-o.sh`: builds llama.cpp-omni (`app/comni-1.0` @ 89caceb, Metal; `feat/web-demo` is gone) in `~/.mux/minicpm-o`, downloads the GGUF
   set (LLM Q4_K_M + audio, vision, TTS, Token2Wav; ~8.3 GB), clones the Comni demo and runs its `install.sh` (a
   Python 3.10+ venv with PyTorch), writes its `config.json` for the C++ backend, and runs
   `server/realtime/minicpm_o_server.py` as `com.mux.minicpm-o` on 127.0.0.1:8322; model `minicpm-o-4.5` (kind
@@ -24,6 +24,50 @@ and Chinese; voice cloning from a reference clip. Assistant-tuned (unlike Haru).
   `prepared`; `audio_chunk` with 1 s of float32 16 kHz; `result` / `audio_only` with float32 audio back). It starts
   the worker (which spawns `llama-omni-server`) on the first session and stops it after 15 idle minutes.
 - A session: `{"type":"session.start","model":"minicpm-o-4.5","instructions":"…"}`. No tools; no forced text.
+- **Enabled again (2026-12-05;** owner: *"secure that MUX have all these models installed so we can make them work"*).
+  `deploy/speed.sh` had stopped it on 27 November; every run of `./deploy/minicpm-o.sh` now enables the launchd agent
+  and the model again, `speed.sh` leaves it alone, and the healer restarts `com.mux.minicpm-o` when its `/health`
+  misses twice. `GET /v1/realtime/models` says whether it is ready and why not (docs/realtime.md); until a measurement
+  on the Mac says it speaks, it is listed `ready: false` with 27 November's result as its `why`.
+- **What it did, per turn:** the wrapper counts the worker's results (`listen`, `speak`, `speak_audio`,
+  `audio_chunks`) and sends them to mux as `stats`; a turn with no voice within 8 s is reported to the caller as
+  `model_silent` with those counts ("chose LISTEN 9 times and SPEAK 0 times this turn").
+
+## The next step: the system prompt and a reference voice (2026-12-05)
+
+27 November's open question was whether MiniCPM-o needs the demo's `prefix_system_prompt` and a reference voice
+(`ref_audio_path`) to answer. What was read today:
+
+- **The model card** (huggingface.co/openbmb/MiniCPM-o-4_5, its duplex example): `model.prepare(prefix_system_prompt=
+  "Streaming Omni Conversation.", ref_audio=ref_audio, prompt_wav_path=ref_audio_path)`, the clip at 16 kHz mono.
+- **The demo's worker** (OpenBMB/MiniCPM-o-Demo @ 9af4308, `worker.py`, `/ws/duplex`): `prepare` takes
+  `system_prompt` (also its `system_content` for the C++ backend), `ref_audio_path` or `ref_audio_base64` (the LLM's
+  reference and, unless `tts_ref_audio_base64` differs, the vocoder's), and `config` (its `DuplexConfig`: an empty one
+  keeps the defaults). With **no** reference it picks one by the prompt's language: `assets/ref_audio/ref_en_dlc_1.wav`
+  for an English prompt. So the 27 November run most likely had a reference voice already (that clip, if it was in the
+  checkout; it is at 9af4308) and had Bloom's instructions as its **whole** system prompt, without the card's prefix.
+
+So the wrapper now sets both, by a flag (the default for every session) or per session (`session.start
+engine_options`, which `deploy/duplex-speaks.mjs` uses to try them in one run):
+
+| Option | Values | Default |
+| --- | --- | --- |
+| `prompt` (`--prompt-mode`, deploy `--prompt=`) | `prefix` (the card's prefix alone) · `prefix+instructions` (the prefix, a newline, Bloom's instructions) · `instructions` (as on 27 November) | `prefix+instructions` |
+| `prefix` (`--prefix`) | the prefix text | `Streaming Omni Conversation.` |
+| `ref_audio` (`--ref-audio`, deploy `--ref-audio=`) | `bloom` (Kokoro af_heart at 16 kHz mono, made by `deploy/minicpm-o.sh` as `~/.mux/minicpm-o/voice-en-16k.wav`) · `demo` (the demo's `ref_en_dlc_1.wav`, named explicitly) · `none` (the worker picks) · a WAV path | `bloom` (falls back to `none`, logged, when the clip is missing) |
+| `config` | the demo's `DuplexConfig` fields as they are (e.g. `{"length_penalty": 1.1}`) | `{}` |
+
+**Measure it** on the Mac: `./deploy/minicpm-o.sh --speaks` runs `deploy/duplex-speaks.mjs`: 3 spoken questions
+(Kokoro) for each setup `prefix:bloom`, `prefix:demo`, `prefix+instructions:bloom`, `instructions:none` (the last
+is 27 November's), a line per turn (SPEAKS with how much voice and its words, or SILENT with the LISTEN/SPEAK counts),
+a verdict per setup, and the best one saved to mux (`settings.realtimeMeasured`), which turns the listing's `ready` on
+only if it spoke. **Not measured yet**: until then nothing here says MiniCPM-o speaks. If a setup speaks, make it the
+default with `./deploy/minicpm-o.sh --prompt=… --ref-audio=…`; if none does, what is left is the CookBook's "M1/M2/M3
+lack the bandwidth" (on 27 November the chunks took ~120 ms of 1000, so speed does not look like the cause) or the
+sampling (`config`).
+
+The demo's `ref_en_dlc_1.wav` comes with the demo (no licence file): used only for the `demo` setup in a measurement,
+never as Bloom's voice. Bloom's clip is Kokoro's af_heart (Apache-2.0), made by mux.
 
 ## Memory and speed
 

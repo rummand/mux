@@ -12,6 +12,7 @@ engine protocol on ws://127.0.0.1:8327/duplex (docs/realtime.md, "Duplex engines
     engine → mux   {"type":"ready","sample_rate":24000,"frame_ms":133,"can_speak":true}
                    binary: pcm16 mono at 24 kHz, one 133 ms frame per user frame (silence included)
                    {"type":"text","text":"…"}     the model's text stream
+                   {"type":"stats","frames":n,"voiced":m}   cumulative, ~once a second (mux's model_silent)
                    {"type":"error","message":"…"}
 
 GET /v1/models → {"data":[{"id":"haru-4b","loaded":bool,"need_gb":n}]}: mux's memory floor reads `need_gb` before it
@@ -88,11 +89,20 @@ class Engine:
         frame = await self.worker.run(s.start)
         await ws.send(json.dumps({"type": "ready", "sample_rate": 24000, "frame_ms": 133, "can_speak": True}))
 
+        # What Haru did, for mux's model_silent report: frames stepped, and those with voice in them (cumulative,
+        # sent about once a second)
+        counts = {"frames": 0, "voiced": 0}
+
         async def out(f):
-            pcm = (np.clip(f.audio, -1, 1) * 32767).astype("<i2").tobytes()
-            await ws.send(pcm)
+            a = np.clip(f.audio, -1, 1)
+            counts["frames"] += 1
+            if a.size and float(np.sqrt(np.mean(np.square(a)))) > 0.01:
+                counts["voiced"] += 1
+            await ws.send((a * 32767).astype("<i2").tobytes())
             if f.text:
                 await ws.send(json.dumps({"type": "text", "text": f.text}))
+            if counts["frames"] % 8 == 0:
+                await ws.send(json.dumps({"type": "stats", **counts}))
 
         await out(frame)
         async for msg in ws:
