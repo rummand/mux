@@ -27,7 +27,9 @@ export function formField(body: Buffer, contentType: string, name: string): stri
   const boundary = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
   if (!boundary) return undefined;
   const sep = `--${boundary[1] ?? boundary[2]}`;
-  for (const part of body.subarray(0, 65536).toString("latin1").split(sep)) {
+  /* The whole body, not its first 64 KB (2026-12-11): Record sends the sound first and the model after it, so a 30 s
+     WAV part's model was never read and every Record part went to the default route (whisper-turbo), not edda-duo. */
+  for (const part of body.toString("latin1").split(sep)) {
     const end = part.indexOf("\r\n\r\n");
     if (end < 0) continue;
     const head = part.slice(0, end);

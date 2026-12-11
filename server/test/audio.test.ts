@@ -79,3 +79,14 @@ test("an iPhone M4A (its index at the end) is passed on as it came, never turned
   const short = form(readFileSync(tiny), "b.webm", "audio/webm");
   assert.equal(await asWav(short, ct), short);
 });
+
+test("the model is read after a large file part, as Record sends a 30-second WAV before its model", () => {
+  const b = "----x4";
+  const wav = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(960_000, 1)]);
+  const body = Buffer.concat([
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="part.wav"\r\nContent-Type: audio/wav\r\n\r\n`), wav,
+    Buffer.from(`\r\n--${b}\r\nContent-Disposition: form-data; name="model"\r\n\r\nmac-studio/edda-duo\r\n--${b}\r\nContent-Disposition: form-data; name="language"\r\n\r\nda\r\n--${b}--\r\n`),
+  ]);
+  assert.equal(formField(body, `multipart/form-data; boundary=${b}`, "model"), "mac-studio/edda-duo");
+  assert.equal(formField(body, `multipart/form-data; boundary=${b}`, "language"), "da");
+});
