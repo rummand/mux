@@ -57,3 +57,25 @@ test("a webm upload becomes 16 kHz WAV for the speech models, the other fields k
   const wav = form(Buffer.from("RIFF....WAVE"), "b.wav", "audio/wav");
   assert.equal(await asWav(wav, ct), wav);
 });
+
+test("an iPhone M4A (its index at the end) is passed on as it came, never turned into a silent WAV; a webm too short to hear stays as sent", { skip: !["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].some((p) => existsSync(p)) }, async () => {
+  const ff = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find((p) => existsSync(p))!;
+  const dir = mkdtempSync(join(tmpdir(), "mux-m4a-"));
+  const m4a = join(dir, "a.m4a");
+  /* AAC in MP4 as AVAudioRecorder writes it: mdat first, moov at the end; the pipe read of this gave a 78-byte WAV. */
+  execFileSync(ff, ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=3", "-c:a", "aac", "-ar", "44100", m4a]);
+  const bytes = readFileSync(m4a);
+  assert.ok(bytes.indexOf("moov") > bytes.indexOf("mdat"), "the index sits after the sound");
+  const b = "----x3";
+  const ct = `multipart/form-data; boundary=${b}`;
+  const form = (file: Buffer, name: string, type: string) => Buffer.concat([
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: ${type}\r\n\r\n`), file,
+    Buffer.from(`\r\n--${b}\r\nContent-Disposition: form-data; name="model"\r\n\r\nedda-duo\r\n--${b}--\r\n`),
+  ]);
+  const sent = form(bytes, "part-3.m4a", "audio/mp4");
+  assert.equal(await asWav(sent, ct), sent);
+  const tiny = join(dir, "b.webm");
+  execFileSync(ff, ["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=0.1", "-c:a", "libopus", tiny]);
+  const short = form(readFileSync(tiny), "b.webm", "audio/webm");
+  assert.equal(await asWav(short, ct), short);
+});

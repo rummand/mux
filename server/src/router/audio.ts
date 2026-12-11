@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Kind, Model } from "../models.js";
 import { acquire, ModelUnavailable, release } from "../runtime/manager.js";
 import { MuxError } from "./errors.js";
@@ -40,8 +42,16 @@ export function formField(body: Buffer, contentType: string, name: string): stri
  * ffmpeg: whisper converts on its own, but the speech service behind whisper-turbo and roest-v3 reads WAV only, so a
  * dictation fell through to models that could not read it (2026-12-04, the IDE: 503). The form is rebuilt with the
  * file part replaced; anything unexpected (no file part, ffmpeg missing or failing) leaves the body as it came.
+ *
+ * MP4/M4A (Record's iPhone parts) is never converted (2026-12-11, Record: every meeting since 5 Dec was written over
+ * silence): the speech service reads it as it always has, and ffmpeg cannot read an M4A from a pipe when its index sits
+ * at the end, as the iPhone writes it: it answered a 78-byte WAV header with no sound, exit 0, and that went on. Other
+ * formats are converted from a file, not a pipe, and a result under half a second of sound is not used.
  */
 const FFMPEG = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"].find((p) => existsSync(p));
+/** 16 kHz mono 16-bit: 32,000 bytes a second, plus the 44-byte header. */
+const HALF_SECOND = 44 + 16_000;
+export const isMp4 = (audio: Buffer) => audio.length >= 12 && audio.subarray(4, 8).toString("latin1") === "ftyp";
 export async function asWav(body: Buffer, contentType: string): Promise<Buffer> {
   const boundary = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
   if (!boundary || !FFMPEG) return body;
@@ -53,12 +63,14 @@ export async function asWav(body: Buffer, contentType: string): Promise<Buffer> 
   const end = text.indexOf(`\r\n${sep}`, start);
   if (start < 0 || end < 0) return body;
   const audio = body.subarray(start, end);
-  if (audio.subarray(0, 4).toString("latin1") === "RIFF") return body;
+  if (audio.subarray(0, 4).toString("latin1") === "RIFF" || isMp4(audio)) return body;
+  const dir = mkdtempSync(join(tmpdir(), "mux-wav-"));
+  const input = join(dir, "in");
+  writeFileSync(input, audio);
   const wav = await new Promise<Buffer | null>((done) => {
-    const p = execFile(FFMPEG, ["-loglevel", "error", "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024, timeout: 60_000 }, (e, out) => done(e || !out.length ? null : out));
-    p.stdin?.on("error", () => undefined);
-    p.stdin?.end(audio);
+    execFile(FFMPEG, ["-loglevel", "error", "-i", input, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-f", "wav", "pipe:1"], { encoding: "buffer", maxBuffer: 256 * 1024 * 1024, timeout: 60_000 }, (e, out) => done(e || !out || out.length < HALF_SECOND ? null : out));
   });
+  rmSync(dir, { recursive: true, force: true });
   if (!wav) return body;
   const partStart = Math.max(0, head.index - 2);
   const newHead = Buffer.from(`${text.slice(partStart, start).replace(/filename="[^"]*"/i, 'filename="audio.wav"').replace(/Content-Type:[^\r\n]*/i, "Content-Type: audio/wav")}`, "latin1");
