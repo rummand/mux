@@ -1,0 +1,473 @@
+"""Scene renders for mux: Thread's set (a GLB) dressed with real materials and rendered by Blender's Cycles on this Mac.
+
+Thread's Sets sends a set as it is built (grey parts named by material slot) with cameras, a sky and a few words of
+dressing; Blender, headless, gives it PBR materials, a ground, a physical sky and plants, and renders a colour picture
+and an exact depth per camera. No model: the realism is the path tracer's. docs/scene-render.md has the long form
+(the contract, the material library, the CC0 assets and their licences, timings and memory measured on this Mac).
+
+Runs with the system's python3 (standard library only), launchd agent com.mux.scene-render on 127.0.0.1:8319
+(deploy/scene-render.sh). Each job is its own Blender process (`Blender -b --factory-startup --python
+render_scene.py -- job.json`), so nothing stays in memory between jobs: idle, this server holds a few MB and Blender none.
+
+- One job at a time; jobs wait in a queue (at most MUX_SCENE_QUEUE).
+- Memory: a job starts only with MUX_SCENE_NEED_GB free (macOS's free + inactive + purgeable); a new job is refused
+  (429 busy, in words) while nothing runs and the Mac lacks it, and a queued job that no longer fits fails as
+  out_of_memory. While Blender runs its physical footprint (what Activity Monitor shows, Metal's buffers included) is
+  read every half second: that is `stats.peak_gb`, and past MUX_SCENE_MAX_GB the render is stopped (out_of_memory).
+- A render with no word from Blender for MUX_SCENE_STALL_S, or longer than MUX_SCENE_TIMEOUT_S, is stopped.
+- Cancel stops Blender at once (SIGTERM, then SIGKILL).
+- Nothing about a set is logged: not its parts, not its words. The GLB and pictures live in the job's folder under
+  MUX_SCENE_WORK only, and a finished job is kept KEEP_S (1 hour), then deleted (404).
+
+Contract (Thread is built against it):
+  POST /v1/scenes/renders {glb_b64, cameras: [{id, pos, quat, focalMm, sensorMm}], size, sky, dress, quality, passes}
+       → 202 {id, status: "queued", model: "scene-render"}
+  GET  /v1/scenes/renders/{id} → {id, status, progress, error?, stats?: {seconds, peak_gb, samples, …}}
+  GET  /v1/scenes/renders/{id}/colour?camera=<id> → image/png
+  GET  /v1/scenes/renders/{id}/depth?camera=<id>  → image/png, 16-bit, Z in mm (0 none)
+  POST /v1/scenes/renders/{id}/cancel → {id, status}
+"""
+import ctypes, ctypes.util, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+import scene_lib as L  # noqa: E402
+
+home = os.path.expanduser
+PORT = int(os.environ.get("MUX_SCENE_PORT", "8319"))
+MODEL = os.environ.get("MUX_SCENE_MODEL", "blender")   # the mux model id this server answers for
+ROUTE = "scene-render"                                 # what the contract calls it
+BLENDER = os.environ.get("MUX_SCENE_BLENDER", "/Applications/Blender.app/Contents/MacOS/Blender")
+SCRIPT = os.environ.get("MUX_SCENE_SCRIPT", os.path.join(here, "render_scene.py"))
+ASSETS = home(os.environ.get("MUX_SCENE_ASSETS", "~/.mux/scene-assets"))
+WORK = home(os.environ.get("MUX_SCENE_WORK", "~/.mux/scene-render/jobs"))
+KEEP_S = float(os.environ.get("MUX_SCENE_KEEP_S", "3600"))
+MAX_QUEUE = int(os.environ.get("MUX_SCENE_QUEUE", "4"))
+NEED_GB = float(os.environ.get("MUX_SCENE_NEED_GB", "8"))
+MAX_GB = float(os.environ.get("MUX_SCENE_MAX_GB", "40"))
+STALL_S = float(os.environ.get("MUX_SCENE_STALL_S", "300"))
+TIMEOUT_S = float(os.environ.get("MUX_SCENE_TIMEOUT_S", "3600"))
+# Cycles on Metal sizes its path states for all 60 GPU cores: 10 GB before a scene is loaded. A quarter of them renders
+# the measured sets as fast and halves the peak (docs/scene-render.md: the house final 13.4 → 6.2 GB, 13.0 → 12.4 s).
+STATES_FACTOR = os.environ.get("MUX_SCENE_STATES_FACTOR", "0.25")
+MAX_BODY = 210 * 1024 * 1024
+SAMPLE_RE = re.compile(r"Sample (\d+)/(\d+)")
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Job:
+    def __init__(self, req):
+        self.id = "scene_" + secrets.token_hex(12)
+        self.req = req  # validated request; the GLB goes to disk when the job starts, then this is dropped
+        self.status = "queued"
+        self.progress = 0.0
+        self.error = None
+        self.stats = None
+        self.cameras = [c["id"] for c in req["cameras"]]
+        self.passes = list(req["passes"])
+        self.dir = os.path.join(WORK, self.id)
+        self.created = time.time()
+        self.finished = None
+        self.cancel = threading.Event()
+        self.proc = None
+
+    def view(self):
+        out = {"id": self.id, "object": "scene.render", "status": self.status, "progress": round(self.progress, 3), "model": ROUTE,
+               "cameras": self.cameras, "passes": self.passes, "created_at": int(self.created)}
+        if self.error:
+            out["error"] = self.error
+        if self.stats:
+            out["stats"] = self.stats
+        return out
+
+    def end(self, status, error=None):
+        self.status = status
+        self.error = error
+        self.finished = time.time()
+        self.req = None
+
+
+_jobs = {}
+_jobs_lock = threading.Lock()
+_queue = queue.Queue()
+_running = threading.Lock()
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+# ── Memory ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def available_gb():
+    """What macOS could hand out now (free, inactive, purgeable, speculative pages); None where it cannot be read."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=5).stdout
+        page = int(out.split("page size of ")[1].split()[0])
+        pages = {k.strip(): int(v.strip().rstrip(".")) for k, v in (ln.split(":", 1) for ln in out.splitlines()[1:] if ":" in ln)}
+        n = sum(pages.get(k, 0) for k in ("Pages free", "Pages inactive", "Pages purgeable", "Pages speculative"))
+        return n * page / 1024**3
+    except Exception:  # noqa: BLE001
+        return None
+
+
+_libproc = None
+
+
+def footprint_gb(pid):
+    """A process's physical footprint (rusage_info_v2 ri_phys_footprint: its memory as Activity Monitor counts it,
+    Metal's buffers included), or None."""
+    global _libproc
+    if sys.platform != "darwin":
+        return None
+    try:
+        if _libproc is None:
+            _libproc = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+        buf = ctypes.create_string_buffer(512)
+        if _libproc.proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(2), buf) != 0:  # RUSAGE_INFO_V2
+            return None
+        # ri_uuid[16], then uint64: user, system, pkg_idle_wkups, interrupt_wkups, pageins, wired, resident, phys_footprint
+        return int.from_bytes(buf.raw[16 + 7 * 8:16 + 8 * 8], "little") / 1024**3
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def has_room(need):
+    have = available_gb()
+    return not need or have is None or have >= need, have
+
+
+def busy_reason():
+    """Why a new job cannot be taken now, in words, or None. Only when nothing runs or waits: a job already accepted
+    means the room was there, and the queue holds the rest."""
+    with _jobs_lock:
+        if any(j.status in ("queued", "running") for j in _jobs.values()):
+            return None
+    ok, have = has_room(NEED_GB)
+    if ok:
+        return None
+    return (f"the Mac is busy: it has {have:.0f} GB of memory free and a scene render needs about {NEED_GB:g} GB; "
+            "try again when it is less busy")
+
+
+# ── Blender ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def stop(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return
+    for _ in range(30):
+        if proc.poll() is not None:
+            return
+        time.sleep(0.1)
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def render(job, req):
+    """Run Blender on the job; returns stats. Progress: the dressing to 0.08, the colour passes to 0.93, depth after."""
+    os.makedirs(job.dir, exist_ok=True)
+    with open(os.path.join(job.dir, "set.glb"), "wb") as f:
+        f.write(req["glb"])
+    spec = L.job_spec(req, job.dir, ASSETS)
+    with open(os.path.join(job.dir, "job.json"), "w") as f:
+        json.dump(spec, f)
+    n = len(req["cameras"])
+    has_colour, has_depth = "colour" in req["passes"], "depth" in req["passes"]
+    w_colour = 0.85 if has_colour and has_depth else 0.92 if has_colour else 0.0
+    w_depth = 0.92 - w_colour
+    cmd = [BLENDER, "-b", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python", SCRIPT, "--", os.path.join(job.dir, "job.json")]
+    env = {**os.environ, "PYTHONNOUSERSITE": "1", "CYCLES_CONCURRENT_STATES_FACTOR": STATES_FACTOR}
+    t0 = time.time()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, cwd=job.dir, env=env, start_new_session=True)
+    job.proc = proc
+    state = {"last": time.time(), "peak": 0.0, "tail": [], "phase": None, "cam": 0, "done": False, "lines": 0}
+
+    def watch():
+        while proc.poll() is None:
+            fp = footprint_gb(proc.pid)
+            if fp is not None:
+                state["peak"] = max(state["peak"], fp)
+                if fp > MAX_GB:
+                    state["killed"] = f"Blender used {fp:.0f} GB, over this server's cap of {MAX_GB:g} GB: the set is too big for one render here"
+                    stop(proc)
+                    return
+            if job.cancel.is_set():
+                stop(proc)
+                return
+            if time.time() - state["last"] > STALL_S:
+                state["killed"] = f"Blender said nothing for {STALL_S:g} s"
+                stop(proc)
+                return
+            if time.time() - t0 > TIMEOUT_S:
+                state["killed"] = f"the render took over {TIMEOUT_S:g} s"
+                stop(proc)
+                return
+            time.sleep(0.5)
+
+    threading.Thread(target=watch, daemon=True).start()
+    for line in proc.stdout:
+        state["last"] = time.time()
+        line = line.rstrip()
+        state["tail"] = (state["tail"] + [line])[-30:]
+        if line.startswith("MUX "):
+            parts = line.split()
+            if parts[1] == "camera":
+                state["phase"], state["cam"] = parts[2], int(parts[3])
+                base = 0.08 + (w_colour if parts[2] == "depth" else 0.0)
+                job.progress = max(job.progress, base + (w_colour if parts[2] == "colour" else w_depth) * state["cam"] / n)
+            elif parts[1] == "stage" and parts[2] == "ready":
+                job.progress = max(job.progress, 0.08)
+            elif parts[1] == "stage" and parts[2] == "plants":
+                job.progress = max(job.progress, 0.03)
+            elif parts[1] == "done":
+                state["done"] = True
+            continue
+        m = SAMPLE_RE.search(line)
+        if m and state["phase"] == "colour":
+            k, total = int(m.group(1)), max(1, int(m.group(2)))
+            job.progress = max(job.progress, 0.08 + w_colour * (state["cam"] + k / total) / n)
+    proc.wait()
+    if job.cancel.is_set():
+        raise Cancelled()
+    if state.get("killed"):
+        err = MemoryError if "GB" in state["killed"] else RuntimeError
+        raise err(state["killed"])
+    if proc.returncode != 0 or not state["done"]:
+        # The reason Blender gave, never a line about the set itself (Blender's errors name operators and files)
+        why = (next((ln for ln in reversed(state["tail"]) if re.match(r"^\w+(Error|Exception): ", ln)), "")
+               or next((ln for ln in reversed(state["tail"]) if "Error" in ln or "error" in ln), "") or f"Blender exited with {proc.returncode}")
+        raise RuntimeError(why[:300])
+    try:
+        stats = json.load(open(os.path.join(job.dir, "stats.json")))
+    except (OSError, ValueError):
+        stats = {}
+    for i, cid in enumerate(job.cameras):
+        for p in req["passes"]:
+            if not os.path.isfile(os.path.join(job.dir, f"{p}-{i}.png")):
+                raise RuntimeError(f"Blender wrote no {p} picture for camera {cid}")
+    return {"seconds": round(time.time() - t0, 1), "peak_gb": round(state["peak"], 2), "samples": req["samples"], "quality": req["quality"],
+            "size": "x".join(map(str, req["size"])), **{k: v for k, v in stats.items() if k in ("triangles", "device", "plants", "plant_source", "sky", "exposure", "interior_lights", "cameras")}}
+
+
+# ── Jobs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def run(job):
+    with _running:
+        if job.status != "queued":  # cancelled while it waited
+            return
+        ok, have = has_room(NEED_GB)
+        if not ok:
+            job.end("failed", {"type": "out_of_memory", "message": f"only {have:.0f} GB free on this Mac when the render's turn came; it needs about {NEED_GB:g} GB: try again later"})
+            return
+        job.status = "running"
+        req = job.req
+        job.req = None
+        try:
+            job.stats = render(job, req)
+            job.progress = 1.0
+            job.end("succeeded")
+        except Cancelled:
+            job.end("cancelled")
+        except Exception as e:  # noqa: BLE001 – the caller gets the reason; never the set
+            msg = str(e)[:300] or type(e).__name__
+            kind = "out_of_memory" if isinstance(e, MemoryError) else "server_error"
+            log(f"job {job.id} failed: {type(e).__name__}")
+            job.end("failed", {"type": kind, "message": msg})
+        finally:
+            job.proc = None
+            for f in ("set.glb", "job.json"):
+                try:
+                    os.unlink(os.path.join(job.dir, f))
+                except OSError:
+                    pass
+            if job.status != "succeeded":
+                shutil.rmtree(job.dir, ignore_errors=True)
+
+
+def worker():
+    while True:
+        job = _queue.get()
+        try:
+            run(job)
+        finally:
+            _queue.task_done()
+
+
+def submit(req):
+    with _jobs_lock:
+        waiting = sum(1 for j in _jobs.values() if j.status in ("queued", "running"))
+        if waiting >= MAX_QUEUE:
+            return None
+        job = Job(req)
+        _jobs[job.id] = job
+    _queue.put(job)
+    return job
+
+
+def cancel(job):
+    if job.status in ("queued", "running"):
+        job.cancel.set()
+        if job.status == "queued":
+            job.end("cancelled")
+        else:
+            job.status = "cancelled"  # Blender is stopped by the watcher within half a second; no pictures come
+            stop(job.proc)
+    return job
+
+
+def forget(job):
+    shutil.rmtree(job.dir, ignore_errors=True)
+
+
+def get(job_id):
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if job and job.finished and time.time() - job.finished > KEEP_S:
+            del _jobs[job_id]
+            forget(job)
+            return None
+        return job
+
+
+def reap():
+    with _jobs_lock:
+        old = [j for j in _jobs.values() if j.finished and time.time() - j.finished > KEEP_S]
+        for j in old:
+            del _jobs[j.id]
+    for j in old:
+        forget(j)
+
+
+def reaper():
+    while True:
+        time.sleep(30)
+        reap()
+
+
+def running():
+    with _jobs_lock:
+        return any(j.status == "running" for j in _jobs.values())
+
+
+# ── HTTP ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _send(self, status, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _error(self, status, message, kind=None):
+        self._send(status, {"error": {"message": message, "type": kind or ("invalid_request_error" if status < 500 else "server_error")}})
+
+    def do_GET(self):
+        u = urlsplit(self.path)
+        path = u.path.rstrip("/")
+        if path in ("", "/health", "/v1/models"):
+            # loaded: Blender is running now. need_gb: what a render needs free when none runs (mux makes the room)
+            busy = running()
+            return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "route": ROUTE, "loaded": busy,
+                                                                 "need_gb": 0 if busy else NEED_GB, "blender": os.path.isfile(BLENDER)}]})
+        parts = path.split("/")  # ["", "v1", "scenes", "renders", id, (colour|depth)]
+        if len(parts) in (5, 6) and parts[1:4] == ["v1", "scenes", "renders"]:
+            job = get(parts[4])
+            if not job:
+                return self._error(404, "no such scene render (or it expired: renders are kept 1 hour)", "not_found")
+            if len(parts) == 5:
+                return self._send(200, job.view())
+            if parts[5] in ("colour", "depth"):
+                if parts[5] not in job.passes:
+                    return self._error(404, f"this render has no {parts[5]} pass (passes: {', '.join(job.passes)})", "not_found")
+                cam = (parse_qs(u.query).get("camera") or [None])[0]
+                if cam is None and len(job.cameras) == 1:
+                    cam = job.cameras[0]
+                if cam not in job.cameras:
+                    return self._error(400 if cam is None else 404, "camera=<id> names one of the render's cameras: " + ", ".join(job.cameras), "invalid_request_error" if cam is None else "not_found")
+                if job.status != "succeeded":
+                    return self._error(409, f"the render is {job.status}, not ready", "not_ready")
+                try:
+                    data = open(os.path.join(job.dir, f"{parts[5]}-{job.cameras.index(cam)}.png"), "rb").read()
+                except OSError:
+                    return self._error(404, "the picture is gone (renders are kept 1 hour)", "not_found")
+                self.send_response(200)
+                self.send_header("content-type", "image/png")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+        self._error(404, "not found", "not_found")
+
+    def do_POST(self):
+        path = urlsplit(self.path).path.rstrip("/")
+        try:
+            length = int(self.headers.get("content-length") or 0)
+        except ValueError:
+            return self._error(400, "bad content-length")
+        if length > MAX_BODY:
+            self.close_connection = True
+            return self._error(413, f"the body is over {MAX_BODY // 1024 // 1024} MB", "request_too_large")
+        raw = self.rfile.read(length) if length else b""
+        parts = path.split("/")
+        if path == "/v1/scenes/renders":
+            try:
+                b = json.loads(raw or b"{}")
+            except ValueError:
+                return self._error(400, "the body is not JSON")
+            try:
+                req = L.validate(b)
+            except L.BadInput as e:
+                return self._error(400, str(e))
+            if not os.path.isfile(BLENDER):
+                return self._error(503, f"Blender is not installed on this Mac ({BLENDER}): run deploy/scene-render.sh", "backend_missing")
+            why = busy_reason()
+            if why:
+                return self._error(429, why, "busy")
+            job = submit(req)
+            if job is None:
+                return self._error(429, f"the Mac is busy: {MAX_QUEUE} scene renders are already waiting or being made; try again later", "queue_full")
+            return self._send(202, {"id": job.id, "object": "scene.render", "status": job.status, "model": ROUTE})
+        if len(parts) == 6 and parts[1:4] == ["v1", "scenes", "renders"] and parts[5] == "cancel":
+            job = get(parts[4])
+            if not job:
+                return self._error(404, "no such scene render (or it expired)", "not_found")
+            cancel(job)
+            return self._send(200, {"id": job.id, "status": job.status})
+        self._error(404, "not found", "not_found")
+
+    def log_message(self, *_):
+        pass
+
+
+def start(port=PORT):
+    """The server and its threads; serve_forever() is the caller's (tests run it on a thread)."""
+    os.makedirs(WORK, exist_ok=True)
+    # Jobs left by a server that stopped: nothing can fetch them now
+    for d in os.listdir(WORK):
+        if d.startswith("scene_"):
+            shutil.rmtree(os.path.join(WORK, d), ignore_errors=True)
+    threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=reaper, daemon=True).start()
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+if __name__ == "__main__":
+    log(f"scene-render on 127.0.0.1:{PORT}: {MODEL} ({BLENDER}), needs {NEED_GB:g} GB free, capped at {MAX_GB:g} GB, kept {KEEP_S / 60:g} min, assets {ASSETS}")
+    start().serve_forever()

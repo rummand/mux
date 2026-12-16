@@ -40,6 +40,7 @@ SaaS (OpenAI / Anthropic SDK, curl)          Nexus (Railway → Funnel → Caddy
    ├─ /v1/videos/generations  /v1/videos/{id}      async video jobs: Wan2.1-VACE-1.3B (depth control), local
    ├─ /v1/depth  /v1/reconstruct  /v1/reconstruct/{id}   measure: Depth Pro; MapAnything (cameras, metric points), local
    ├─ /v1/backdrops  /v1/backdrops/{id}(/panorama|/depth|/dome)   backdrops: HunyuanWorld 1.0 panorama + MoGe-2 dome, local
+   ├─ /v1/scenes/renders  /v1/scenes/renders/{id}(/colour|/depth)   scene renders: Thread's set dressed + Blender Cycles, local
    ├─ /v1/systemone          Jev's System One (Laya / Clef / d3 / d1, or hosted Jev)
    ├─ /v1/search  /v1/read   shared services: web search (SearXNG), the page reader (pages, links, files)
    ├─ /v1/convert            documents to PDF: LibreOffice headless on the Mac, its network denied by the OS
@@ -472,6 +473,17 @@ It needs ~30 GB free to load: mux lets its idle models go first (`roomForService
 why. Licences: Tencent's community licence (its territory excludes the EU, where this Mac is: an accepted risk under
 the owner's rule; outputs never train other models) and FLUX.1 [dev] Non-Commercial. `--image` adds FLUX.1-Fill-dev for
 backdrops from a photo. This Mac, the Railway gateway and Thread's tenant at once: `./deploy/setup-backdrop.sh`.
+
+Scene renders (2026-12-16, `docs/scene-render.md`; Thread's Sets, the hidden builder): `./deploy/scene-render.sh` checks
+**Blender 5.3** (GPL-2.0-or-later, run as a program) in /Applications, fetches ~375 MB of **CC0 Poly Haven** textures,
+plants and two sky HDRIs once (pinned by Poly Haven's hash, MD5-checked) and makes them a plant library, and runs
+`server/scene/scene_server.py` (system python3, standard library) as launchd agent com.mux.scene-render (:8319, one
+headless Blender per render, nothing held between). It becomes `blender` on the route `scene-render` (kind
+`scene-render`). `POST /v1/scenes/renders {glb_b64, cameras, size, sky, dress, quality, passes}` → 202 `{id, status,
+model: "scene-render"}`; poll `GET /v1/scenes/renders/{id}` (`stats: {seconds, peak_gb, samples, …}`); `/colour?camera=`
+(PNG) and `/depth?camera=` (16-bit PNG, Z in mm); `/cancel`. Kept an hour. Every slot of Thread's sets and its words
+become PBR materials, a ground, a physical sky, metered exposure and CC0 plants; Cycles on Metal. The house: 4 s draft,
+13 s final for two 1600 × 900 cameras, ~6 GB. `--measure` for the numbers, `--railway` for the gateway and `thread`.
 
 The Mac for Ask mux: `./deploy/computer.sh` installs Peekaboo (CLI and the signed Peekaboo.app, whose Bridge holds
 the Screen Recording and Accessibility grants) so Ask mux can look at the screen and apps (`computer_look`,

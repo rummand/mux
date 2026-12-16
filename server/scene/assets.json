@@ -1,0 +1,350 @@
+{
+ "source": "Poly Haven (polyhaven.com), every asset CC0 1.0 (public domain); fetched once with server/scene/fetch_assets.py",
+ "licence": "CC0 1.0 Universal: https://polyhaven.com/license \u2014 no conditions; credit given anyway in docs/scene-render.md",
+ "assets": [
+  {
+   "id": "red_brick_03",
+   "type": "texture",
+   "res": "2k",
+   "use": "brick",
+   "name": "Red Brick 03",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "aafb7cb55b993b0d363fcc53cf5597ad25f38ef6",
+   "tile_m": 1.0
+  },
+  {
+   "id": "concrete_floor_02",
+   "type": "texture",
+   "res": "2k",
+   "use": "concrete",
+   "name": "Concrete Floor 02",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "b047f5c1c115638de280913cdfb646c35048e503",
+   "tile_m": 2.0
+  },
+  {
+   "id": "asphalt_02",
+   "type": "texture",
+   "res": "2k",
+   "use": "asphalt",
+   "name": "Asphalt 02",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "2839a331f389f6ad1e30a78f24db58369d92f742",
+   "tile_m": 3.0
+  },
+  {
+   "id": "white_plaster_02",
+   "type": "texture",
+   "res": "2k",
+   "use": "plaster",
+   "name": "White Plaster 02",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "508068441dd24eb06ef6d269a43f6ea7c8bade6b",
+   "tile_m": 1.0
+  },
+  {
+   "id": "oak_veneer_01",
+   "type": "texture",
+   "res": "2k",
+   "use": "oak",
+   "name": "Oak Veneer 01",
+   "authors": [
+    "Jenelle van Heerden"
+   ],
+   "files_hash": "a443b579da009eae524d5d318fc999faf964671a",
+   "tile_m": 1.83
+  },
+  {
+   "id": "wood_floor_deck",
+   "type": "texture",
+   "res": "2k",
+   "use": "decking",
+   "name": "Wood Floor Deck",
+   "authors": [
+    "Dimitrios Savva"
+   ],
+   "files_hash": "3e27c4f1228d6f2c6ee3b27cbd2a9fc7f0d7117f",
+   "tile_m": 1.8
+  },
+  {
+   "id": "weathered_planks",
+   "type": "texture",
+   "res": "2k",
+   "use": "timber boards",
+   "name": "Weathered Planks",
+   "authors": [
+    "Dario Barresi",
+    "Dimitrios Savva"
+   ],
+   "files_hash": "d1e9bc9a7a2bfc0d2bd642a7bc18519b539e6339",
+   "tile_m": 2.0
+  },
+  {
+   "id": "leafy_grass",
+   "type": "texture",
+   "res": "2k",
+   "use": "grass ground",
+   "name": "Leafy Grass",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "files_hash": "90fd49a21ddface404d32d9956c3a9f3ca8e0679",
+   "tile_m": 2.0
+  },
+  {
+   "id": "brown_mud_dry",
+   "type": "texture",
+   "res": "2k",
+   "use": "earth ground",
+   "name": "Brown Mud Dry",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "bc73d5f8aa2cd4217f2f3e911cd9ab6fdbb1a221",
+   "tile_m": 1.3
+  },
+  {
+   "id": "sandy_gravel_02",
+   "type": "texture",
+   "res": "2k",
+   "use": "gravel",
+   "name": "Sandy Gravel 02",
+   "authors": [
+    "Dario Barresi"
+   ],
+   "files_hash": "d8350a4c74bb92100ac3a039655b7f9ff935f988",
+   "tile_m": 2.53
+  },
+  {
+   "id": "concrete_pavement",
+   "type": "texture",
+   "res": "2k",
+   "use": "pavement",
+   "name": "Concrete Pavement",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "files_hash": "13659c72c1314d12b0c5cd809f89ccc9fec09cbf",
+   "tile_m": 1.8
+  },
+  {
+   "id": "granite_tile",
+   "type": "texture",
+   "res": "2k",
+   "use": "granite (kerbs, stone)",
+   "name": "Granite Tile",
+   "authors": [
+    "Charlotte Baglioni"
+   ],
+   "files_hash": "e9721ed5c35b6d2dc5ad0dc9f8e9fd1b407949ff",
+   "tile_m": 2.3
+  },
+  {
+   "id": "roof_slates_02",
+   "type": "texture",
+   "res": "2k",
+   "use": "slate roof",
+   "name": "Roof Slates 02",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "747e15373011aa8372cdd7524f5da06130839f8f",
+   "tile_m": 3.0
+  },
+  {
+   "id": "clay_roof_tiles_02",
+   "type": "texture",
+   "res": "2k",
+   "use": "clay tile roof",
+   "name": "Clay Roof Tiles 02",
+   "authors": [
+    "Amal Kumar"
+   ],
+   "files_hash": "a9f30dc8f73f248bfbaeed2325690422c5c8dd1d",
+   "tile_m": 2.5
+  },
+  {
+   "id": "corrugated_iron",
+   "type": "texture",
+   "res": "2k",
+   "use": "corrugated metal",
+   "name": "Corrugated Iron",
+   "authors": [
+    "Jenelle van Heerden",
+    "Dimitrios Savva"
+   ],
+   "files_hash": "32412884f4522418b4598d9631610b2331e8ca58",
+   "tile_m": 1.12
+  },
+  {
+   "id": "rust_coarse_01",
+   "type": "texture",
+   "res": "2k",
+   "use": "corten and rust",
+   "name": "Rust Coarse 01",
+   "authors": [
+    "Dimitrios Savva",
+    "Rico Cilliers"
+   ],
+   "files_hash": "c20faac0db66a29d5b52f5c45a4ca333e5d6471d",
+   "tile_m": 2.2
+  },
+  {
+   "id": "cobblestone_floor_04",
+   "type": "texture",
+   "res": "2k",
+   "use": "cobbles",
+   "name": "Cobblestone Floor 04",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "6e3f61fcc650eb9e004c0596cb35f87c4dcf9e1b",
+   "tile_m": 1.5
+  },
+  {
+   "id": "rocks_ground_02",
+   "type": "texture",
+   "res": "2k",
+   "use": "rock on steep terrain",
+   "name": "Rocks Ground 02",
+   "authors": [
+    "Rob Tuytel"
+   ],
+   "files_hash": "46c727637c50e9fb161f39ecab7a36e35a106131",
+   "tile_m": 2.0
+  },
+  {
+   "id": "island_tree_01",
+   "type": "model",
+   "res": "1k",
+   "use": "trees",
+   "name": "Island Tree 01",
+   "authors": [
+    "Rob Tuytel",
+    "Rico Cilliers"
+   ],
+   "files_hash": "8ae1db629c59d967076a9c0acf938b1096bbc036"
+  },
+  {
+   "id": "island_tree_02",
+   "type": "model",
+   "res": "1k",
+   "use": "trees",
+   "name": "Island Tree 02",
+   "authors": [
+    "Rob Tuytel",
+    "Rico Cilliers"
+   ],
+   "files_hash": "3a84f533aea7fd65ad3ac2e53c2038d8782fd66d"
+  },
+  {
+   "id": "tree_small_02",
+   "type": "model",
+   "res": "1k",
+   "use": "trees",
+   "name": "Tree Small 02",
+   "authors": [
+    "Rico Cilliers"
+   ],
+   "files_hash": "037f0625ac1eb363f3b1e2ff75813f248496c67b"
+  },
+  {
+   "id": "shrub_01",
+   "type": "model",
+   "res": "1k",
+   "use": "shrubs",
+   "name": "Shrub 01",
+   "authors": [
+    "Rico Cilliers"
+   ],
+   "files_hash": "b962e00abd51cece23b2878ce436f9a5b3c36729"
+  },
+  {
+   "id": "shrub_02",
+   "type": "model",
+   "res": "1k",
+   "use": "shrubs",
+   "name": "Shrub 02",
+   "authors": [
+    "Rico Cilliers"
+   ],
+   "files_hash": "b8a0252030e27a0d209db5e564cd6aa62e2bb9db"
+  },
+  {
+   "id": "shrub_03",
+   "type": "model",
+   "res": "1k",
+   "use": "shrubs",
+   "name": "Shrub 03",
+   "authors": [
+    "Rico Cilliers"
+   ],
+   "files_hash": "54def63266ae691c3656edadb07e137996c6dde7"
+  },
+  {
+   "id": "shrub_04",
+   "type": "model",
+   "res": "1k",
+   "use": "shrubs",
+   "name": "Shrub 04",
+   "authors": [
+    "Rico Cilliers"
+   ],
+   "files_hash": "e2ec49df49d4a6ee25e245f493249e07a42a9b7d"
+  },
+  {
+   "id": "grass_medium_01",
+   "type": "model",
+   "res": "1k",
+   "use": "grass clumps",
+   "name": "Grass Medium 01",
+   "authors": [
+    "Rob Tuytel",
+    "Rico Cilliers"
+   ],
+   "files_hash": "3566804217f7a9f53740e97bea507f573795af61"
+  },
+  {
+   "id": "grass_bermuda_01",
+   "type": "model",
+   "res": "1k",
+   "use": "grass clumps",
+   "name": "Grass Bermuda 01",
+   "authors": [
+    "Rico Cilliers"
+   ],
+   "files_hash": "323cb789e567505e39afaf9b36b51dcb9d39bbd8"
+  },
+  {
+   "id": "overcast_soil_puresky",
+   "type": "hdri",
+   "res": "4k",
+   "use": "overcast sky",
+   "name": "Overcast Soil (Pure Sky)",
+   "authors": [
+    "Jarod Guest",
+    "Sergej Majboroda"
+   ],
+   "files_hash": "9033f81c52e20f80a4d4c7bad282af4fc4a8570f"
+  },
+  {
+   "id": "rogland_clear_night",
+   "type": "hdri",
+   "res": "4k",
+   "use": "night sky",
+   "name": "Rogland Clear Night",
+   "authors": [
+    "Greg Zaal"
+   ],
+   "files_hash": "ade06803bec719e9333da83cfa8df0973ad66bfc"
+  }
+ ]
+}

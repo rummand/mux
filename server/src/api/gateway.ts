@@ -14,6 +14,7 @@ import { cancelVideo, createVideo, videoContent, videoStatus } from "../router/v
 import { cancelReconstruction, createReconstruction, measureName, reconstructionStatus } from "../router/measure.js";
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
+import { cancelScene, createScene, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
 import { authenticate } from "../tenants.js";
 import { classify, parseStages } from "../priority.js";
 import { anthropicErrorType, fromOpenAI, StreamTranslator, toOpenAI, type MessagesBody } from "./anthropic.js";
@@ -372,6 +373,44 @@ async function backdropJob(req: FastifyRequest, reply: FastifyReply, what: "stat
   }
 }
 
+/** POST /v1/scenes/renders: a render starts where the route's model runs; 202 with mux's id for it. The set is never logged. */
+async function sceneCreate(req: FastifyRequest, reply: FastifyReply) {
+  const ctx = begin(req, reply, "scene.render", "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await createScene(ctx, (req.body ?? {}) as Record<string, unknown>, ac.signal);
+    finish(ctx, 202);
+    reply.headers(muxHeaders(ctx));
+    return reply.code(202).send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
+/** Status, pictures (one camera at a time) and cancel of a scene render: the caller's key, only its own jobs; not metered. */
+async function sceneJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "cancel" | ScenePass) {
+  const who = authenticate(bearer(req));
+  if (!who) return sendError(reply, "openai", new MuxError(401, "invalid_api_key", "a mux API key is required (Authorization: Bearer mux-sk-… or x-api-key)"));
+  const id = (req.params as { id: string }).id;
+  try {
+    const signal = abortOnClose(reply).signal;
+    if ((SCENE_PASSES as readonly string[]).includes(what)) {
+      const camera = (req.query as { camera?: unknown } | undefined)?.camera;
+      const f = await sceneFile(who.tenant, id, what as ScenePass, typeof camera === "string" ? camera : undefined, signal);
+      return reply.type(f.type).send(f.body);
+    }
+    return await (what === "status" ? sceneStatus(who.tenant, id, signal) : cancelScene(who.tenant, id, signal));
+  } catch (e) {
+    return sendError(reply, "openai", toMuxError(e));
+  }
+}
+
 export function registerGateway(app: FastifyInstance) {
   // Audio uploads are passed on untouched
   app.addContentTypeParser("multipart/form-data", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
@@ -396,6 +435,11 @@ export function registerGateway(app: FastifyInstance) {
   app.get("/v1/backdrops/:id", (req, reply) => backdropJob(req, reply, "status"));
   for (const f of Object.keys(BACKDROP_FILES) as BackdropFile[]) app.get(`/v1/backdrops/:id/${f}`, (req, reply) => backdropJob(req, reply, f));
   app.post("/v1/backdrops/:id/cancel", (req, reply) => backdropJob(req, reply, "cancel"));
+  // Scene renders (Thread's Sets): a set as GLB, dressed and rendered with Blender's Cycles; a picture per camera and pass
+  app.post("/v1/scenes/renders", { bodyLimit: SCENE_BODY_LIMIT }, sceneCreate);
+  app.get("/v1/scenes/renders/:id", (req, reply) => sceneJob(req, reply, "status"));
+  for (const p of SCENE_PASSES) app.get(`/v1/scenes/renders/:id/${p}`, (req, reply) => sceneJob(req, reply, p));
+  app.post("/v1/scenes/renders/:id/cancel", (req, reply) => sceneJob(req, reply, "cancel"));
   app.post("/v1/chat/completions", (req, reply) => chat(req, reply, "openai"));
   app.post("/v1/messages", (req, reply) => chat(req, reply, "anthropic"));
   app.post("/v1/embeddings", (req, reply) => simple(req, reply, "openai.embeddings", (ctx, s) => runEmbeddings(ctx, req.body as never, s)));

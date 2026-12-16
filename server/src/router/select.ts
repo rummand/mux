@@ -146,7 +146,7 @@ export const isRouterModel = (m: Model, router = settings().intentRouterModel) =
 export function defaultRouteName(kind: Kind, tenant: Tenant): string {
   return kind === "embedding" ? "embed" : kind === "rerank" ? "rerank" : kind === "systemone" ? "systemone"
     : kind === "transcription" ? "transcribe" : kind === "speech" ? "speak" : kind === "image" ? "image" : kind === "video" ? "video" : kind === "video-camera" ? "video-camera" : kind === "video-subject" ? "video-subject"
-    : kind === "depth" ? "depth" : kind === "reconstruct" ? "reconstruct" : kind === "backdrop" ? "backdrop" : kind === "document" ? "convert" : kind === "realtime" ? "realtime" : kind === "face" ? "face" : tenant.default_route || "auto";
+    : kind === "depth" ? "depth" : kind === "reconstruct" ? "reconstruct" : kind === "backdrop" ? "backdrop" : kind === "scene-render" ? "scene-render" : kind === "document" ? "convert" : kind === "realtime" ? "realtime" : kind === "face" ? "face" : tenant.default_route || "auto";
 }
 
 export function decide(tenant: Tenant, requested: string | undefined, kind: Kind, f: Features | null, affinity?: string | null): Decision {

@@ -32,6 +32,7 @@ const KIND_COLORS: Record<string, string> = {
   depth: "var(--text-muted)",
   reconstruct: "var(--text-muted)",
   backdrop: "var(--text-muted)",
+  "scene-render": "var(--text-muted)",
   document: "var(--text-muted)",
   speech: "var(--text-muted)",
 };

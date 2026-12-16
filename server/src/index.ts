@@ -58,6 +58,7 @@ function seed() {
       ["realtime", "Duplex voice engines behind WebSocket /v1/realtime (Haru-4B, MiniCPM-o 4.5: trials); the cascade itself uses transcribe, a chat route and speak", "realtime", "priority"],
       ["face", "Bloom's talking face for /v1/realtime sessions that ask for it (session.start face: true): MuseTalk 1.5 on MLX, Bloom's speech in, pictures out (docs/face.md)", "face", "priority"],
       ["backdrop", "A 360° panorama, its depth and a dome mesh from text or an image (Thread's Sets backdrops), as an async job: POST /v1/backdrops, then poll /v1/backdrops/{id}", "backdrop", "priority"],
+      ["scene-render", "A set rendered for real (Thread's Sets): a GLB dressed with PBR materials, a ground, a sky and plants and rendered with Blender's Cycles on the Mac, a colour picture and an exact depth per camera, as an async job: POST /v1/scenes/renders, then poll /v1/scenes/renders/{id}", "scene-render", "priority"],
     ];
     // Any route missing (a first boot, or one added in a newer mux) is created empty; existing ones are left as they are.
     for (const [name, description, kind, strategy] of routes) if (!getRoute(name)) upsertRoute({ name, description, kind, strategy, candidates: [] });

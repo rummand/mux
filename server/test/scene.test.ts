@@ -1,0 +1,266 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const dir = mkdtempSync(join(tmpdir(), "mux-scene-"));
+process.env.MUX_HOME = dir;
+process.env.MUX_DB = join(dir, "mux.db");
+process.env.MUX_PORT = "1";
+process.env.MUX_ADMIN_TOKEN = "admin-token";
+
+const GLB = Buffer.from("glTF\x02\x00\x00\x00 kestrel-4417 red brick tower").toString("base64");
+const CAMS = [{ id: "front", pos: [0, 1.6, 8], quat: [0, 0, 0, 1], focalMm: 35, sensorMm: [36, 24] }, { id: "side", pos: [8, 1.6, 0], quat: [0, 0.7071, 0, 0.7071], focalMm: 50, sensorMm: [36, 24] }];
+const ASK = { glb_b64: GLB, cameras: CAMS, size: "1600x900", sky: { preset: "golden" }, dress: { ground: "grass", vegetation: 0.3, look: "kestrel-4417" }, quality: "draft", passes: ["colour", "depth"] };
+const STATS = { seconds: 18.6, peak_gb: 6.2, samples: 32 };
+const PICS: Record<string, Buffer> = { "colour:front": Buffer.from("\x89PNG colour front"), "colour:side": Buffer.from("\x89PNG colour side"), "depth:front": Buffer.from("\x89PNG depth16 front"), "depth:side": Buffer.from("\x89PNG depth16 side") };
+
+// A scene server like server/scene/scene_server.py, with the same contract and jobs it numbers itself.
+async function fakeSceneServer() {
+  const state = { loaded: false, created: [] as Record<string, unknown>[], jobs: new Map<string, string>(), auth: [] as string[], busy: false, asked: [] as string[], need: null as number | null };
+  const srv = createServer(async (req: IncomingMessage, res) => {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    state.auth.push(req.headers.authorization ?? "");
+    const send = (status: number, obj: unknown) => { res.statusCode = status; res.setHeader("content-type", "application/json"); res.end(JSON.stringify(obj)); };
+    const [path, query] = (req.url ?? "").split("?");
+    state.asked.push(req.url ?? "");
+    if (req.method === "GET" && path === "/v1/models") return send(200, { object: "list", data: [{ id: "blender-test", route: "scene-render", loaded: state.loaded, need_gb: state.need ?? (state.loaded ? 0 : 8) }] });
+    if (req.method === "POST" && path === "/v1/scenes/renders") {
+      const b = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+      if (b.size === "1x1") return send(400, { error: { message: "size must be 64 to 4096 pixels a side", type: "invalid_request_error" } });
+      if (state.busy) return send(429, { error: { message: "the Mac is busy: it has 3 GB of memory free and a scene render needs about 8 GB", type: "busy" } });
+      state.created.push(b);
+      const id = `up_${state.created.length}`;
+      state.jobs.set(id, "queued");
+      return send(202, { id, object: "scene.render", status: "queued", model: "scene-render" });
+    }
+    const m = /^\/v1\/scenes\/renders\/([^/]+)(?:\/(colour|depth|cancel))?$/.exec(path);
+    if (m && state.jobs.has(m[1])) {
+      if (m[2] === "cancel") { state.jobs.set(m[1], "cancelled"); return send(200, { id: m[1], status: "cancelled" }); }
+      if (m[2]) {
+        const cam = new URLSearchParams(query ?? "").get("camera");
+        if (!cam) return send(400, { error: { message: "camera=<id> names one of the render's cameras: front, side", type: "invalid_request_error" } });
+        const pic = PICS[`${m[2]}:${cam}`];
+        if (!pic) return send(404, { error: { message: "camera=<id> names one of the render's cameras: front, side", type: "not_found" } });
+        res.statusCode = 200; res.setHeader("content-type", "image/png"); return res.end(pic);
+      }
+      state.jobs.set(m[1], "succeeded");
+      return send(200, { id: m[1], object: "scene.render", status: "succeeded", progress: 1, model: "scene-render", cameras: ["front", "side"], stats: STATS });
+    }
+    send(404, { error: { message: "no such scene render (or it expired: renders are kept 1 hour)", type: "not_found" } });
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  return { state, url: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`, close: () => srv.close() };
+}
+
+async function setupLocal(id: string, url: string, sizeBytes = 0) {
+  const { upsertModel, upsertRoute } = await import("../src/models.js");
+  upsertModel({ id, backend: "external", kind: "scene-render", base_url: url, upstream_model: "blender-test", size_bytes: sizeBytes });
+  upsertRoute({ name: "scene-render", kind: "scene-render", strategy: "priority", candidates: [id] });
+}
+
+test("scene-render: create, poll, each camera's colour and depth, and cancel through the gateway, as Thread does; only the tenant's own jobs", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { registerGateway } = await import("../src/api/gateway.js");
+  const { db } = await import("../src/db.js");
+  const up = await fakeSceneServer();
+  await setupLocal("s1", up.url);
+  upsertTenant({ id: "thread-s", name: "Thread test", allowed: ["scene-render"] });
+  upsertTenant({ id: "other-s", name: "Someone else" });
+  upsertTenant({ id: "chat-only-s", name: "Chat only", allowed: ["agent"] });
+  const thread = { authorization: `Bearer ${createKey("thread-s", "t").key}` };
+  const other = { authorization: `Bearer ${createKey("other-s", "o").key}` };
+  const chatOnly = { authorization: `Bearer ${createKey("chat-only-s", "c").key}` };
+  const app = Fastify({ bodyLimit: 64 * 1024 * 1024 });
+  registerGateway(app);
+  try {
+    const made = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: thread, payload: ASK });
+    assert.equal(made.statusCode, 202, made.body);
+    assert.equal(made.headers["x-mux-route"], "scene-render");
+    assert.equal(made.headers["x-mux-model"], "s1");
+    const job = JSON.parse(made.body);
+    assert.match(job.id, /^scene_[0-9a-f]{24}$/);
+    assert.equal(job.status, "queued");
+    assert.equal(job.model, "scene-render", "the contract's model name");
+    const sent = up.state.created[0];
+    assert.equal(sent.model, "blender-test");
+    assert.equal(sent.glb_b64, GLB, "the set goes on untouched");
+    assert.deepEqual(sent.cameras, CAMS);
+    assert.deepEqual(sent.dress, ASK.dress);
+
+    const poll = await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}`, headers: thread });
+    assert.equal(poll.statusCode, 200, poll.body);
+    const p = JSON.parse(poll.body);
+    assert.equal(p.id, job.id);
+    assert.equal(p.status, "succeeded");
+    assert.deepEqual(p.stats, STATS);
+    for (const [key, body] of Object.entries(PICS)) {
+      const [pass, cam] = key.split(":");
+      const r = await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}/${pass}?camera=${cam}`, headers: thread });
+      assert.equal(r.statusCode, 200, `${key}: ${r.body}`);
+      assert.equal(r.headers["content-type"], "image/png");
+      assert.ok(r.rawPayload.equals(body), `${key} comes through byte for byte`);
+    }
+    assert.ok(up.state.asked.includes("/v1/scenes/renders/up_1/depth?camera=side"), "the camera goes on as asked");
+    // The scene server's own answers come back as they were: no camera named, a camera it does not have
+    assert.equal((await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}/colour`, headers: thread })).statusCode, 400);
+    assert.equal((await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}/colour?camera=top`, headers: thread })).statusCode, 404);
+    const cancel = await app.inject({ method: "POST", url: `/v1/scenes/renders/${job.id}/cancel`, headers: thread });
+    assert.deepEqual(JSON.parse(cancel.body), { id: job.id, status: "cancelled" });
+
+    // Someone else's key, no key, an id that never was, a pass that is not one
+    assert.equal((await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}`, headers: other })).statusCode, 404);
+    assert.equal((await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}/depth?camera=front`, headers: other })).statusCode, 404);
+    assert.equal((await app.inject({ method: "POST", url: `/v1/scenes/renders/${job.id}/cancel`, headers: other })).statusCode, 404);
+    assert.equal((await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}` })).statusCode, 401);
+    assert.equal((await app.inject({ method: "GET", url: "/v1/scenes/renders/scene_nope", headers: thread })).statusCode, 404);
+    assert.equal((await app.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}/normals?camera=front`, headers: thread })).statusCode, 404);
+    assert.equal((await app.inject({ method: "POST", url: "/v1/scenes/renders", payload: ASK })).statusCode, 401);
+    assert.equal((await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: chatOnly, payload: ASK })).statusCode, 403);
+
+    // Bad input: 400 before any machine is asked, or the server's own 400 with its words
+    const n = up.state.created.length;
+    for (const bad of [{ cameras: CAMS }, { ...ASK, glb_b64: "" }, { ...ASK, cameras: [] }, { ...ASK, cameras: "front" }]) {
+      const r = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: thread, payload: bad });
+      assert.equal(r.statusCode, 400, r.body);
+    }
+    const badSize = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: thread, payload: { ...ASK, size: "1x1" } });
+    assert.equal(badSize.statusCode, 400);
+    assert.equal(JSON.parse(badSize.body).error.message, "size must be 64 to 4096 pixels a side");
+    assert.equal(up.state.created.length, n);
+
+    // The model by its own name reaches the same server
+    const named = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: thread, payload: { ...ASK, model: "scene-render" } });
+    assert.equal(named.statusCode, 202, named.body);
+
+    // Nothing of the set or its words is kept in the request log; polls and pictures are not metered
+    const logged = db.prepare("SELECT * FROM requests WHERE endpoint LIKE 'scene%'").all() as Record<string, unknown>[];
+    assert.ok(logged.length >= 2, `${logged.length} logged`);
+    assert.ok(!JSON.stringify(logged).includes("kestrel"), "the set's words are never logged");
+    assert.ok(!JSON.stringify(logged).includes(GLB), "the GLB is never logged");
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM requests WHERE endpoint LIKE '%scene%' AND endpoint <> 'scene.render'").get() as { n: number }).n, 0);
+  } finally {
+    await app.close();
+    up.close();
+  }
+});
+
+test("scene-render: busy on the Mac (its memory, its queue) is 503 all_models_failed in words, with no cooldown; short of memory it is never asked", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { registerGateway } = await import("../src/api/gateway.js");
+  const { inCooldown } = await import("../src/router/health.js");
+  const up = await fakeSceneServer();
+  await setupLocal("sbusy", up.url);
+  upsertTenant({ id: "busy-s", name: "Busy" });
+  const h = { authorization: `Bearer ${createKey("busy-s", "b").key}` };
+  const app = Fastify({ bodyLimit: 64 * 1024 * 1024 });
+  registerGateway(app);
+  try {
+    up.state.busy = true;
+    const r = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: h, payload: ASK });
+    assert.equal(r.statusCode, 503, r.body);
+    const e = JSON.parse(r.body).error;
+    assert.equal(e.type, "all_models_failed");
+    assert.match(e.message, /no scene can be rendered now: the Mac is busy: it has 3 GB of memory free/);
+    assert.equal(inCooldown("sbusy"), false, "busy is not failing");
+    up.state.busy = false;
+    assert.equal((await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: h, payload: ASK })).statusCode, 202);
+
+    // roomForService: a render that needs more than the Mac can free (its own need_gb) is refused before it is asked
+    await setupLocal("smem", up.url, 8 * 1024 ** 3);
+    up.state.need = 1e9;
+    const before = up.state.created.length;
+    const m = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: h, payload: ASK });
+    assert.equal(m.statusCode, 503, m.body);
+    assert.match(JSON.parse(m.body).error.message, /is busy: .* GB of memory free, and smem needs about/);
+    assert.equal(up.state.created.length, before, "the scene server was not asked");
+    assert.equal(inCooldown("smem"), false);
+  } finally {
+    await app.close();
+    up.close();
+  }
+});
+
+test("scene-render: without the route the gateway says what to run; a 150 MB set fits the body limit", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { registerGateway } = await import("../src/api/gateway.js");
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { db } = await import("../src/db.js");
+  const { upsertRoute } = await import("../src/models.js");
+  upsertTenant({ id: "big-s", name: "Big" });
+  const h = { authorization: `Bearer ${createKey("big-s", "b").key}`, "content-type": "application/json" };
+  const app = Fastify({ bodyLimit: 1024 * 1024 });
+  registerGateway(app);
+  try {
+    db.prepare("DELETE FROM routes WHERE name = 'scene-render'").run();
+    const none = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: h, payload: ASK });
+    assert.equal(none.statusCode, 503, none.body);
+    assert.match(none.body, /deploy\/scene-render\.sh/);
+    const big = Buffer.from(JSON.stringify({ ...ASK, glb_b64: "A".repeat(200 * 1024 * 1024) }));
+    assert.notEqual((await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: h, payload: big })).statusCode, 413, "a 150 MB GLB (200 MB of base64) is within the limit");
+    assert.equal((await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: h, payload: Buffer.alloc(210 * 1024 * 1024 + 1, 0x20) })).statusCode, 413);
+  } finally {
+    upsertRoute({ name: "scene-render", kind: "scene-render", strategy: "priority", candidates: [] });
+    await app.close();
+  }
+});
+
+test("scene-render: from the Railway gateway to the Mac node and on to its scene server, each with its own id", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { upsertModel, upsertRoute } = await import("../src/models.js");
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { saveProvider } = await import("../src/providers.js");
+  const { registerGateway } = await import("../src/api/gateway.js");
+  const { inCooldown } = await import("../src/router/health.js");
+  const up = await fakeSceneServer();
+  const node = Fastify({ bodyLimit: 64 * 1024 * 1024 });
+  registerGateway(node);
+  await node.listen({ port: 0, host: "127.0.0.1" });
+  const nodeUrl = `http://127.0.0.1:${(node.server.address() as AddressInfo).port}`;
+  upsertModel({ id: "snode", backend: "external", kind: "scene-render", base_url: up.url, upstream_model: "blender-test" });
+  upsertTenant({ id: "gateway-on-node-s", name: "the gateway" });
+  const gwKey = createKey("gateway-on-node-s", "g").key;
+  saveProvider({ id: "mac-s", name: "Mac test", kind: "mux", base_url: nodeUrl, api_key: gwKey, enabled: true, status: "online" });
+  upsertModel({ id: "mac-s/snode", backend: "node", kind: "scene-render", provider_id: "mac-s", upstream_model: "snode", base_url: `${nodeUrl}/v1` });
+  upsertTenant({ id: "thread-gw-s", name: "Thread" });
+  const thread = { authorization: `Bearer ${createKey("thread-gw-s", "t").key}` };
+  const gw = Fastify({ bodyLimit: 64 * 1024 * 1024 });
+  registerGateway(gw);
+  try {
+    upsertRoute({ name: "scene-render", kind: "scene-render", strategy: "priority", candidates: ["mac-s/snode", "snode"] });
+    const made = await gw.inject({ method: "POST", url: "/v1/scenes/renders", headers: thread, payload: ASK });
+    assert.equal(made.statusCode, 202, made.body);
+    assert.equal(made.headers["x-mux-model"], "mac-s/snode");
+    const job = JSON.parse(made.body);
+    assert.equal(job.model, "scene-render");
+    assert.equal(up.state.created.at(-1)!.model, "blender-test");
+    const poll = await gw.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}`, headers: thread });
+    assert.equal(poll.statusCode, 200, poll.body);
+    assert.equal(JSON.parse(poll.body).id, job.id);
+    assert.deepEqual(JSON.parse(poll.body).stats, STATS);
+    const depth = await gw.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}/depth?camera=side`, headers: thread });
+    assert.equal(depth.statusCode, 200, depth.body);
+    assert.ok(depth.rawPayload.equals(PICS["depth:side"]));
+    const cancel = await gw.inject({ method: "POST", url: `/v1/scenes/renders/${job.id}/cancel`, headers: thread });
+    assert.equal(JSON.parse(cancel.body).status, "cancelled");
+    assert.ok(!up.state.auth.includes(thread.authorization), "the node is asked with the gateway's key, never the caller's");
+
+    up.state.busy = true;
+    const busy = await gw.inject({ method: "POST", url: "/v1/scenes/renders", headers: thread, payload: ASK });
+    assert.equal(busy.statusCode, 503, busy.body);
+    assert.equal(JSON.parse(busy.body).error.type, "all_models_failed");
+    assert.match(JSON.parse(busy.body).error.message, /the Mac is busy/);
+    assert.equal(inCooldown("mac-s/snode"), false);
+    up.state.busy = false;
+  } finally {
+    await gw.close();
+    await node.close();
+    up.close();
+  }
+});
