@@ -187,13 +187,14 @@ first render on a Mac also compiles Cycles' Metal kernels once: 54 s; cached aft
 | house, 3,852 triangles (Thread's pavilion), earth | 2 | draft (32) | **4.0** | **6.1** | |
 | house | 2 | final (256) | **12.6** | **6.0** | |
 | house + vegetation 0.5, grass (35 trees, 160 shrubs, 7,238 tufts) | 1 (800 × 450) | draft | 5.5 | 10.8 | |
-| street, 198,834 triangles, grass, vegetation 0.5 | 3 | draft | STREET_DRAFT_S | STREET_DRAFT_GB | |
-| street | 3 | final | STREET_FINAL_S | STREET_FINAL_GB | |
+| street, 198,834 triangles, grass, vegetation 0.5 (163 trees, 748 shrubs, 10,733 tufts) | 3 | draft | 134.4 | 24.8 | before the plant library: ~106 s of it setup |
+| street | 3 | final | 148.0 | 24.0 | before the plant library |
+| street, again with the plant library | 3 | draft, final | not measured yet | | swap stayed at 31.7 GB (over the 30 GB rule) for 40 min: `./deploy/scene-render.sh --measure` |
 
-Per camera at final, colour takes 6–14 s at 1600 × 900 and depth 4–6 s; the rest is the set's import and dressing.
-Before the plant library, the street's setup alone was ~100 s and it peaked at 24.8 GB (each render imported the
-multi-million-polygon plant glTFs and made 11,000 objects); `prepare_plants.py` once and Geometry Nodes instancing fixed
-both.
+Per camera on the street, colour took 2.4–4.4 s draft and 8.8–14.2 s final at 1600 × 900, depth 4–7 s; the rest was
+the set's import and dressing. That setup (~106 s) and the 24.8 GB peak came from importing the multi-million-polygon
+plant glTFs on every render and making 11,000 objects; `prepare_plants.py` (once) and Geometry Nodes instancing replace
+both — on the house with plants the render fell from 13.5 s to 5.5 s. The street with them is the next measurement.
 
 Pictures (on the Mac): `~/.mux/scene-render/out/house-{draft,final}/colour-{side,corner}.png`,
 `~/.mux/scene-render/out/street-{draft,final}/colour-{street,window,meadow}.png`, with their `depth-*.png`.
@@ -209,6 +210,8 @@ Proven on the Mac:
   and the buildings opposite, corten, oak, asphalt with cracks, brick and render.
 
 Not proven yet:
+- **The street re-measured with the plant library**, and the fix that lets plants grow on undulating terrain (the
+  street's meadow had counted as an obstacle to itself; found on the old run's meadow camera, fixed after it).
 - **A GLB exported by Thread itself** (its `exportSet.ts` with `extras.thread = {kind, name, words}`): the house came
   from Thread's OBJ and the street was made here in Thread's terms. The first real export should be rendered and looked
   at; the slot names and extras it writes are what this reads.

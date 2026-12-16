@@ -864,6 +864,10 @@ if VEG > 0:
     CELL = 10.0
     cells = {}
     for o in SET_MESHES:
+        # ground itself (terrain, grass, earth; water and roads) is never an obstacle, however it undulates
+        if thread_info(o)[1].get("kind") in ("terrain", "water", "road") or all(
+                (s.material.get("mux_slot") if s.material else "") in OPEN_SLOTS for s in o.material_slots):
+            continue
         blo, bhi = set_bounds([o])
         if bhi[2] - blo[2] > 0.3:
             for gx in range(math.floor((blo[0] - 5) / CELL), math.floor((bhi[0] + 5) / CELL) + 1):
