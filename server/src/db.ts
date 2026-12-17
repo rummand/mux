@@ -206,6 +206,13 @@ export function saveSettings(patch: Partial<Settings>) {
   return settings();
 }
 
+/** Remember that the owner removed this catalog entry, so the autopilot never downloads it again. */
+export function retireCatalog(catalogId: string | null | undefined) {
+  if (!catalogId) return;
+  const list = settings().retiredCatalog ?? [];
+  if (!list.includes(catalogId)) saveSettings({ retiredCatalog: [...list, catalogId] });
+}
+
 export function event(level: "info" | "warn" | "error", source: string, message: string, data?: unknown) {
   db.prepare("INSERT INTO events(ts, level, source, message, data) VALUES(?, ?, ?, ?, ?)").run(now(), level, source, message, data === undefined ? null : JSON.stringify(data));
   const line = `${new Date().toISOString()} ${level.toUpperCase()} [${source}] ${message}`;

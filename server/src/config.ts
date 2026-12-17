@@ -48,6 +48,12 @@ export const defaultSettings = {
   /** Free memory the Mac keeps for everything else; a load that would go below it is refused. */
   memoryHeadroomGb: 10,
   diskReserveGb: 25,
+  /**
+   * Catalog ids the owner removed: the autopilot never downloads them again (LFM2.5 24B came back on 2026-12-16, eight
+   * days after the owner had it deleted, because nothing remembered that). Removing a model adds its catalog id; to let
+   * the autopilot have one again, take it out with PATCH /settings. A download asked for by hand is not stopped.
+   */
+  retiredCatalog: [] as string[],
   keepAliveMin: 20,
   maxLoaded: 4,
   retentionDays: 90,

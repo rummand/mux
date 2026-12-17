@@ -278,7 +278,8 @@ async function autopilotAs(): Promise<Pilot> {
       continue;
     }
     if (config.role === "gateway") continue; // a gateway downloads nothing: its models are its nodes'
-    const fresh = ranked.find((a) => !a.installed && a.fit === "fits" && a.diskOk && !a.experimental && a.score >= base + 0.7);
+    const retired = settings().retiredCatalog ?? [];
+    const fresh = ranked.find((a) => !a.installed && !retired.includes(a.id) && a.fit === "fits" && a.diskOk && !a.experimental && a.score >= base + 0.7);
     if (!fresh) continue;
     const together = fresh.needGb + estimateGb(champ);
     if (together > settings().memoryBudgetGb) {

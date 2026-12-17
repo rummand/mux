@@ -87,3 +87,13 @@ test("autopilot: a route whose only model fails starts an A/B test with a reliab
   assert.ok(p.actions.some((a) => /transcribe: whisper-turbo \(50%\)/.test(a)), JSON.stringify(p));
   assert.deepEqual(getRoute("transcribe")!.candidates, ["whisper", "whisper-turbo"]);
 });
+
+test("a catalog entry the owner removed stays removed: retireCatalog remembers it once, and the autopilot reads it", async () => {
+  const { retireCatalog, settings } = await import("../src/db.js");
+  saveSettings({ retiredCatalog: [] });
+  retireCatalog("lfm2.5-24b-a2b"); retireCatalog("lfm2.5-24b-a2b"); retireCatalog(null);
+  assert.deepEqual(settings().retiredCatalog, ["lfm2.5-24b-a2b"]);
+  const src = (await import("node:fs")).readFileSync(new URL("../src/experiments.ts", import.meta.url), "utf8");
+  assert.match(src, /!retired\.includes\(a\.id\)/); // the download step skips retired ids
+  saveSettings({ retiredCatalog: [] });
+});

@@ -6,7 +6,7 @@ import { refreshSignals, signalsAge, trendingNotInCatalog } from "../signals.js"
 import { benchBus, runBenchmark } from "../bench.js";
 import { CATALOG } from "../catalog.js";
 import { config } from "../config.js";
-import { db, event, json, now, saveSettings, settings } from "../db.js";
+import { db, event, json, now, retireCatalog, saveSettings, settings } from "../db.js";
 import { cancelDownload, downloadsBus, importLocal, listDownloads, onDisk, repoFiles, scanLocal, searchHf, startDownload } from "../hf.js";
 import { registerLens } from "../lens.js";
 import { deleteModel, deleteRoute, getModel, listModels, listRoutes, upsertModel, upsertRoute, type Model } from "../models.js";
@@ -123,6 +123,7 @@ export function registerAdmin(app: FastifyInstance) {
         }
       }
       deleteModel(id);
+      retireCatalog(m?.catalog_id);
       for (const r of listRoutes()) if (r.candidates.includes(id)) upsertRoute({ ...r, candidates: r.candidates.filter((c) => c !== id) });
       event("info", "models", `removed ${id}${files ? " and its files" : ""}`);
       return { ok: true };
