@@ -74,6 +74,14 @@ owner says yes, it slots in behind the same API as a second model on `video-dept
   steps, depth control + first frame + label, a fresh server process): **322 s** with the load (load and prompt 37 s),
   **peak 31.1 GB** (the process's physical footprint, MPS buffers included), **no swap growth** (22.8 GB before and
   after). The label was seen in every extracted frame (0, 1, 2 s) and the words in the mp4's metadata.
+- **Reinstalled 2026-12-17** (the weights had gone in a disk cleanup; `./deploy/video.sh` fetched them again, 18 GB in a
+  few minutes). Text to video, 2 s, 832×480, 8 fps, seed 7, with a label: the deploy's own clip 273 s with the load;
+  through this Mac's mux 299 s (peak ~31 GB as `top` reports the process, swap 11 → 14 GB); through Railway with the
+  `thread` key 294 s (peak ~29 GB, the model already loaded). Both `label_burned: true`, the pill seen in the frame and
+  the words in the mp4's comment and description. LingBot `video-camera` (which reads its umT5 from this folder), 4 s,
+  832×480, 16 fps, first frame and a dolly forward: 277 s (5 chunks, median 47 s, 64.9 s a video second), peak 27.9 GB,
+  `label_burned: true`. It was refused once with 503 while VACE was still loaded (34 GB free, ~30 GB needed + 10 kept):
+  the two do not run back to back; VACE lets go after 10 idle minutes.
 
 ## The API (Thread is built against it)
 
