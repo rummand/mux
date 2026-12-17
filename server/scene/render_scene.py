@@ -700,7 +700,9 @@ say("stat materials " + json.dumps(resolved, sort_keys=True))
 # ── Light inside houses and rooms at dusk ────────────────────────────────────────────────────────────────────────
 
 added_lights = 0
-if LIGHTS_ON:
+# dress.interiorLight: how bright the rooms are lit, times the default (0 none; a glass house at golden hour wants ~4)
+INTERIOR = float(JOB["dress"].get("interiorLight", 1.0))
+if LIGHTS_ON and INTERIOR > 0:
     from mathutils import Vector  # noqa: E402
     parts = {}
     for o in SET_MESHES:
@@ -716,7 +718,7 @@ if LIGHTS_ON:
             pt = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + (hi[2] - lo[2]) * 0.55]
             pt[along] = lo[along] + (hi[along] - lo[along]) * (i + 0.5) / n
             li = bpy.data.lights.new("warm", "POINT")
-            li.energy = 140.0 if PRESET != "night" else 110.0
+            li.energy = (140.0 if PRESET != "night" else 110.0) * INTERIOR
             li.color = (1.0, 0.70, 0.42)
             li.shadow_soft_size = 0.35
             lo_ = bpy.data.objects.new("warm", li)
@@ -729,6 +731,13 @@ if LIGHTS_ON:
 
 VEG = JOB["dress"]["vegetation"]
 plant_count = {"trees": 0, "shrubs": 0, "cover": 0}
+if (JOB.get("plants") or {}).get("flowers"):
+    plant_count["flowers"] = 0
+# Where plants grow (scene_lib.plant_spec): with dress.vegetation.seed it is the set, the seed and keepClear alone, so a
+# film rendered in batches grows one meadow in every batch; without it, the request's cameras and the job's seed.
+PLANTS = JOB.get("plants") or {"fixed": False, "seed": JOB.get("seed", 0), "flowers": 0.0,
+                               "clear": [{k: c[k] for k in ("location", "rotation_wxyz", "lens", "sensor_height")} for c in JOB["cameras"]]}
+prng = random.Random(PLANTS["seed"]) if PLANTS["fixed"] else rng
 plant_source = "none"
 
 
@@ -873,7 +882,7 @@ if VEG > 0:
             for gx in range(math.floor((blo[0] - 5) / CELL), math.floor((bhi[0] + 5) / CELL) + 1):
                 for gy in range(math.floor((blo[1] - 5) / CELL), math.floor((bhi[1] + 5) / CELL) + 1):
                     cells.setdefault((gx, gy), []).append((blo, bhi))
-    cams = JOB["cameras"]
+    cams = PLANTS["clear"]
     lo, hi = BOUNDS
     xs = [lo[0], hi[0]] + [c["location"][0] for c in cams]
     ys = [lo[1], hi[1]] + [c["location"][1] for c in cams]
@@ -887,17 +896,33 @@ if VEG > 0:
     for c in cams:
         loc = Vector(c["location"])
         subject = max(2.0, (centre - loc).length - 0.5 * max(hi[0] - lo[0], hi[1] - lo[1]))
-        half = math.atan((c["sensor_height"] * JOB["size"][0] / JOB["size"][1]) / 2 / c["lens"])
-        cam_frames.append((loc, Quaternion(c["rotation_wxyz"]).inverted(), subject, half))
+        if "rotation_wxyz" in c:
+            half = math.atan((c["sensor_height"] * JOB["size"][0] / JOB["size"][1]) / 2 / c["lens"])
+            cam_frames.append((loc, Quaternion(c["rotation_wxyz"]).inverted(), subject, half))
+        else:  # a point to keep clear: no lens, only the distance
+            cam_frames.append((loc, None, subject, 0.0))
+    # shrubs and tufts only keep the first metres in front of a lens clear: with a whole film's cameras to keep clear
+    # of (a fixed scatter), each looks only at the cameras within 8 m of it (the older requests' few cameras: all)
+    NEAR = 8.0
+    near_cams = {}
+    for f in cam_frames:
+        near_cams.setdefault((math.floor(f[0].x / NEAR), math.floor(f[0].y / NEAR)), []).append(f)
 
     def blocked(p, clear, kind):
         for blo, bhi in cells.get((math.floor(p.x / CELL), math.floor(p.y / CELL)), ()):
             if blo[0] - clear < p.x < bhi[0] + clear and blo[1] - clear < p.y < bhi[1] + clear:
                 return True
-        for loc, qi, subject, half in cam_frames:
+        if kind == "trees" or not PLANTS["fixed"]:
+            frames = cam_frames
+        else:
+            gx, gy = math.floor(p.x / NEAR), math.floor(p.y / NEAR)
+            frames = [f for dx in (-1, 0, 1) for dy in (-1, 0, 1) for f in near_cams.get((gx + dx, gy + dy), ())]
+        for loc, qi, subject, half in frames:
             d = p - loc
             if d.length < (4.0 if kind == "trees" else 1.2 if kind == "shrubs" else 0.6):
                 return True
+            if qi is None:
+                continue
             v = qi @ d
             depth = -v.z
             if depth > 0 and abs(math.atan2(v.x, depth)) < half * 1.1:
@@ -910,7 +935,8 @@ if VEG > 0:
         return False
 
     def scatter(kind, count, region=None):
-        """Points on open ground for `count` plants of a group: [(x, y, z, turn, scale, variant)]."""
+        """Points on open ground for `count` plants of a group: [(x, y, z, turn, scale, variant)]. region: a disc
+        (x, y, radius), or a set of 1 m cells {(i, j)} the plants keep to."""
         if kind not in lib or count <= 0:
             return []
         objs = lib[kind][1]
@@ -918,25 +944,46 @@ if VEG > 0:
         pts, tries = [], 0
         while len(pts) < count and tries < count * 6:
             tries += 1
-            if region:
+            if isinstance(region, list):
+                i, j = region[prng.randrange(len(region))]
+                x, y = i + prng.random(), j + prng.random()
+            elif region:
                 cx, cy, rr = region
-                a, r = rng.random() * 2 * math.pi, rr * math.sqrt(rng.random())
+                a, r = prng.random() * 2 * math.pi, rr * math.sqrt(prng.random())
                 x, y = cx + r * math.cos(a), cy + r * math.sin(a)
             else:
-                x, y = x0 + rng.random() * (x1 - x0), y0 + rng.random() * (y1 - y0)
+                x, y = x0 + prng.random() * (x1 - x0), y0 + prng.random() * (y1 - y0)
             hit, loc, nrm, face, ob, _ = sc.ray_cast(depsgraph, Vector((x, y, top)), Vector((0, 0, -1)))
             if not hit or nrm.z < 0.75 or not open_ground(ob, face) or blocked(loc, clear, kind):
                 continue
-            k = rng.uniform(0.75, 1.25) if kind == "trees" else rng.uniform(0.7, 1.3) if kind == "shrubs" else rng.uniform(0.8, 1.6)
-            pts.append((loc.x, loc.y, loc.z, rng.random() * 2 * math.pi, k, rng.randrange(len(objs))))
+            k = prng.uniform(0.75, 1.25) if kind == "trees" else prng.uniform(0.7, 1.3) if kind == "shrubs" else prng.uniform(0.8, 1.6)
+            pts.append((loc.x, loc.y, loc.z, prng.random() * 2 * math.pi, k, prng.randrange(len(objs))))
         return pts
 
     groups = {"trees": scatter("trees", min(400, int(VEG * area / 160))), "shrubs": scatter("shrubs", min(1500, int(VEG * area / 35)))}
     if JOB["dress"]["ground"] == "grass" or any(v in ("terrain", "grass") for v in resolved.values()):
         # tufts where a camera can see them one by one: up to 18 a square metre within 16 m of each camera
         groups["cover"] = []
-        for loc, _, _, _ in cam_frames:
-            groups["cover"] += scatter("cover", min(14000, int(VEG * 18 * math.pi * 16 ** 2)), (loc.x, loc.y, 16.0))
+        if PLANTS["fixed"]:
+            # one meadow for the whole path: the 1 m cells within `reach` (16 m) of any point kept clear (or round the set), in
+            # a fixed order, so the same seed fills them the same way whichever cameras this render has
+            pts2 = [(f[0].x, f[0].y) for f in cam_frames] or [((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2)]
+            reach = PLANTS.get("reach", 16.0) + (0 if cam_frames else 0.5 * max(hi[0] - lo[0], hi[1] - lo[1]))
+            region = set()
+            for px, py in pts2:
+                for i in range(math.floor(px - reach), math.floor(px + reach) + 1):
+                    for j in range(math.floor(py - reach), math.floor(py + reach) + 1):
+                        if (i + 0.5 - px) ** 2 + (j + 0.5 - py) ** 2 <= reach * reach:
+                            region.add((i, j))
+            region = sorted(region)
+            n_cover = min(80000, int(VEG * 18 * len(region)))
+            groups["cover"] = scatter("cover", n_cover, region)
+            if PLANTS.get("flowers", 0) > 0:
+                groups["flowers"] = scatter("flowers", min(20000, int(PLANTS["flowers"] * 0.5 * n_cover)), region)
+        else:
+            for loc, _, _, _ in cam_frames:
+                if loc is not None:
+                    groups["cover"] += scatter("cover", min(14000, int(VEG * 18 * math.pi * 16 ** 2)), (loc.x, loc.y, 16.0))
     for g, pts in groups.items():
         if pts and g in lib:
             instance(g, lib[g][0], pts)

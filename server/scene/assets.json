@@ -324,6 +324,30 @@
    "files_hash": "323cb789e567505e39afaf9b36b51dcb9d39bbd8"
   },
   {
+   "id": "dandelion_01",
+   "type": "model",
+   "res": "1k",
+   "use": "wildflowers",
+   "name": "Dandelion 01",
+   "authors": [
+    "Rob Tuytel",
+    "Rico Cilliers"
+   ],
+   "files_hash": "1aaae5d9ce759a84e3b9d381821c8647cefa7a85"
+  },
+  {
+   "id": "celandine_01",
+   "type": "model",
+   "res": "1k",
+   "use": "wildflowers",
+   "name": "Celandine 01",
+   "authors": [
+    "Rob Tuytel",
+    "Rico Cilliers"
+   ],
+   "files_hash": "52e824a80f90a3ac86f995bce133691a660ad42f"
+  },
+  {
    "id": "overcast_soil_puresky",
    "type": "hdri",
    "res": "4k",

@@ -79,6 +79,70 @@ class Request(unittest.TestCase):
             self.assertIn(word, str(e.exception))
 
 
+class Plants(unittest.TestCase):
+    """dress.vegetation as an object: a seeded scatter that a film's batches all share (docs/scene-render.md)."""
+    PATH = [{"pos": [x, 0.6, -10.0], "quat": [0, 0, 0, 1], "focalMm": 28, "sensorMm": [36, 24]} for x in range(-8, 9, 2)]
+
+    def ask(self, cams, vegetation, **dress):
+        return L.validate({"glb_b64": GLB, "cameras": cams, "size": "1280x720",
+                           "dress": {"ground": "grass", "vegetation": vegetation, **dress}})
+
+    def test_a_number_is_read_as_before(self):
+        r = self.ask([CAM], 0.4)
+        self.assertEqual(r["dress"], {"ground": "grass", "vegetation": 0.4, "look": ""})
+        spec = L.job_spec(r, "/o", "/a")["plants"]
+        self.assertFalse(spec["fixed"])
+        self.assertEqual(spec["seed"], 0)  # the job's seed, as before
+        self.assertEqual([c["location"] for c in spec["clear"]], [c["location"] for c in L.job_spec(r, "/o", "/a")["cameras"]])
+
+    def test_a_seed_makes_the_scatter_the_same_for_every_batch(self):
+        cams = [{**c, "id": f"f{i}"} for i, c in enumerate(self.PATH)]
+        veg = {"amount": 0.7, "seed": 11, "keepClear": self.PATH, "flowers": 0.5}
+        a, b = self.ask(cams[:4], veg), self.ask(cams[4:], veg)
+        self.assertEqual(a["dress"]["vegetation"], 0.7)
+        sa, sb = L.job_spec(a, "/o", "/a")["plants"], L.job_spec(b, "/o", "/a")["plants"]
+        self.assertEqual(sa, sb)
+        self.assertTrue(sa["fixed"])
+        self.assertEqual((sa["seed"], sa["flowers"], len(sa["clear"])), (11, 0.5, len(self.PATH)))
+        # a different Cycles seed does not move a plant either
+        c = L.validate({**{"glb_b64": GLB, "cameras": cams[:2], "size": "1280x720", "seed": 5},
+                        "dress": {"ground": "grass", "vegetation": veg}})
+        self.assertEqual(L.job_spec(c, "/o", "/a")["plants"], sa)
+        # keepClear in Blender's terms, as the cameras are
+        self.assertTrue(close(sa["clear"][0]["location"], L.sets_to_blender_point(self.PATH[0]["pos"])))
+        self.assertTrue(close(sa["clear"][0]["rotation_wxyz"], L.sets_to_blender_quat([0, 0, 0, 1])))
+
+    def test_points_to_keep_clear_and_defaults(self):
+        r = self.ask([CAM], {"seed": 3, "keepClear": [[1, 2, 3], {"pos": [4, 5, 6]}]})
+        self.assertEqual(r["dress"]["vegetation"], 0.5)
+        spec = L.job_spec(r, "/o", "/a")["plants"]
+        self.assertEqual(spec["clear"], [{"location": [1.0, -3.0, 2.0]}, {"location": [4.0, -6.0, 5.0]}])
+        self.assertEqual((spec["flowers"], spec["reach"]), (0.0, 16.0))
+        self.assertEqual(L.job_spec(self.ask([CAM], {"seed": 3, "reach": 30}), "/o", "/a")["plants"]["reach"], 30.0)
+        # no seed: the cameras and the points both keep clear, the job's seed scatters
+        r = self.ask([CAM], {"amount": 0.2, "keepClear": [[1, 2, 3]]})
+        spec = L.job_spec(r, "/o", "/a")["plants"]
+        self.assertFalse(spec["fixed"])
+        self.assertEqual(len(spec["clear"]), 2)
+
+    def test_interior_light(self):
+        self.assertNotIn("interiorLight", self.ask([CAM], 0)["dress"])
+        self.assertEqual(self.ask([CAM], 0, interiorLight=4)["dress"]["interiorLight"], 4.0)
+
+    def test_bad_plants_say_what_is_wrong(self):
+        bad = [({"amount": 2}, "amount"), ({"seed": -1}, "seed"), ({"seed": 1, "keepClear": "path"}, "keepClear"),
+               ({"keepClear": [[0, 0]]}, "keepClear[0].pos"), ({"keepClear": [{"pos": [0, 0, 0], "quat": [0, 0, 0, 0]}]}, "zero"),
+               ({"keepClear": [[0, 0, 0]] * (L.MAX_KEEP_CLEAR + 1)}, "at most"), ({"flowers": 1.5}, "flowers"),
+               ({"keepClear": [{"pos": [0, 0, 0], "quat": [0, 0, 0, 1], "focalMm": 0}]}, "focalMm"), ({"reach": 100}, "reach")]
+        for veg, word in bad:
+            with self.assertRaises(L.BadInput, msg=str(veg)[:80]) as e:
+                self.ask([CAM], veg)
+            self.assertIn(word, str(e.exception))
+        with self.assertRaises(L.BadInput) as e:
+            self.ask([CAM], 0, interiorLight=11)
+        self.assertIn("interiorLight", str(e.exception))
+
+
 class Cameras(unittest.TestCase):
     def test_a_camera_with_no_turn_looks_north_level(self):
         q = L.sets_to_blender_quat([0, 0, 0, 1])

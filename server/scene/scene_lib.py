@@ -23,6 +23,9 @@ QUALITY = {"draft": 32, "final": 256}
 PASSES = ("colour", "depth")
 CAMERA_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 DEPTH_MAX_MM = 65535
+MAX_KEEP_CLEAR = 2000  # dress.vegetation.keepClear: every camera of a film (240 frames at 24 fps is 10 s)
+INTERIOR_MAX = 10.0
+MAX_REACH = 60.0  # dress.vegetation.reach: how far from the path the ground cover grows, metres (default 16)
 
 
 class BadInput(ValueError):
@@ -146,6 +149,62 @@ def b64_glb(v):
     return data
 
 
+def parse_plants(v):
+    """dress.vegetation as an object: {amount 0..1, seed?, keepClear?: [[x,y,z] | {pos, quat?, focalMm?, sensorMm?}],
+    flowers? 0..1, reach? metres} → (amount, plants). With a seed, where the plants grow depends on the set, the seed and keepClear only,
+    never on the request's cameras: renders of one film in batches grow the same meadow (docs/scene-render.md)."""
+    amount = _num(v.get("amount", 0.5), "dress.vegetation.amount", 0, 1)
+    plants = {}
+    if v.get("seed") is not None:
+        plants["seed"] = int(_num(v["seed"], "dress.vegetation.seed", 0, 2**31 - 1))
+    keep = v.get("keepClear")
+    if keep is not None:
+        if not isinstance(keep, list) or len(keep) > MAX_KEEP_CLEAR:
+            raise BadInput(f"dress.vegetation.keepClear must be a list of at most {MAX_KEEP_CLEAR} cameras or points")
+        out = []
+        for i, k in enumerate(keep):
+            what = f"dress.vegetation.keepClear[{i}]"
+            if isinstance(k, (list, tuple)):
+                k = {"pos": k}
+            if not isinstance(k, dict):
+                raise BadInput(f"{what} must be [x,y,z] or {{pos, quat?, focalMm?, sensorMm?}}")
+            c = {"pos": _vec(k.get("pos"), 3, f"{what}.pos")}
+            if any(abs(x) > 100_000 for x in c["pos"]):
+                raise BadInput(f"{what}.pos is more than 100 km out")
+            if k.get("quat") is not None:
+                c["quat"] = _vec(k["quat"], 4, f"{what}.quat")
+                if math.sqrt(sum(x * x for x in c["quat"])) < 1e-6:
+                    raise BadInput(f"{what}.quat is all zero")
+                c["focalMm"] = _num(k.get("focalMm", 35), f"{what}.focalMm", 1, 2000)
+                c["sensorMm"] = [_num(x, f"{what}.sensorMm", 1, 100) for x in _vec(k.get("sensorMm", [36, 24]), 2, f"{what}.sensorMm")]
+            out.append(c)
+        plants["keepClear"] = out
+    if v.get("flowers") is not None:
+        plants["flowers"] = _num(v["flowers"], "dress.vegetation.flowers", 0, 1)
+    if v.get("reach") is not None:
+        plants["reach"] = _num(v["reach"], "dress.vegetation.reach", 4, MAX_REACH)
+    return amount, plants
+
+
+def plant_spec(req, width, height):
+    """The plants' part of job.json, in Blender's terms: the seed their scatter draws from, and the cameras (or points)
+    they keep clear of. With a seed, only keepClear: the request's cameras do not move a plant. Without one (the older
+    requests), the request's cameras and any keepClear, and the job's seed, as before."""
+    p = req["dress"].get("plants") or {}
+    fixed = p.get("seed") is not None
+    clear = [] if fixed else [{"location": c["location"], "rotation_wxyz": c["rotation_wxyz"], "lens": c["lens"],
+                               "sensor_height": c["sensor_height"]} for c in (blender_camera(c, width, height) for c in req["cameras"])]
+    for i, k in enumerate(p.get("keepClear", [])):
+        if "quat" in k:
+            b = blender_camera({"id": f"k{i}", **k}, width, height)
+            clear.append({"location": b["location"], "rotation_wxyz": b["rotation_wxyz"], "lens": b["lens"],
+                          "sensor_height": b["sensor_height"]})
+        else:
+            clear.append({"location": sets_to_blender_point(k["pos"])})
+    return {"fixed": fixed, "seed": p["seed"] if fixed else req["seed"], "clear": clear, "flowers": p.get("flowers", 0.0),
+            "reach": p.get("reach", 16.0)}
+
+
 def validate(b):
     """The request body → what a job needs. BadInput (400) names what is wrong."""
     if not isinstance(b, dict):
@@ -195,17 +254,25 @@ def validate(b):
     req["sky"] = {"preset": preset, "time_h": round(time_h, 4), "azimuth": az, "elevation": el, "north": north}
     dress = b.get("dress", {}) or {}
     if not isinstance(dress, dict):
-        raise BadInput("dress must be an object: {ground?, vegetation?, look?}")
+        raise BadInput("dress must be an object: {ground?, vegetation?, look?, interiorLight?}")
     ground = dress.get("ground", "earth")
     if ground not in GROUNDS:
         raise BadInput(f"dress.ground must be one of {', '.join(GROUNDS)}")
-    veg = _num(dress.get("vegetation", 0), "dress.vegetation", 0, 1) if dress.get("vegetation") is not None else 0.0
+    plants = None
+    if isinstance(dress.get("vegetation"), dict):
+        veg, plants = parse_plants(dress["vegetation"])
+    else:
+        veg = _num(dress.get("vegetation", 0), "dress.vegetation", 0, 1) if dress.get("vegetation") is not None else 0.0
     look = dress.get("look", "")
     if look is None:
         look = ""
     if not isinstance(look, str) or len(look) > 500:
         raise BadInput("dress.look must be words, at most 500 characters")
     req["dress"] = {"ground": ground, "vegetation": veg, "look": look.strip()}
+    if plants is not None:
+        req["dress"]["plants"] = plants
+    if dress.get("interiorLight") is not None:
+        req["dress"]["interiorLight"] = _num(dress["interiorLight"], "dress.interiorLight", 0, INTERIOR_MAX)
     quality = b.get("quality", "draft")
     if quality not in QUALITY:
         raise BadInput('quality must be "draft" or "final"')
@@ -228,6 +295,7 @@ def job_spec(req, out_dir, assets_dir):
     sky = dict(req["sky"])
     sky["direction"] = sets_to_blender_point(sun_direction_sets(sky["azimuth"], sky["elevation"], sky["north"]))
     return {"size": [w, h], "cameras": [blender_camera(c, w, h) for c in req["cameras"]], "sky": sky, "dress": req["dress"],
+            "plants": plant_spec(req, w, h),
             "quality": req["quality"], "samples": req["samples"], "passes": req["passes"], "seed": req["seed"],
             "out": out_dir, "assets": assets_dir}
 

@@ -12,9 +12,12 @@ from mathutils import Matrix, Vector
 
 ROOT = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else os.path.expanduser("~/.mux/scene-assets")
 INDEX = json.load(open(os.path.join(ROOT, "index.json")))
-# trees 3.4-5 m; shrubs 1-2 m bushes; cover: low plants and grass tufts (15-40 cm), dense near the cameras
+# trees 3.4-5 m; shrubs 1-2 m bushes; cover: low plants and grass tufts (15-40 cm), dense near the cameras;
+# flowers: dandelions and celandine among the cover
 GROUPS = {"trees": ["island_tree_01", "island_tree_02", "tree_small_02"], "shrubs": ["shrub_02"],
-          "cover": ["grass_medium_01", "shrub_01", "shrub_03", "shrub_04"]}
+          "cover": ["grass_medium_01", "shrub_01", "shrub_03", "shrub_04"],
+          # wildflowers, only where a request asks for them (dress.vegetation.flowers)
+          "flowers": ["dandelion_01", "celandine_01"]}
 
 bpy.ops.wm.read_homefile(use_empty=True)
 sc = bpy.context.scene
@@ -56,5 +59,8 @@ for group, ids in GROUPS.items():
             if o.type != "MESH" or not o.users_collection or o.users_collection[0].name not in {f"plants {g}" for g in GROUPS}:
                 bpy.data.objects.remove(o, do_unlink=True)
 out = os.path.join(ROOT, "plants.blend")
-bpy.ops.wm.save_as_mainfile(filepath=out, compress=False)
+# written beside it and swapped in whole: a render reading plants.blend meanwhile never sees half a file
+tmp = os.path.join(ROOT, "plants.next.blend")
+bpy.ops.wm.save_as_mainfile(filepath=tmp, compress=False, copy=True)
+os.replace(tmp, out)
 print("MUX plants " + json.dumps({g: len(v) for g, v in made.items()}) + f" → {out}")

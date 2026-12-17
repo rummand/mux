@@ -21,7 +21,8 @@ POST /v1/scenes/renders   (model "scene-render", optional: the route is the defa
   cameras: [{ id, pos: [x,y,z], quat: [x,y,z,w], focalMm, sensorMm: [w,h] }],   // Sets: metres, y up, a camera with no turn looks down −z
   size: "1600x900",                         // 64–4096 a side, ≤ 9.4 MP
   sky: { preset: "noon"|"morning"|"golden"|"dusk"|"night"|"overcast", time?: "HH:MM", sunAzimuth?, sunElevation?, north? },
-  dress: { ground?: "earth"|"grass"|"gravel"|"asphalt"|"none", vegetation?: 0..1, look?: "words" },
+  dress: { ground?: "earth"|"grass"|"gravel"|"asphalt"|"none", look?: "words", interiorLight?: 0..10,
+           vegetation?: 0..1 | { amount?: 0..1, seed?, keepClear?: [[x,y,z] | {pos, quat?, focalMm?, sensorMm?}], flowers?: 0..1, reach?: 4..60 } },
   quality: "draft" | "final",               // 32 or 256 samples (adaptive), denoised (OpenImageDenoise on the GPU)
   passes: ["colour", "depth"] }
 → 202 { id, status: "queued", model: "scene-render" }
@@ -38,6 +39,10 @@ POST /v1/scenes/renders/{id}/cancel → { id, status }
 - `extras.thread` may also be the older export's `thread: "part"` with `kind` beside it; both are read.
 - Extras the contract does not name: `sky.north` (degrees, where north points from −z, as the set document's `north`)
   and `seed` (Cycles' noise seed, default 0).
+- `dress.interiorLight` (2026-12-17): how bright the rooms are lit when the lights are on, times the default (1; 0 none).
+  A glass house at golden hour wants about 4–6 to glow warm through the glass. Left out, nothing changes.
+- `dress.vegetation` as an object (2026-12-17) fixes where the plants grow, for a film rendered in batches (16 cameras
+  a render): see *A film in batches: one meadow* below. A number is read as before.
 
 ## Cameras, sun and depth: Sets in Blender's terms (`server/scene/scene_lib.py`, tested)
 
@@ -118,6 +123,20 @@ water), clear of every part's footprint, never between a camera and the set (tre
 front of a lens. They are instances from a prepared library through Geometry Nodes (one object per group, however many
 plants). At 0.5 the street had 163 trees, 748 shrubs and 10,733 tufts.
 
+**A film in batches: one meadow** (`dress.vegetation` as an object, 2026-12-17). A number scatters from the request's
+cameras (where they look, a ring of tufts round each), so a film's batches of 16 frames would each grow a different
+meadow and the film would flicker. With `seed`, where every plant grows depends on the set, the seed and `keepClear`
+only, never on the request's cameras or its Cycles `seed`: every batch builds the identical scatter (`scene_lib.plant_spec`,
+tested). `keepClear` is every camera of the whole film (up to 2,000; a camera as in `cameras`, or a point `[x,y,z]` kept
+clear by distance only): no tree stands between any of them and the set, and shrubs and tufts keep their first metres
+in front of each lens clear (with a fixed scatter each plant checks the cameras within 8 m of it). The ground cover
+fills the 1 m cells within `reach` metres (default 16) of any kept-clear point (round the set when there are none), up
+to 18 a square metre at `amount` 1 (at most 80,000). `flowers` (0..1, only when asked for) adds wildflowers among it,
+dandelions and celandine, `flowers × ½` as many as the tufts. The request's cameras must be among `keepClear` for
+the clearance to hold for them. Thread's homepage fly-by (240 frames, 15 renders): amount 0.6, seed 7, reach 28,
+flowers 0.35 grew 47 trees, 215 shrubs, 45,370 tufts and 7,939 flowers in every batch; a 4-camera draft of it at
+640 × 360 took 15 s, peak 10.6 GB.
+
 **Look words** (`dress.look`): wet/rain (roads, paving and ground near-mirror with a clear coat), mist/fog/haze (a
 volume over the set), dry/autumn (grass left dry), snow (the ground snow), lights on / lights off. Other words are
 ignored (said here so Thread can show it).
@@ -128,7 +147,8 @@ ignored (said here so Thread can show it).
   covered by the GPL: the pictures are ours. Cycles is Apache-2.0.
 - **Poly Haven assets — CC0 1.0 Universal** (polyhaven.com/license): public domain, no conditions, commercial use and
   changes allowed, no attribution required. Credited anyway, below. Fetched once by `server/scene/fetch_assets.py` into
-  `~/.mux/scene-assets` (375 MB, plus `plants.blend` 558 MB made from them by `prepare_plants.py`), each asset pinned
+  `~/.mux/scene-assets` (380 MB, plus `plants.blend` 567 MB made from them by `prepare_plants.py`, written beside it
+  and swapped in whole so a render reading it never sees half a file), each asset pinned
   by Poly Haven's `files_hash` (a changed asset is not taken without `--update`), every file checked against Poly
   Haven's MD5, a 2 GB cap and 15 GB of disk kept free. No cloud model is ever called.
 
@@ -161,6 +181,8 @@ ignored (said here so Thread can show it).
 | shrub_04 | model 1k | ground cover | Rico Cilliers | `e2ec49df49d4` |
 | grass_medium_01 | model 1k | ground cover (tufts) | Rob Tuytel, Rico Cilliers | `3566804217f7` |
 | grass_bermuda_01 | model 1k | fetched, not used yet (tufts too small to read) | Rico Cilliers | `323cb789e567` |
+| dandelion_01 | model 1k | wildflowers (`flowers`) | Rob Tuytel, Rico Cilliers | `1aaae5d9ce75` |
+| celandine_01 | model 1k | wildflowers (`flowers`) | Rob Tuytel, Rico Cilliers | `52e824a80f90` |
 | overcast_soil_puresky | HDRI 4k | overcast sky | Jarod Guest, Sergej Majboroda | `9033f81c52e2` |
 | rogland_clear_night | HDRI 4k | night sky | Greg Zaal | `ade06803bec7` |
 
