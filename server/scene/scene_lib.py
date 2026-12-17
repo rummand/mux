@@ -32,6 +32,24 @@ class BadInput(ValueError):
     pass
 
 
+def is_viewport_ground(info, name, has_parent):
+    """Whether a GLB object is Thread's viewport ground plate (which the request's own ground replaces).
+
+    `info` is the object's extras.thread as render_scene.thread_info reads it (the nearest one up the tree: a dict, or
+    {"role": <string>, ...} from the older string form). The plate is marked role "ground" (the contract's marker; the
+    download export writes thread: "ground"), or kind "ground" with no other role (Sets' render export wrote
+    {kind: "ground"} alone until 2026-12-17). A set's real terrain, roads and buildings are parts whose kind is what
+    they are (terrain, road, ...): never removed, even when a terrain part is named "Ground". An object with no extras
+    at all is the plate only by its name, at the top of the scene."""
+    info = info or {}
+    role = info.get("role")
+    if role == "ground":
+        return True
+    if info.get("kind") == "ground" and role is None:
+        return True
+    return not info and not has_parent and str(name).split(".")[0] in ("Ground", "Ground mesh")
+
+
 def _num(v, what, lo=None, hi=None):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
         raise BadInput(f"{what} must be a number")

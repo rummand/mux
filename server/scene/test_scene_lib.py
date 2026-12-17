@@ -200,6 +200,27 @@ class Depth(unittest.TestCase):
         self.assertIn("millimetres", text["mux:depth"])
 
 
+class ViewportGround(unittest.TestCase):
+    def test_the_plate_goes_by_role_or_kind(self):
+        # the contract's marker, the download export's string form, and Sets' render export before 2026-12-17
+        self.assertTrue(L.is_viewport_ground({"role": "ground"}, "Ground", False))
+        self.assertTrue(L.is_viewport_ground({"role": "ground", "kind": "ground", "name": "Ground", "words": "the ground"}, "Ground", False))
+        self.assertTrue(L.is_viewport_ground({"kind": "ground", "name": "Ground", "words": "the ground"}, "Ground", False))
+        self.assertTrue(L.is_viewport_ground({"kind": "ground"}, "Ground.001", True))  # a mesh under the marked node
+        # no extras at all: by its name, at the top only
+        self.assertTrue(L.is_viewport_ground({}, "Ground", False))
+        self.assertTrue(L.is_viewport_ground(None, "Ground mesh.002", False))
+        self.assertFalse(L.is_viewport_ground({}, "Ground", True))
+
+    def test_real_terrain_and_other_things_stay(self):
+        self.assertFalse(L.is_viewport_ground({"kind": "terrain", "name": "Ground", "words": "natural ground"}, "Ground", False))
+        self.assertFalse(L.is_viewport_ground({"kind": "road", "name": "Street", "words": "an asphalt road"}, "Street mesh", True))
+        self.assertFalse(L.is_viewport_ground({"role": "part", "kind": "terrain"}, "Ground", False))
+        self.assertFalse(L.is_viewport_ground({"role": "layer", "kind": "ground"}, "Ground", False))  # a role that is not the plate
+        self.assertFalse(L.is_viewport_ground({"kind": "standin"}, "Ground", False))
+        self.assertFalse(L.is_viewport_ground({}, "Grounds keeper's hut", False))
+
+
 class Materials(unittest.TestCase):
     def lib(self, *a, **k):
         return M.resolve(*a, **k)["_lib"]

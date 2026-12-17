@@ -96,13 +96,13 @@ def thread_info(ob):
     return None, {}
 
 
-# Thread's own viewport ground, cameras and sun go: the request's ground, cameras and sky stand in for them
+# Thread's own viewport ground, cameras and sun go: the request's ground, cameras and sky stand in for them (the
+# ground plate by its role or kind "ground", scene_lib.is_viewport_ground; a set's terrain and roads stay)
 for ob in GLB_OBJECTS:
     node, info = thread_info(ob)
-    role = info.get("role")
     if ob.type == "CAMERA" or (ob.type == "LIGHT" and ob.data.type == "SUN"):
         bpy.data.objects.remove(ob, do_unlink=True)
-    elif JOB["dress"]["ground"] != "none" and (role == "ground" or (ob.name.split(".")[0] in ("Ground", "Ground mesh") and ob.parent is None and not info)):
+    elif JOB["dress"]["ground"] != "none" and L.is_viewport_ground(info, ob.name, ob.parent is not None):
         bpy.data.objects.remove(ob, do_unlink=True)
 SET_MESHES = [o for o in sc.objects if o.type == "MESH"]
 PRACTICALS = [o for o in sc.objects if o.type == "LIGHT"]

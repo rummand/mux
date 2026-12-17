@@ -37,6 +37,10 @@ POST /v1/scenes/renders/{id}/cancel → { id, status }
 - Busy (the Mac lacks the memory, or 4 renders already wait) is 503 `all_models_failed` from mux, saying why in words
   (the server's own answer is 429 `busy`/`queue_full`). Results are kept one hour, then 404.
 - `extras.thread` may also be the older export's `thread: "part"` with `kind` beside it; both are read.
+- **Thread's viewport ground plate** is marked `extras.thread.role: "ground"` (the string form `thread: "ground"` reads
+  the same); `kind: "ground"` with no other role is read as the plate too (Sets' render export sent only that until
+  2026-12-17, and the plate stayed under mux's ground as pale rock). A set's own terrain, roads and buildings are parts
+  with their own kind (`terrain`, `road`, ...) and are always kept and dressed, whatever they are named.
 - Extras the contract does not name: `sky.north` (degrees, where north points from −z, as the set document's `north`)
   and `seed` (Cycles' noise seed, default 0).
 - `dress.interiorLight` (2026-12-17): how bright the rooms are lit when the lights are on, times the default (1; 0 none).
@@ -113,7 +117,7 @@ grey, ignoring the brightest 2 %, then the preset's bias (golden −0.35 EV, dus
 with Medium High Contrast. The far ground fades to the horizon's colour with distance, as air does.
 
 **Ground** (`dress.ground`): a grid to the horizon (20 km), 4 mm under the set's own surfaces; Thread's viewport ground
-plate is removed (`none` keeps it and adds nothing). Grass is Poly Haven's leafy grass with its colour pulled to a
+plate (role or kind `"ground"`, above) is removed; the set's terrain parts stay (`none` keeps the plate and adds nothing). Grass is Poly Haven's leafy grass with its colour pulled to a
 living green (every grass set there is dry); `look: "dry"`/`"autumn"` keeps it dry.
 
 **Plants** (`dress.vegetation` 0..1): trees (3.4–5 m), shrubs (1–2 m) and, with grass or terrain, ground cover (tufts
