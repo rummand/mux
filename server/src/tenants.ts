@@ -10,6 +10,18 @@ export interface Tenant {
   /** Which machines its requests may run on: any, own (never a cloud API) or servers (router/border.ts). */
   data_border: "any" | "own" | "servers";
 }
+
+/**
+ * May this tenant use a route or model by this name? `allowed`'s plain entries restrict (none: everything); "+name"
+ * entries only add. An opt-in name (Caps.optIn: the adult-content model and its route) must be named outright, plain
+ * or with "+": "everything" does not include it.
+ */
+export function mayUse(t: Pick<Tenant, "allowed"> | null | undefined, name: string, optIn = false): boolean {
+  const list = t?.allowed ?? [];
+  if (list.includes(name) || list.includes(`+${name}`)) return true;
+  if (optIn) return false;
+  return !list.some((x) => !x.startsWith("+"));
+}
 type Row = Omit<Tenant, "allowed" | "aliases" | "log_bodies"> & { allowed: string; aliases: string; log_bodies: number };
 const fromRow = (r: Row): Tenant => ({ ...r, allowed: json(r.allowed, []), aliases: json(r.aliases, {}), log_bodies: !!r.log_bodies });
 

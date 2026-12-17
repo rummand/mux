@@ -534,8 +534,10 @@ def label_mark(w, h, label):
     import numpy as np
     from PIL import Image, ImageDraw
     text = label["text"]
-    b = label_box(w, h, label["position"], lambda f: _label_font(f).getlength(text))
     k = 4
+    # The words are measured at the size they are drawn (4×), so the pill holds all of them: measured at 1× the box
+    # came out a few pixels short and the last letter was cut ("AI-generate", seen on chroma1-hd's first picture)
+    b = label_box(w, h, label["position"], lambda f: _label_font(f * k).getlength(text) / k)
     f = _label_font(b["font"] * k)
     im = Image.new("RGBA", (b["w"] * k, b["h"] * k), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
@@ -551,7 +553,7 @@ def label_mark(w, h, label):
     d.polygon(star, fill=(250, 204, 21, 255))
     tx = (b["pad"] + b["font"] * 1.1) * k
     room = b["w"] * k - tx - b["pad"] * k
-    while text and f.getlength(text) > room:  # as fillText's maxWidth: never past the pill
+    while text and f.getlength(text) > room + k:  # as fillText's maxWidth: never past the pill (a pixel of rounding kept)
         text = text[:-1]
     d.text((tx, cy + 0.5 * k), text, font=f, fill=(255, 255, 255, 255), anchor="lm")
     im = im.resize((b["w"], b["h"]), Image.LANCZOS)

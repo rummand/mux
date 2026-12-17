@@ -46,7 +46,7 @@ export interface Overview extends OverviewExtra {
   latencyHistogram: { bucket: string; count: number }[]; tenants: string[]; models: string[];
   byTenant: Group[]; byProvider?: Group[]; byModel: Group[]; byRoute: Group[]; byEndpoint: Group[]; byAgent: Group[]; byUser: Group[]; byError: Group[];
 }
-export interface Caps { quality?: number; speed?: number; tools?: number; code?: number; reasoning?: number; multilingual?: number; vision?: number; context?: number }
+export interface Caps { quality?: number; speed?: number; tools?: number; code?: number; reasoning?: number; multilingual?: number; vision?: number; context?: number; memGb?: number; optIn?: boolean }
 export interface Instance {
   id: string; backend: string; state: "loading" | "ready" | "unloading" | "failed"; port: number; pid: number; estimateGb: number; rssGb: number | null;
   startedAt: number; readyAt: number | null; lastUsed: number; inflight: number; requests: number; idleMin: number; metrics: Record<string, number> | null;

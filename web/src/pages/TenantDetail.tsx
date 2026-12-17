@@ -56,6 +56,10 @@ function Settings({ tenant, onSaved }: { tenant: Detail; onSaved: () => void }) 
   const set = <K extends keyof Tenant>(k: K, v: Tenant[K]) => setT((x) => ({ ...x, [k]: v }));
   const chatRoutes = (routes ?? []).filter((r) => r.kind === "chat");
   const names = [...(routes ?? []).map((r) => r.name), ...(models ?? []).map((m) => m.id)];
+  // Opt-in routes and models (caps.optIn: Chroma1-HD, route image-adult): never part of "everything"; switched on as
+  // "+name", which adds them without narrowing the rest (server/src/tenants.ts mayUse)
+  const optModels = new Set((models ?? []).filter((m) => m.caps?.optIn).map((m) => m.id));
+  const optIn = new Set([...optModels, ...(routes ?? []).filter((r) => r.candidates.some((id) => optModels.has(id))).map((r) => r.name)]);
   const save = async () => {
     setErr(null);
     try {
@@ -104,14 +108,22 @@ function Settings({ tenant, onSaved }: { tenant: Detail; onSaved: () => void }) 
             <Segmented value={t.data_border ?? "any"} onChange={(v) => set("data_border", v)} options={[{ value: "any", label: "Anywhere" }, { value: "own", label: "Our machines" }, { value: "servers", label: "Our servers" }]} />
           </Field>
           <Field label="Default route"><Select value={t.default_route} onChange={(e) => set("default_route", e.target.value)}>{chatRoutes.map((r) => <option key={r.name} value={r.name}>{r.name} — {r.strategy}</option>)}</Select></Field>
-          <Field label="Allowed routes and models" hint="Empty: everything. Otherwise this key may use only these.">
+          <Field label="Allowed routes and models" hint="Empty: everything (but the opt-in ones). Otherwise this key may use only these.">
             <div className="flex flex-wrap gap-1.5 rounded-md border border-line-strong bg-s2 p-2">
-              {names.map((n) => {
+              {names.filter((n) => !optIn.has(n)).map((n) => {
                 const on = t.allowed.includes(n);
                 return <button key={n} type="button" onClick={() => set("allowed", on ? t.allowed.filter((x) => x !== n) : [...t.allowed, n])} className={`rounded border px-1.5 py-px text-[11.5px] font-mono ${on ? "border-accent bg-accent-soft text-ink" : "border-line text-ink-3 hover:text-ink"}`}>{n}</button>;
               })}
             </div>
           </Field>
+          {optIn.size > 0 && <Field label="Opt-in routes and models" hint="Adult content (docs/chroma.md): never included in “everything”. Switching one on adds it as +name, without narrowing the list above. Only for a tenant with consent, age checks and an adult-content setting of its own.">
+            <div className="flex flex-wrap gap-1.5 rounded-md border border-line-strong bg-s2 p-2">
+              {[...optIn].map((n) => {
+                const on = t.allowed.includes(`+${n}`) || t.allowed.includes(n);
+                return <button key={n} type="button" onClick={() => set("allowed", on ? t.allowed.filter((x) => x !== n && x !== `+${n}`) : [...t.allowed, `+${n}`])} className={`rounded border px-1.5 py-px text-[11.5px] font-mono ${on ? "border-accent bg-accent-soft text-ink" : "border-line text-ink-3 hover:text-ink"}`}>+{n}</button>;
+              })}
+            </div>
+          </Field>}
         </div>
       </Card>
       <Card title="Model aliases" subtitle="Map the names this SaaS sends to mux routes or models.">

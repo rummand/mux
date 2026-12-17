@@ -1,6 +1,6 @@
 import { CATALOG, type CatalogEntry } from "./catalog.js";
 import { db, now, settings } from "./db.js";
-import { getModel, listModels, listRoutes, type Caps, type Model } from "./models.js";
+import { getModel, listModels, listRoutes, type Caps, type CapScore, type Model } from "./models.js";
 import { signals, trendingNotInCatalog, type Signal } from "./signals.js";
 import { freePlan } from "./quota.js";
 import { systemStats } from "./runtime/system.js";
@@ -98,7 +98,7 @@ export async function advise(useCase: UseCase, priority: "quality" | "balanced" 
     if (cloud) caps.quality = (caps.quality ?? 5) * 0.5 + cloud.score * 10 * 0.5;
     // Real traffic beats a benchmark's few prompts: with 50+ answers, their speed is the model's speed here.
     if (usage && usage.requests - usage.errors >= 50 && usage.tps) caps.speed = Math.min(10, Math.max(1, usage.tps / 10));
-    let score = Object.entries(w).reduce((a, [k, v]) => a + (caps[k as keyof Caps] ?? 0) * v, 0) / Object.values(w).reduce((a, v) => a + v, 0);
+    let score = Object.entries(w).reduce((a, [k, v]) => a + (caps[k as CapScore] ?? 0) * v, 0) / Object.values(w).reduce((a, v) => a + v, 0);
     const reasons: string[] = [];
     if (fit === "too-big") { score -= 4; reasons.push(`needs ~${need} GB, over mux's ${s.memoryBudgetGb} GB budget`); }
     else if (fit === "tight") { score -= 0.8; reasons.push(`~${need} GB: fits, but leaves little room for other models`); }
@@ -120,7 +120,7 @@ export async function advise(useCase: UseCase, priority: "quality" | "balanced" 
     // Experimental: unverified here, or only its maker's numbers — it does not outrank checked models on claims alone.
     if (c.experimental) { if (!bench && !usage && !cloud) score -= 0.3; reasons.push(`experimental: ${c.experimental}`); }
     if (cloud) reasons.push(`tested in the cloud (${cloud.modelId}): ${(cloud.score * 100).toFixed(0)}% of checks`);
-    const top = Object.entries(w).sort((a, b) => b[1] - a[1])[0][0] as keyof Caps;
+    const top = Object.entries(w).sort((a, b) => b[1] - a[1])[0][0] as CapScore;
     reasons.push(`${top} ${caps[top] ?? "?"}/10`);
     if (bench) reasons.push(`measured here: ${bench.tps?.toFixed(0)} tok/s, ${(bench.score * 100).toFixed(0)}% of checks passed`);
     return {

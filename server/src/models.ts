@@ -12,7 +12,13 @@ export interface Caps {
   /** Measured GB the model holds while loaded, in place of mux's estimate (hybrid-attention models need far less
    *  context memory than the formula assumes: Qwen3-Coder-Next counted 58 GB and could never load). */
   memGb?: number;
+  /** Opt-in only (Chroma1-HD, the adult-content model, docs/chroma.md): a tenant reaches it, or a route that lists
+   *  it, only by naming it in `allowed` ("+name" adds it without restricting the rest); an empty `allowed` does not
+   *  count, it never joins a route that lists no models, and it is never a backup or a rescue. */
+  optIn?: boolean;
 }
+/** The numeric caps (scores and memGb), without the optIn flag. */
+export type CapScore = Exclude<keyof Caps, "optIn">;
 
 export interface Model {
   id: string; display_name: string; kind: Kind; backend: Backend;
@@ -86,3 +92,7 @@ export function upsertRoute(r: Partial<Route> & { name: string }) {
   return next;
 }
 export const deleteRoute = (name: string) => db.prepare("DELETE FROM routes WHERE name = ?").run(name);
+
+/** An opt-in model (caps.optIn), or a route with one among its models: see Caps.optIn. */
+export const isOptIn = (m: Pick<Model, "caps"> | undefined | null): boolean => m?.caps?.optIn === true;
+export const routeOptIn = (r: Pick<Route, "candidates">): boolean => r.candidates.some((id) => isOptIn(getModel(id)));

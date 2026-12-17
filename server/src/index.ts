@@ -97,7 +97,10 @@ function samplers() {
 const app = Fastify({ logger: false, bodyLimit: 64 * 1024 * 1024, trustProxy: true, keepAliveTimeout: 75_000, requestTimeout: 0 });
 await app.register(cors, { origin: true, exposedHeaders: ["x-mux-request-id", "x-mux-model", "x-mux-route", "x-mux-fallbacks", "x-mux-cold-start", "x-mux-priority", "x-mux-queue-ms"] });
 
-app.get("/health", async () => ({ ok: true, models: listModels().length, loaded: (await status()).filter((i) => i.state === "ready").map((i) => i.id) }));
+// `features`: what this build understands that a deploy script must not assume of an older one (deploy/chroma.sh
+// checks Railway's for "opt-in" before it writes "+image-adult" into a tenant's allowed list: an older mux would read
+// that entry as "only image-adult").
+app.get("/health", async () => ({ ok: true, models: listModels().length, loaded: (await status()).filter((i) => i.state === "ready").map((i) => i.id), features: ["opt-in"] }));
 if (config.role === "gateway") {
   // OpenCode serves its assets and API from the root of its own origin.
   for (const path of ["/opencode", "/opencode/"]) {

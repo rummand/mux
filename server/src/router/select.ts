@@ -1,5 +1,5 @@
-import { getModel, getRoute, listModels, type Kind, type Model, type Route } from "../models.js";
-import type { Tenant } from "../tenants.js";
+import { getModel, getRoute, isOptIn, type CapScore, listModels, routeOptIn, type Kind, type Model, type Route } from "../models.js";
+import { mayUse, type Tenant } from "../tenants.js";
 import { isLoaded, isLocalService, loadOf } from "../runtime/manager.js";
 import { inCooldown, measuredTps } from "./health.js";
 import { loadedOnNode, presenceOf, providerUp } from "../providers.js";
@@ -49,7 +49,8 @@ export class RouteError extends Error {
   constructor(message: string, public status = 404, public type = "model_not_found") { super(message); }
 }
 
-const allowed = (t: Tenant, name: string) => !t.allowed.length || t.allowed.includes(name);
+// Plain entries restrict, "+name" adds; an opt-in route or model (Caps.optIn) only when named outright (tenants.ts)
+const allowed = (t: Tenant, name: string, optIn = false) => mayUse(t, name, optIn);
 
 /** The route or model a request's `model` names, after the tenant's aliases; unknown names go to the tenant's default. */
 export function resolve(tenant: Tenant, requested: string | undefined, kind: Kind): { route: Route | null; model: Model | null; via: string } {
@@ -59,16 +60,16 @@ export function resolve(tenant: Tenant, requested: string | undefined, kind: Kin
   const named = name.replace(/^mux\//, "");
   const route = getRoute(named);
   if (route && route.kind === kind) {
-    if (!allowed(tenant, route.name)) throw new RouteError(`this key may not use route ${route.name}`, 403, "permission_denied");
+    if (!allowed(tenant, route.name, routeOptIn(route))) throw new RouteError(`this key may not use route ${route.name}`, 403, "permission_denied");
     return { route, model: null, via };
   }
   const model = getModel(named);
   if (model && model.kind === kind) {
-    if (!allowed(tenant, model.id)) throw new RouteError(`this key may not use model ${model.id}`, 403, "permission_denied");
+    if (!allowed(tenant, model.id, isOptIn(model))) throw new RouteError(`this key may not use model ${model.id}`, 403, "permission_denied");
     return { route: null, model, via };
   }
   // A bare name of a model a provider has ("qwen3.6-35b-a3b" for "mac-studio/qwen3.6-35b-a3b"): the one that is up.
-  const remote = listModels().filter((m) => m.kind === kind && m.upstream_model === named && m.provider_id && allowed(tenant, m.id));
+  const remote = listModels().filter((m) => m.kind === kind && m.upstream_model === named && m.provider_id && allowed(tenant, m.id, isOptIn(m)));
   const pick = remote.find((m) => providerUp(m.provider_id)) ?? remote[0];
   if (pick) return { route: null, model: pick, via: `${named} → ${pick.id}` };
   // Anything else — "gpt-4o", "claude-sonnet-4-5", "" — is the tenant's default for that kind, so a SaaS written for a
@@ -82,7 +83,7 @@ export function resolve(tenant: Tenant, requested: string | undefined, kind: Kin
 /** In memory and ready: here, on its node, or a cloud API (always ready). */
 export const warm = (m: Model) => isLoaded(m.id) || m.backend === "external" || m.backend === "jev" || (m.backend === "node" && !!m.provider_id && loadedOnNode(m.provider_id, m.upstream_model ?? ""));
 
-const cap = (m: Model, k: keyof Model["caps"], d = 5) => m.caps[k] ?? d;
+const cap = (m: Model, k: CapScore, d = 5) => m.caps[k] ?? d;
 
 /** Can this model take the request at all? The reason when not. */
 function unfit(m: Model, f: Features, t?: Tenant): string | null {
@@ -159,16 +160,16 @@ export function decide(tenant: Tenant, requested: string | undefined, kind: Kind
     // A model asked for by name is tried first; the tenant's default route stands behind it. (Looked up by the kind's
     // own route name: `transcribe`, not "transcription" — 2026-12-04, the IDE's `whisper` had no backup and answered 503.)
     const def = getRoute(defaultRouteName(kind, tenant));
-    const backups = (def?.candidates ?? []).filter((id) => id !== model.id).map(getModel).filter((m): m is Model => !!m && m.kind === kind && !unfit(m, feats, tenant));
+    const backups = (def?.candidates ?? []).filter((id) => id !== model.id).map(getModel).filter((m): m is Model => !!m && m.kind === kind && !isOptIn(m) && !unfit(m, feats, tenant));
     const rescue = rescueModels(kind, feats, tenant, [model, ...backups]);
     return { route: null, candidates: [model, ...backups, ...rescue], reason: [via, `model ${model.id}`, rescue.length ? `rescue: ${rescue.map((m) => m.id).join(", ")}` : ""].filter(Boolean).join("; "), requested: requested ?? "" };
   }
   const r = route!;
   // A route that lists no models takes every model of its kind — but not a free tier's: those answer only when named,
-  // or as the rescue below.
+  // or as the rescue below; and never an opt-in model (Caps.optIn), which answers only on a route that lists it.
   // The intent router answers no chat itself
   const router = settings().intentRouterModel;
-  const pool = (r.candidates.length ? r.candidates.map(getModel) : listModels().filter((m) => m.kind === kind && !freePlan(m))).filter((m): m is Model => !!m && m.kind === kind && !isRouterModel(m, router));
+  const pool = (r.candidates.length ? r.candidates.map(getModel) : listModels().filter((m) => m.kind === kind && !freePlan(m) && !isOptIn(m))).filter((m): m is Model => !!m && m.kind === kind && !isRouterModel(m, router));
   const skipped: string[] = [];
   const fit = pool.filter((m) => { const why = unfit(m, feats, tenant); if (why) skipped.push(`${m.id}: ${why}`); return !why; });
   let ordered = fit;
@@ -214,7 +215,7 @@ export function rescueModels(kind: Kind, f: Features, tenant: Tenant, already: M
   if (!s.freeRescue) return [];
   const have = new Set(already.map((m) => m.id));
   return listModels()
-    .filter((m) => m.kind === kind && !have.has(m.id))
+    .filter((m) => m.kind === kind && !have.has(m.id) && !isOptIn(m))
     .filter((m) => { const p = freePlan(m); return !!p && (s.freeRescueTraining || p.trainsOnData === false); })
     .filter((m) => !unfit(m, f, tenant) && (!f.tools || cap(m, "tools") >= 5))
     // Embeddings only from the same model: another model's vectors would not match the tenant's stored ones.

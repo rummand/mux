@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { listModels, listRoutes } from "../models.js";
+import { isOptIn, listModels, listRoutes, routeOptIn } from "../models.js";
 import { runChat, type ChatBody } from "../router/chat.js";
 import { formField, runAudio, runDepth, runImage, type AudioKind, type ImageOp } from "../router/audio.js";
 import { runEmbeddings } from "../router/embed.js";
@@ -15,7 +15,7 @@ import { cancelReconstruction, createReconstruction, measureName, reconstruction
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
 import { cancelScene, createScene, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
-import { authenticate } from "../tenants.js";
+import { authenticate, mayUse } from "../tenants.js";
 import { classify, parseStages } from "../priority.js";
 import { anthropicErrorType, fromOpenAI, StreamTranslator, toOpenAI, type MessagesBody } from "./anthropic.js";
 
@@ -458,11 +458,11 @@ export function registerGateway(app: FastifyInstance) {
   app.get("/v1/models", async (req, reply) => {
     const who = authenticate(bearer(req));
     if (!who) return sendError(reply, "openai", new MuxError(401, "invalid_api_key", "a mux API key is required"));
-    const ok = (n: string) => !who.tenant.allowed.length || who.tenant.allowed.includes(n);
+    const ok = (n: string, optIn = false) => mayUse(who.tenant, n, optIn);
     const created = Math.floor(Date.now() / 1000);
     const data = [
-      ...listRoutes().filter((r) => ok(r.name)).map((r) => ({ id: r.name, object: "model", created, owned_by: "mux-route", kind: r.kind, description: r.description })),
-      ...listModels().filter((m) => m.enabled && ok(m.id)).map((m) => ({ id: m.id, object: "model", created, owned_by: `mux-${m.backend}`, kind: m.kind, context_length: m.ctx })),
+      ...listRoutes().filter((r) => ok(r.name, routeOptIn(r))).map((r) => ({ id: r.name, object: "model", created, owned_by: "mux-route", kind: r.kind, description: r.description })),
+      ...listModels().filter((m) => m.enabled && ok(m.id, isOptIn(m))).map((m) => ({ id: m.id, object: "model", created, owned_by: `mux-${m.backend}`, kind: m.kind, context_length: m.ctx })),
     ];
     return { object: "list", data };
   });
