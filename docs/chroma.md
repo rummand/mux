@@ -94,6 +94,11 @@ POST $MUX_BASE_URL/v1/images/edits              multipart: model=image-adult, pr
   white = edit), size (default: the image's shape at ~1 MP), mode, steps, seed, n, label (JSON text)
 ```
 
+**Check the answer:** `model` is `chroma1-hd` and `label_burned` is `true`. A name mux does not know for the tenant
+(`image-adult` on a mux without that route, or a bare `chroma1-hd`) is not an error: it goes to the tenant's default
+image route, which is not Chroma (seen 2026-12-17: thread on Railway, before the route was there, got FLUX.2 klein).
+A model named outright that the tenant may not use is 403 (`mac-studio/chroma1-hd` for thread today).
+
 Allow **≥ 3 minutes** for `fast` (a cold load and a busy Mac) and **≥ 15 minutes** for `full`; Railway cuts a request
 at 5 minutes, so through Railway use `fast`. Errors: 400 in words (bad field, the label), 503 `busy` or `memory_busy`
 (retry), 504 after 30 minutes.
