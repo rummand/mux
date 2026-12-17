@@ -1,9 +1,19 @@
-# FLUX.2 [dev] on the Mac Studio
+# FLUX.2 [dev] on the Mac Studio — retired 2026-12-17
+
+**Retired on 2026-12-17** (owner: "Retire FLUX.2 [dev], then reinstall Wan VACE"). Why: ~14 min an image (past
+Railway's 5-minute limit, so it never served a tenant), it ranks below FLUX 3 Image Klein (`image-edit-hq`, which
+stays), and its ~35 GB was needed for Wan VACE's weights. Removed: model `flux2-dev-q4`, routes `image-hq` and
+`image-edit-dev` (here and on Railway), launchd `com.mux.images-dev`, `deploy/flux2-dev.sh`,
+`server/images/sdcpp_proxy.py` and stable-diffusion.cpp in `~/.mux/sdcpp`. The weights in
+`~/.mux/models/flux2-dev-sdcpp` had already gone in an earlier disk cleanup. The text encoder (Mistral Small 3.2) was
+FLUX.2 [dev]'s alone: FLUX.2 klein 4B and FLUX 3 Image Klein keep their own encoders in their mflux folders. To bring it
+back, `git show 0772967:deploy/flux2-dev.sh` (and `server/images/sdcpp_proxy.py`). The notes below are as it ran.
+
 
 The owner, 2026-11-17: "We want FLUX.2-dev running", and then "We run both": FLUX.2 [dev] for the best images, FLUX.2
 klein (`image`, `image-edit`) staying the fast default, FLUX 3 klein (`image-edit-hq`, Thread's try-on) untouched.
 
-## What runs
+## What ran
 
 | | |
 |---|---|
