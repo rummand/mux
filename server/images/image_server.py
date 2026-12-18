@@ -16,6 +16,13 @@ flux3-image-klein), MUX_IMAGE_HQ_MODEL_PATH (its pre-quantised weights, deploy/i
 (16, the distilled checkpoint's own). A request whose `model` is that name, `image-edit-hq` or `image-hq` gets it;
 every other request gets the fast model, as before. docs/image-edit.md has the measurements and the licence.
 
+A third, Qwen-Image-2.1 (Qwen, 7.1B, Qwen Research License: research and evaluation only; docs/qwen-image.md), for
+text to image and edits from up to 10 references, on the same terms (one model in memory, the same lock, cache cap and
+idle let-go): MUX_IMAGE_QWEN_MODEL (the name it answers as, e.g. qwen-image-2.1-q8), MUX_IMAGE_QWEN_MODEL_PATH (its
+pre-quantised weights, deploy/qwen-image.sh), MUX_IMAGE_QWEN_STEPS (40, the model's own). A request whose `model` is
+that name, `image-qwen`, `image-edit-qwen` or `qwen-image-2.1` gets it. mflux's edit pipeline does both: with no image
+it is text to image, so one pipeline serves both routes and a switch between them reloads nothing.
+
 A pre-quantised local copy instead of the Hugging Face cache: MUX_IMAGE_MODEL_PATH (a directory of mflux weights, e.g.
 ~/.mux/models/flux2-klein-4b-mflux-q4, 4.6 GB, from deploy/images.sh --q4), MUX_IMAGE_BASE_MODEL the architecture it
 is (flux2-klein-4b), MUX_IMAGE_MODEL the name it answers as (flux2-klein-4b-q4). Its quantisation is in the weights.
@@ -61,20 +68,49 @@ HQ_REF_MP = float(os.environ.get("MUX_IMAGE_HQ_REF_MP", "0.26"))
 # At most this many input images are used (FLUX 3 Image Klein takes up to 10; klein 4B is given the same).
 MAX_IMAGES = 10
 
+# The third model (none unless MUX_IMAGE_QWEN_MODEL is set): Qwen-Image-2.1, 40 steps, no guidance (its defaults).
+QWEN_MODEL = os.environ.get("MUX_IMAGE_QWEN_MODEL", "").strip()
+QWEN_BASE_MODEL = os.environ.get("MUX_IMAGE_QWEN_BASE_MODEL", "qwen-image-2.1")
+QWEN_MODEL_PATH = os.path.expanduser(os.environ.get("MUX_IMAGE_QWEN_MODEL_PATH", "")) or None
+QWEN_STEPS = int(os.environ.get("MUX_IMAGE_QWEN_STEPS", "40"))
+QWEN_NAMES = {"image-qwen", "image-edit-qwen", "qwen-image-2.1"} | ({QWEN_MODEL} if QWEN_MODEL else set())
+# Free memory Qwen-Image-2.1 needs before it loads (its measured peak plus a margin, docs/qwen-image.md).
+QWEN_MIN_FREE_GB = float(os.environ.get("MUX_IMAGE_QWEN_MIN_FREE_GB", "30"))
+# Every reference is resized by mflux to this many pixels squared (its `output_resolution`, a multiple of 32): the
+# reference budget, not the output size (that is `size`).
+QWEN_REF_RES = int(os.environ.get("MUX_IMAGE_QWEN_REF_RES", "1024"))
+
 
 def family(base):
-    """mflux's model family for an architecture name: flux3 (FLUX 3 Image Klein) or flux2 (FLUX.2 klein)."""
-    return "flux3" if str(base).startswith(("flux3", "flux-3")) else "flux2"
+    """mflux's model family for an architecture name: qwen21 (Qwen-Image-2.1), flux3 (FLUX 3 Image Klein) or flux2."""
+    b = str(base)
+    if b.startswith(("qwen-image-2.1", "qwen-2.1", "qwen-image-21")):
+        return "qwen21"
+    return "flux3" if b.startswith(("flux3", "flux-3")) else "flux2"
 
 
 SPECS = {MODEL: {"base": BASE_MODEL, "path": MODEL_PATH, "quantize": QUANTIZE, "steps": STEPS}}
 if HQ_MODEL:
     SPECS[HQ_MODEL] = {"base": HQ_BASE_MODEL, "path": HQ_MODEL_PATH, "quantize": None if HQ_MODEL_PATH else 8, "steps": HQ_STEPS}
+if QWEN_MODEL:
+    SPECS[QWEN_MODEL] = {"base": QWEN_BASE_MODEL, "path": QWEN_MODEL_PATH, "quantize": None if QWEN_MODEL_PATH else 8, "steps": QWEN_STEPS}
+# Free memory each slow model needs before it loads (once loaded, MIN_FREE_GB as for the fast one).
+NEED_GB = {**({HQ_MODEL: HQ_MIN_FREE_GB} if HQ_MODEL else {}), **({QWEN_MODEL: QWEN_MIN_FREE_GB} if QWEN_MODEL else {})}
 
 
 def pick(requested):
-    """The model a request gets: the second one when it asks for it by name, else the fast one (as before)."""
-    return HQ_MODEL if HQ_MODEL and str(requested or "").strip() in HQ_NAMES else MODEL
+    """The model a request gets: the second or third one when it asks for it by name, else the fast one (as before)."""
+    r = str(requested or "").strip()
+    if HQ_MODEL and r in HQ_NAMES:
+        return HQ_MODEL
+    if QWEN_MODEL and r in QWEN_NAMES:
+        return QWEN_MODEL
+    return MODEL
+
+
+def mult(name):
+    """Each side of an image must be a multiple of this: 32 for Qwen-Image-2.1 (mflux checks it), 16 for FLUX."""
+    return 32 if family(SPECS.get(name, {}).get("base", "")) == "qwen21" else 16
 
 
 def available_gb():
@@ -93,6 +129,7 @@ _model = None
 _model_kind = None  # "edit" or "txt2img": mflux 0.24's edit pipeline needs an input image, so text to image has its own
 _model_name = None  # which of SPECS is in memory
 _last_used = 0.0
+_busy_since = None  # when the request now on the GPU started (None: idle); /v1/models says it, Qwen's 503 uses it
 _gpu = threading.Lock()  # one generation at a time; also guards loading and letting go
 # MLX keeps its default stream per thread: a model loaded on one thread fails on another with "There is no
 # Stream(cpu, 0) in current thread". ThreadingHTTPServer answers each request on a new thread, so every MLX call
@@ -135,6 +172,8 @@ def model(kind="txt2img", name=None):
     """The pipeline for this model and kind, loaded once; any other is let go first, so only one is ever in memory."""
     global _model, _model_kind, _model_name
     name = name or MODEL
+    if family(SPECS[name]["base"]) == "qwen21":
+        kind = "edit"   # its edit pipeline is also its text to image: one pipeline for both routes
     if _model is not None and (_model_kind, _model_name) != (kind, name):
         _model = None
         gc.collect()
@@ -142,7 +181,10 @@ def model(kind="txt2img", name=None):
     if _model is None:
         from mflux.models.common.config import ModelConfig
         spec = SPECS[name]
-        if family(spec["base"]) == "flux3":
+        if family(spec["base"]) == "qwen21":
+            from mflux.models.qwen21.variants.edit.qwen_image_21_edit import QwenImage21Edit as Edit
+            Txt2Img = Edit
+        elif family(spec["base"]) == "flux3":
             from mflux.models.flux3.variants import Flux3Klein as Txt2Img, Flux3KleinEdit as Edit
         else:
             from mflux.models.flux2.variants import Flux2Klein as Txt2Img, Flux2KleinEdit as Edit
@@ -157,10 +199,13 @@ def model(kind="txt2img", name=None):
 
 def forget_prompts():
     """mflux keeps every prompt's text embeddings (`prompt_cache`) for the life of the pipeline: memory that only grows,
-    and prompts kept after their request. Dropped after every request."""
-    cache = getattr(_model, "prompt_cache", None)
-    if isinstance(cache, dict):
-        cache.clear()
+    and prompts kept after their request. Dropped after every request. Qwen-Image-2.1 also keeps the vision features of
+    its last 32 reference images (`_vision_cache`) and its last two prompts' attention prefix (`transformer._text_caches`):
+    dropped too, so no picture or prompt outlives its request."""
+    for holder, attr in ((_model, "prompt_cache"), (_model, "_vision_cache"), (getattr(_model, "transformer", None), "_text_caches")):
+        cache = getattr(holder, attr, None) if holder is not None else None
+        if isinstance(cache, dict):
+            cache.clear()
 
 
 def let_go():
@@ -187,23 +232,23 @@ def idle_watch():
                 _gpu.release()
 
 
-def dims(size, fallback=(1024, 1024)):
-    """'1536x1024' → (1536, 1024), each side a multiple of 16 and at most MAX_SIDE; 'auto' or nothing → fallback."""
+def dims(size, fallback=(1024, 1024), m=16):
+    """'1536x1024' → (1536, 1024), each side a multiple of m (16; 32 for Qwen) and at most MAX_SIDE; 'auto' or nothing → fallback."""
     try:
         w, h = (int(x) for x in str(size).lower().split("x"))
     except ValueError:
         w, h = fallback
-    fit = lambda v: max(256, min(MAX_SIDE, v - v % 16))
+    fit = lambda v: max(256, min(MAX_SIDE, v - v % m))
     return fit(w), fit(h)
 
 
-def edit_dims(paths):
+def edit_dims(paths, m=16):
     """No size asked for: the first image's shape at about a megapixel, as the edit should look like the input."""
     from PIL import Image
     with Image.open(paths[0]) as im:
         w, h = im.size
     scale = (1024 * 1024 / (w * h)) ** 0.5
-    return dims(f"{round(w * scale)}x{round(h * scale)}")
+    return dims(f"{round(w * scale)}x{round(h * scale)}", m=m)
 
 
 def shrink_refs(paths, max_mp):
@@ -224,10 +269,14 @@ def _generate_on_mlx(prompt, size, n, seed, steps, images, name=None):
     if images and name == HQ_MODEL and HQ_REF_MP > 0:
         shrink_refs(images, HQ_REF_MP)
     m = model("edit" if images else "txt2img", name)
-    w, h = edit_dims(images) if images and size in (None, "", "auto") else dims(size)
+    k = mult(name or MODEL)
+    w, h = edit_dims(images, k) if images and size in (None, "", "auto") else dims(size, m=k)
+    qwen = family(SPECS[name or MODEL]["base"]) == "qwen21"
     for i in range(n):
         s = (seed + i) if seed is not None else random.randrange(2**31)
         extra = {"image_paths": images} if images else {}
+        if images and qwen:
+            extra["output_resolution"] = QWEN_REF_RES
         img = m.generate_image(seed=s, prompt=prompt, num_inference_steps=steps, width=w, height=h, **extra)
         buf = io.BytesIO()
         img.image.save(buf, format="PNG")
@@ -241,14 +290,15 @@ def _after_request():
 
 
 def generate(prompt, size, n, seed, steps, images=None, name=None):
-    global _last_used
+    global _last_used, _busy_since
     with _gpu:
-        t = time.time()
+        t = _busy_since = time.time()
         try:
             out = on_mlx(_generate_on_mlx, prompt, size, n, seed, steps, images, name)
         finally:
             seen = on_mlx(_after_request)
             _last_used = time.time()
+            _busy_since = None
             if seen:  # sizes only; never a prompt or an image
                 print(f"request done ({name or MODEL}, {len(images or [])} images, {steps} steps, {time.time() - t:.1f} s): active {seen[0]:.1f} GB, "
                       f"cache {seen[1]:.1f} GB emptied, peak {seen[2]:.1f} GB", file=sys.stderr, flush=True)
@@ -287,8 +337,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.rstrip("/") in ("", "/health", "/v1/models"):
             return self._send(200, {"object": "list", "data": [
-                {"id": n, "object": "model", "loaded": _model is not None and _model_name == n, "steps": SPECS[n]["steps"],
-                 **({"need_gb": HQ_MIN_FREE_GB} if n == HQ_MODEL and _model_name != n else {})} for n in SPECS]})
+                {"id": n, "object": "model", "loaded": _model is not None and _model_name == n, "steps": SPECS[n]["steps"], "busy": _busy_since is not None,
+                 **({"need_gb": NEED_GB[n]} if n in NEED_GB and _model_name != n else {})} for n in SPECS]})
         self._error(404, "not found")
 
     def do_POST(self):
@@ -321,10 +371,14 @@ class Handler(BaseHTTPRequestHandler):
             if not prompt:
                 return self._error(400, "prompt is required")
             name = pick(b.get("model") or (self.path.split("model=", 1)[1].split("&")[0] if "model=" in self.path else ""))
-            need = HQ_MIN_FREE_GB if name == HQ_MODEL and _model_name != HQ_MODEL else MIN_FREE_GB
+            need = NEED_GB[name] if name in NEED_GB and _model_name != name else MIN_FREE_GB
             have = available_gb() if need else None
             if have is not None and have < need:
                 return self._error(503, f"only {have:.1f} GB free on this Mac right now; {name} needs {need:g} GB: try again in a minute")
+            # Qwen-Image-2.1 takes minutes an image: a request for it while another image is being made is a 503 at once,
+            # in words, rather than a wait the caller cannot see (the fast models still queue, as before)
+            if name == QWEN_MODEL and _busy_since is not None:
+                return self._error(503, f"the image server is busy with another image (started {time.time() - _busy_since:.0f} s ago): try again in a few minutes")
             n = max(1, min(MAX_N, int(b.get("n") or 1)))
             seed = int(b["seed"]) if str(b.get("seed", "")).strip().lstrip("-").isdigit() else None
             steps = max(1, min(50, int(b.get("steps") or SPECS[name]["steps"])))
@@ -352,6 +406,10 @@ if __name__ == "__main__":
     if "--warm-hq" in sys.argv:  # deploy/image-edit-hq.sh: load the second model's edit pipeline once, then exit
         on_mlx(model, "edit", HQ_MODEL)
         sys.exit(0)
+    if "--warm-qwen" in sys.argv:  # deploy/qwen-image.sh: load Qwen-Image-2.1 once, then exit
+        on_mlx(model, "edit", QWEN_MODEL)
+        sys.exit(0)
     hq = f"; {HQ_MODEL} ({HQ_BASE_MODEL}) {HQ_STEPS} steps on image-edit-hq" if HQ_MODEL else ""
+    hq += f"; {QWEN_MODEL} ({QWEN_BASE_MODEL}) {QWEN_STEPS} steps on image-qwen and image-edit-qwen" if QWEN_MODEL else ""
     print(f"mflux images on 127.0.0.1:{PORT}: {MODEL} {MODEL_PATH or f'q{QUANTIZE or 'bf16'}'}, {STEPS} steps{hq}, idle {IDLE_MIN:g} min", file=sys.stderr, flush=True)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

@@ -140,3 +140,51 @@ test("images: image-edit-hq reaches the second model by its own name, and the fa
     srv.close();
   }
 });
+
+test("images: image-qwen and image-edit-qwen reach Qwen-Image-2.1 by its own name; its busy 503 is passed on, not swapped for another model", async () => {
+  const { upsertModel, upsertRoute } = await import("../src/models.js");
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { registerGateway } = await import("../src/api/gateway.js");
+  // The image server with MUX_IMAGE_QWEN_MODEL: the third request finds it busy (server/images/image_server.py's 503).
+  const seen: string[] = [];
+  const srv = createServer(async (req: IncomingMessage, res) => {
+    for await (const _ of req) { /* drain */ }
+    seen.push(req.url ?? "");
+    res.setHeader("content-type", "application/json");
+    if (seen.length === 3) { res.statusCode = 503; res.end('{"error":{"message":"the image server is busy with another image (started 40 s ago): try again in a few minutes","type":"server_error"}}'); return; }
+    res.end(JSON.stringify({ created: 1, model: "qwen-image-2.1-q8", data: [{ b64_json: "cG5n" }] }));
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`;
+  upsertModel({ id: "qwen-test", backend: "external", kind: "image", base_url: url, upstream_model: "qwen-image-2.1-q8" });
+  upsertRoute({ name: "image-qwen", kind: "image", strategy: "priority", candidates: ["qwen-test"] });
+  upsertRoute({ name: "image-edit-qwen", kind: "image", strategy: "priority", candidates: ["qwen-test"] });
+  upsertTenant({ id: "qwen-tenant", name: "qwen test" });
+  const { key } = createKey("qwen-tenant", "test");
+  const app = Fastify({ bodyLimit: 64 * 1024 * 1024 });
+  registerGateway(app);
+  const b = "qwen-1";
+  const field = (n: string, v: string) => `--${b}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`;
+  const img = (i: number) => `--${b}\r\nContent-Disposition: form-data; name="image[]"; filename="${i}.png"\r\nContent-Type: image/png\r\n\r\npng${i}\r\n`;
+  const editBody = Buffer.from(field("model", "image-edit-qwen") + field("prompt", "The woman from image 1 wears the coat from image 2") + img(1) + img(2) + `--${b}--\r\n`);
+  const auth = { authorization: `Bearer ${key}` };
+  try {
+    const gen = await app.inject({ method: "POST", url: "/v1/images/generations", headers: { ...auth, "content-type": "application/json" }, payload: { model: "image-qwen", prompt: "A still life of pears", size: "1024x1024" } });
+    assert.equal(gen.statusCode, 200, gen.body);
+    assert.equal(gen.headers["x-mux-route"], "image-qwen");
+    assert.equal(gen.headers["x-mux-model"], "qwen-test");
+    assert.equal(seen[0], "/v1/images/generations?model=qwen-image-2.1-q8");
+    const edit = () => app.inject({ method: "POST", url: "/v1/images/edits", headers: { ...auth, "content-type": `multipart/form-data; boundary=${b}` }, payload: editBody });
+    const ok = await edit();
+    assert.equal(ok.statusCode, 200, ok.body);
+    assert.equal(ok.headers["x-mux-route"], "image-edit-qwen");
+    assert.equal(seen[1], "/v1/images/edits?model=qwen-image-2.1-q8");
+    const busy = await edit();
+    assert.equal(busy.statusCode, 503, busy.body);
+    assert.match(busy.body, /busy/);
+    assert.equal(seen.length, 3, "no other model was tried");
+  } finally {
+    await app.close();
+    srv.close();
+  }
+});

@@ -414,6 +414,16 @@ the model (`model` in the JSON, `x-mux-model`). Contract: `POST /v1/images/gener
 ("512x512", "768x768", "1024x1024"; sides are rounded down to a multiple of 16, 256–2048), n (1–4), seed,
 response_format: "b64_json"}` → `{created, model, data: [{b64_json}]}` (PNG; `url` is not offered).
 
+**Qwen-Image-2.1** (2026-12-17, `docs/qwen-image.md`; Qwen Research License: research and evaluation only) is the image
+server's third model: `./deploy/qwen-image.sh` fetches Osaurus's 8-bit mflux export (18.5 GB, pinned, SHA-256 checked)
+into `~/.mux/models/qwen-image-2.1-mflux-q8`, checks the licence and writes the NOTICE beside it, and `deploy/images.sh`
+then adds the model **`qwen-image-2.1-q8`** on the routes **`image-qwen`** (text to image) and **`image-edit-qwen`**
+(edits, up to 10 references; the first image is the person or the picture being edited). 40 steps by default; sides
+are multiples of 32. One model in memory at a time as for FLUX 3; a Qwen request while another image is being made is
+a 503 at once, and loading it needs `MUX_IMAGE_QWEN_MIN_FREE_GB` free. The routes list Qwen only: a try of this model
+never gets another model's picture in its place. `--measure` compares it with FLUX 3 Image Klein, `--railway` opens
+it on Railway mux for `thread`.
+
 **Presence** covers the image service like the models mux runs (`isLocalService` in `runtime/manager.ts`): busy or
 away, nothing new; **polite** (someone at the Mac, or "I'm using this Mac"), only if its model is already loaded, one
 request at a time — a cold image load does not start while the owner is using the Mac (503 `all_models_failed`, the

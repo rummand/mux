@@ -12,7 +12,9 @@
 # names LBS Studio asks for; a gateway that has this Mac as a node gets it as mac-studio/flux2-klein-4b.
 # When FLUX 3 Image Klein's weights are on disk (deploy/image-edit-hq.sh fetches them), the same server also serves it
 # as `flux3-image-klein-q8` on the route `image-edit-hq` (identity edits: Thread's try-on), one model in memory at a
-# time; docs/image-edit.md.
+# time; docs/image-edit.md. When Qwen-Image-2.1's weights and licence are on disk (deploy/qwen-image.sh fetches them),
+# it also serves `qwen-image-2.1-q8` on the routes `image-qwen` and `image-edit-qwen` (docs/qwen-image.md).
+# The agent is restarted only when the server is idle (no image being made); it waits up to 30 minutes for that.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"
@@ -83,6 +85,11 @@ HQ=; [ -f "$HQ_DIR/transformer/0.safetensors" ] && HQ=1
 # free memory FLUX 3 wants before it loads: its measured peak was 15.3 GB (docs/image-edit.md), so 18 leaves a margin
 # without refusing whenever the chat model is resident (24 did, with 23 GB free)
 [ -z "$HQ" ] || IMAGE_ENV="$IMAGE_ENV MUX_IMAGE_HQ_MODEL=$HQ_ID MUX_IMAGE_HQ_BASE_MODEL=flux3-image-klein MUX_IMAGE_HQ_MODEL_PATH=$HQ_DIR MUX_IMAGE_HQ_MIN_FREE_GB=${MUX_IMAGE_HQ_MIN_FREE_GB:-18}"
+QWEN_ID=qwen-image-2.1-q8
+QWEN_DIR="$MUX_HOME/models/qwen-image-2.1-mflux-q8"
+QWEN=; [ -f "$QWEN_DIR/transformer/0.safetensors" ] && [ -f "$QWEN_DIR/LICENSE" ] && [ -f "$QWEN_DIR/NOTICE" ] && QWEN=1
+# free memory Qwen-Image-2.1 wants before it loads: its measured peak (docs/qwen-image.md) and a margin
+[ -z "$QWEN" ] || IMAGE_ENV="$IMAGE_ENV MUX_IMAGE_QWEN_MODEL=$QWEN_ID MUX_IMAGE_QWEN_MODEL_PATH=$QWEN_DIR MUX_IMAGE_QWEN_MIN_FREE_GB=${MUX_IMAGE_QWEN_MIN_FREE_GB:-30}"
 PLIST_ENV=$(for kv in $IMAGE_ENV; do printf '    <key>%s</key><string>%s</string>\n' "${kv%%=*}" "${kv#*=}"; done)
 
 echo "→ launchd agent com.mux.images on :$PORT"
@@ -107,6 +114,8 @@ $PLIST_ENV
   </dict>
 </dict></plist>
 PL
+# never cut an image being made: wait while the running server says busy (a server older than the flag says nothing)
+for i in $(seq 1 360); do curl -sf -m 5 "http://127.0.0.1:$PORT/v1/models" 2>/dev/null | grep -q '"busy": true' || break; [ "$i" = 1 ] && echo "  an image is being made: waiting for it"; sleep 5; done
 launchctl bootout "gui/$(id -u)/com.mux.images" 2>/dev/null || true
 # bootout returns before the old agent is gone; bootstrapping too soon fails with "5: Input/output error"
 for i in $(seq 1 30); do launchctl print "gui/$(id -u)/com.mux.images" >/dev/null 2>&1 || break; sleep 1; done
@@ -124,6 +133,14 @@ if [ -n "$HQ" ]; then
   HQ_MODEL=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"FLUX 3 Image Klein Q8 (identity edits)",kind:"image",backend:"external",base_url:"http://127.0.0.1:"+process.argv[2]+"/v1",upstream_model:process.argv[1],size_bytes:16*1024**3,caps:{quality:9,speed:4},notes:process.argv[3]}))' "$HQ_ID" "$PORT" "$HQ_NOTES")
   api POST /models "$HQ_MODEL" >/dev/null 2>&1 || api PATCH "/models/$HQ_ID" "$HQ_MODEL" >/dev/null
   api PUT /routes/image-edit-hq '{"kind":"image","strategy":"priority","candidates":["'$HQ_ID'","'$MODEL_ID'"]}' >/dev/null
+fi
+if [ -n "$QWEN" ]; then
+  echo "→ model $QWEN_ID and routes image-qwen, image-edit-qwen ($QWEN_ID only: a try of this model, never another in its place)"
+  QWEN_NOTES="mflux, Qwen-Image-2.1 (Qwen, 7.1B; Qwen Research License: research and evaluation only, we are research; NOTICE beside the weights) pre-quantised to 8 bits (OsaurusAI/Qwen-Image-2.1-mflux-8bit, 18.5 GB in $QWEN_DIR): text to image and edits from up to 10 references in 40 steps, on the same server as $MODEL_ID (one in memory at a time); docs/qwen-image.md."
+  QWEN_MODEL=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"Qwen-Image-2.1 Q8 (research licence)",kind:"image",backend:"external",base_url:"http://127.0.0.1:"+process.argv[2]+"/v1",upstream_model:process.argv[1],size_bytes:30*1024**3,caps:{quality:9,speed:3},notes:process.argv[3]}))' "$QWEN_ID" "$PORT" "$QWEN_NOTES")
+  api POST /models "$QWEN_MODEL" >/dev/null 2>&1 || api PATCH "/models/$QWEN_ID" "$QWEN_MODEL" >/dev/null
+  api PUT /routes/image-qwen '{"kind":"image","strategy":"priority","description":"Text to image with Qwen-Image-2.1 (research licence; docs/qwen-image.md): /v1/images/generations","candidates":["'$QWEN_ID'"]}' >/dev/null
+  api PUT /routes/image-edit-qwen '{"kind":"image","strategy":"priority","description":"Edits from up to 10 references with Qwen-Image-2.1 (research licence; docs/qwen-image.md): /v1/images/edits","candidates":["'$QWEN_ID'"]}' >/dev/null
 fi
 
 echo "→ a test image, straight from the image server (512x512, the first one loads the model)"
