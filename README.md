@@ -445,6 +445,16 @@ and Wan never stand in for each other). Same job API as video, with `model: "vid
 carries `notes` and `stats` (seconds per chunk, peak memory, a drift record). One video job at a time on the Mac across
 both video servers (`~/.mux/run/video-gpu.lock`). `--measure 30` times a 30 s take; `--railway` puts it on the gateway.
 
+High-quality video (2026-12-18, `docs/video-hq.md`): `./deploy/video-hq.sh` installs **LTX-2.3 22B** (Lightricks,
+**LTX-2.x Community License**: free under USD 10 M revenue, Attachment A's use rules, AI disclosures kept) distilled int8
+in MLX through **dgrauet/ltx-2-mlx v0.18.0** (MIT) in `~/.mux/video-hq-venv`, with Gemma 3 12B 4-bit as its text encoder
+and Lightricks' Union-Control IC-LoRA (depth, pose, edges), all pinned (~37 GB), and runs `server/video/hq_server.py` as
+launchd agent com.mux.video-hq (:8330, one `ltx-2-mlx` process per job, nothing held between jobs, 32 GB free to start).
+It becomes `ltx-2.3-22b` on the route `video-hq` (kind `video`, **opt-in**: a tenant needs `+video-hq`). Same job API,
+with `model: "video-hq"`, `seconds` 1–8, `fps` 24, `size` up to `"1344x768"`, `image_b64` (the first frame),
+`control?: {type: "depth" | "pose" | "edges", video_b64}`; the AI label is burned into every frame and cannot be turned
+off. LTX-2.5 and Layout-To-Render are gated on Hugging Face (the owner's click): the same server takes their pack.
+
 Measure (2026-11-17, `docs/measure.md`; Thread's Reference Build, stage 2): `./deploy/measure.sh` installs PyTorch,
 Apple's **Depth Pro** and Meta's **MapAnything** in `~/.mux/measure-venv`, fetches the weights at pinned revisions
 (Depth Pro's 2024 checkpoint from Apple's CDN, SHA-256 checked, under the repo's permissive licence — *not* the
