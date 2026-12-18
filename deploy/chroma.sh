@@ -108,10 +108,15 @@ api PUT "/routes/$ROUTE" '{"kind":"image","strategy":"priority","candidates":["'
 if [ -n "$TEST" ]; then
 echo "→ a test image straight from the server (512², fast; the first loads the model)"
 T=$(mktemp -d /tmp/chroma-test.XXXXXX)
-curl -sf -m 900 -H "content-type: application/json" \
-  -d '{"prompt":"A photograph of a white ceramic mug on a wooden table, soft morning light","size":"512x512","seed":5,"mode":"fast","steps":6}' \
-  "http://127.0.0.1:$PORT/v1/images/generations" > "$T/out.json" \
-  || { echo "✗ no test image (busy or short of memory? see $MUX_HOME/logs/chroma.log); run again later"; rm -rf "$T"; exit 1; }
+# a 503 (busy, or memory_busy on a crowded Mac) is waited out for up to 30 minutes, as the measure below does
+code=
+for try in $(seq 1 60); do
+  code=$(curl -s -m 900 -o "$T/out.json" -w '%{http_code}' -H "content-type: application/json" \
+    -d '{"prompt":"A photograph of a white ceramic mug on a wooden table, soft morning light","size":"512x512","seed":5,"mode":"fast","steps":6}' \
+    "http://127.0.0.1:$PORT/v1/images/generations")
+  [ "$code" = 503 ] || break; [ "$try" = 1 ] && echo "  busy or short of memory: trying every 30 s for up to 30 minutes"; sleep 30
+done
+[ "$code" = 200 ] || { echo "✗ no test image (HTTP $code; see $MUX_HOME/logs/chroma.log); run again later"; rm -rf "$T"; exit 1; }
 js 'if(j.model!=="'$MODEL_ID'"||j.label_burned!==true)throw new Error("not labelled");require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));console.log("  "+process.argv[1]+": "+j.stats.seconds+" s, peak "+j.stats.peak_gb+" GB, label burned")' "$MUX_HOME/logs/chroma-test.png" < "$T/out.json"
 rm -rf "$T"
 fi
