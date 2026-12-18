@@ -148,7 +148,7 @@ assert (pr["width"], pr["height"], int(pr["nb_read_frames"])) == (768, 448, 49),
 ok("the control video is cropped to fill, resampled to the clip's fps and held to 8k+1 frames")
 
 # ── 400s ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-for change, word in [({"label": False}, "label"), ({"model": "video"}, "model"), ({"seconds": 9}, "seconds"), ({"fps": 60}, "fps"),
+for change, word in [({"label": False}, "label"), ({"model": "video"}, "model"), ({"seconds": 11}, "seconds"), ({"fps": 60}, "fps"),
                      ({"size": "832x480"}, "size"), ({"prompt": " "}, "prompt"), ({"seed": -1}, "seed"),
                      ({"control": {"type": "normal", "video_b64": "AA=="}}, "control.type"), ({"control": {"type": "pose"}}, "control.video_b64"),
                      ({"control": {"type": "depth", "video_b64": "AA==", "format": "png16-zip"}}, "control.format"),

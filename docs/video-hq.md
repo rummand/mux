@@ -72,7 +72,7 @@ is. The server's API does not change.
 ## The API
 
 ```
-POST /v1/videos/generations  {model: "video-hq", prompt, seed?, seconds (1–8), fps? (12–30, default 24 — LTX's own),
+POST /v1/videos/generations  {model: "video-hq", prompt, seed?, seconds (1–10), fps? (12–30, default 24 — LTX's own),
                               size? ("768x448" draft | "1280x704" default | "1344x768" | "704x1280" | "768x1344"),
                               image_b64? (the first frame, cropped to fill),
                               control?: {type: "depth" | "pose" | "edges", video_b64: mp4, strength? 0–1 (default 1)},
@@ -112,7 +112,9 @@ through the runs (none of it from these clips). One clip at a time, `--low-ram` 
 | text to video, 2 s, 768×448, 24 fps (49 frames), seed 7 — the deploy's bicycle | **89 s** | **14.8 GB** | flat (35.8 GB before and after) |
 | image to video, 4 s, 1344×768, 24 fps (97 frames), first frame — Elin, seed 702 | **420 s** | **18.8 GB** | no growth |
 | the same, seed 11 (revised prompt) | **381 s** | **23.5 GB** | no growth |
-| the same, seed 23 (revised prompt) — **kept** | **261 s** | **22.0 GB** | no growth |
+| the same, seed 23 (revised prompt) — kept for the 4 s clip | **261 s** | **22.0 GB** | no growth |
+| **10 s**, 1280×704, 24 fps (241 frames), first frame + **edges control** (Union-Control) — Elin along the pavilion, seed 1 | **1161 s** | **24.5 GB** | no growth (8 → 12 GB, other work) |
+| the same, seed 2 (prompt naming each piece's look) — **kept** | **1071 s** | **29.9 GB** | no growth |
 
 - About **4½–7 minutes for a 4 s clip at 1344×768** (the spread is the other jobs sharing the GPU), against Wan VACE 1.3B's ~5 min for a 2 s clip at 832×480 on this Mac.
 - **Without `--low-ram`** the first try was stopped by the swap guard 18 s in (31 → 38 GB while the 28 GB of weights
@@ -120,6 +122,21 @@ through the runs (none of it from these clips). One clip at a time, `--low-ram` 
   the default, and it costs little (the step time is the attention, not the weight reads).
 - The label was in every frame of every clip (`label_burned: true`, the pill seen in the frames, the words in the mp4's
   comment).
+
+- **10 s in one pass** (2026-12-18): 241 frames at 1280×704 with a control video fit in one `--low-ram` pass, ~18–19
+  minutes, peak 24–30 GB, so `seconds` now goes to 10 (no chaining, no seams).
+
+### A take from Thread's Sets as the control (the 10 s walk, 2026-12-18)
+
+The owner asked for the house and furniture 1:1. The control that held them was **edges**, not depth: Sets' depth pass
+draws the glass as a solid plane, so the room behind it is nearly flat in depth, while Sets' **outline pass** (white
+edges on black, what Union-Control reads as canny) draws the frames, the corten panels, the doors and every piece of
+furniture through the glass. The stand-in was masked out of the edges (Sets' ids pass) so the blocky mannequin's outline
+did not shape her; her look and stride come from the first frame (FLUX 3 Klein on `image-edit-hq`, from a Blender render
+of the take's first frame, checked line for line against the outline) and the prompt. With the prompt naming each
+piece's look (white opal globe, one oak lounge chair, olive tree with silvery leaves), the window mullions, panels, doors,
+ceiling lights, rug, sofa, round table, sideboard with the branches vase, lamp, chair and the olive tree in terracotta
+sat on the set's lines at 0, 2.5, 5, 7.5 and 10 s. Colours are the model's (the sand sofa came out light grey).
 
 ### What it does well and badly (Elin, the homepage walk)
 

@@ -16,7 +16,7 @@ default "AI-generated" mark; `label: false` is refused). The words also go into 
 
 Runs in ~/.mux/video-hq-venv (the port's own lockfile, deploy/video-hq.sh) on 127.0.0.1:8330 (launchd com.mux.video-hq).
 
-  POST /v1/videos/generations {model: "video-hq", prompt, seed?, seconds (1–8), fps (12–30, 24 is native),
+  POST /v1/videos/generations {model: "video-hq", prompt, seed?, seconds (1–10), fps (12–30, 24 is native),
        size ("768x448" draft | "1280x704" | "1344x768" | "704x1280" | "768x1344"), image_b64? (the first frame, cropped
        to fill), control?: {type: "depth" | "pose" | "edges", video_b64: mp4, strength? 0–1}, label?}
                                                         → 202 {id, status: "queued", model}
@@ -45,7 +45,7 @@ MAX_SWAP_GB = float(os.environ.get("MUX_HQ_MAX_SWAP_GB", "30"))
 MAX_SWAP_GROWTH_GB = float(os.environ.get("MUX_HQ_MAX_SWAP_GROWTH_GB", "4"))
 WAIT_MEM_S = float(os.environ.get("MUX_HQ_WAIT_MEM_S", "900"))   # how long a job waits for that memory before it fails
 TIMEOUT_S = float(os.environ.get("MUX_HQ_TIMEOUT_S", "3600"))
-MAX_SECONDS = 8
+MAX_SECONDS = 10   # 241 frames at 24 fps; at 1280x704 one pass fits with --low-ram (docs/video-hq.md)
 CONTROL_TYPES = ("depth", "pose", "edges")
 # Width and height divide by 64: the distilled pipeline works at half size first (÷32), then upscales ×2
 SIZES = {"768x448": (768, 448), "1280x704": (1280, 704), "1344x768": (1344, 768), "704x1280": (704, 1280), "768x1344": (768, 1344)}
