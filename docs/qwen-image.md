@@ -73,6 +73,11 @@ POST /v1/images/jobs/{id}/cancel  → stops it between two steps
   a tenant sees only its own jobs (`server/test/image-jobs.test.ts`). Finished jobs are kept an hour. Prompts and
   pictures are never logged; the image server's log says only the id, status, steps and seconds.
 - Railway's `/health` lists `image-jobs` once it runs this mux; `./deploy/qwen-image.sh --railway` waits for that.
+- **Proven live (2026-12-18):** one job from Thread's own provider (`createMuxProvider` → `runQwenJob`) with Thread's key
+  through Railway → the Mac: a corner bookshop at dusk, 1024², seed 11, 40 steps. Submitted in 1 s, first step at 22 s
+  (the model loading), made at 348 s, **351 s end to end** (the image server: 344 s): past Railway's 5-minute cut, and
+  it came through because nothing waited on one request. `x-mux` model `mac-studio/qwen-image-2.1-q8`. Both signs were
+  spelled exactly ("THE PAPER LANTERN", "OPEN UNTIL LATE"); a photograph. Started with 32 GB free and swap 24.6 GB.
 - Qwen's routes are not opt-in, so `thread` (allowed `["+image-adult"]`: `+` entries only add) reaches them once
   Railway has them; nothing is added to its list.
 
@@ -131,6 +136,7 @@ is at least its equal on people and products, at a fifth of the time.
 | Edits from references on the real weights | **Not run** |
 | On the live image server (`./deploy/qwen-image.sh`: restarts `com.mux.images` when idle) | **Not run**: the comparison used separate processes |
 | Async jobs: progress, cancel, one at a time, 503 in words, tenant isolation | **Proven** with stand-ins (`test_image_qwen.py`, `image-jobs.test.ts`) |
+| A real job from Thread through Railway, past the 5-minute cut | **Proven** (351 s, above) |
 
 `./deploy/qwen-image.sh --railway` adds `image-qwen` and `image-edit-qwen` to the `thread` tenant only when its allowed
 list restricts (has plain entries): `"+name"` entries only add, so a plain name beside thread's `"+image-adult"` would
