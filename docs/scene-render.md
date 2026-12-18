@@ -17,14 +17,15 @@ textures'. Owner's bar: *more real than real*.
 
 ```
 POST /v1/scenes/renders   (model "scene-render", optional: the route is the default)
-{ glb_b64,                                  // the set: one node per part; materials named by slot; extras.thread = {kind, name, words, material?: {base, roughness, metal, words}}
+{ glb_b64,                                  // the set: one node per part; materials named by slot; extras.thread = {kind, name, words, material?: {base, roughness, metal, words}, slots?: {<slot>: {base, roughness, metal, words}}}
   cameras: [{ id, pos: [x,y,z], quat: [x,y,z,w], focalMm, sensorMm: [w,h] }],   // Sets: metres, y up, a camera with no turn looks down −z
   size: "1600x900",                         // 64–4096 a side, ≤ 9.4 MP
   sky: { preset: "noon"|"morning"|"golden"|"dusk"|"night"|"overcast", time?: "HH:MM", sunAzimuth?, sunElevation?, north? },
   dress: { ground?: "earth"|"grass"|"gravel"|"asphalt"|"none", look?: "words", interiorLight?: 0..10,
            vegetation?: 0..1 | { amount?: 0..1, seed?, keepClear?: [[x,y,z] | {pos, quat?, focalMm?, sensorMm?}], flowers?: 0..1, reach?: 4..60 } },
   quality: "draft" | "final",               // 32 or 256 samples (adaptive), denoised (OpenImageDenoise on the GPU)
-  passes: ["colour", "depth"] }
+  passes: ["colour", "depth"],
+  exposure?: -10..10 }                      // one EV for every camera (a take's frames as stills); without it each camera is metered
 → 202 { id, status: "queued", model: "scene-render" }
 GET  /v1/scenes/renders/{id}               → { id, status, progress 0..1, cameras, passes, error?, stats?: { seconds, peak_gb, samples, quality, size, triangles, device, plants, sky, cameras: [{id, colour_s, depth_s, exposure, depth_min_m, depth_max_m, covered}] } }
 GET  /v1/scenes/renders/{id}/colour?camera=<id>  → image/png (8-bit sRGB)
@@ -37,6 +38,11 @@ POST /v1/scenes/renders/{id}/cancel → { id, status }
 - Busy (the Mac lacks the memory, or 4 renders already wait) is 503 `all_models_failed` from mux, saying why in words
   (the server's own answer is 429 `busy`/`queue_full`). Results are kept one hour, then 404.
 - `extras.thread` may also be the older export's `thread: "part"` with `kind` beside it; both are read.
+- **Per-slot materials** (2026-12-18, Thread's `setMaterial` with `slot`): `extras.thread.slots` gives one slot its own
+  material, over the part's (a house's `trim` in corten, its `lining` and `soffit` in light oak; a kit piece's slot
+  words, "oiled oak"). A material whose words say corten keeps the corten shader (its base colour is the swatch). **A kit
+  piece's mesh** carries extras of its own (`kind: "kit"`): it is now dressed by its part's `material` and `slots`
+  (before, no kit piece's material reached Blender). Library additions: `travertine`, `boucle`, `linen`.
 - **Thread's viewport ground plate** is marked `extras.thread.role: "ground"` (the string form `thread: "ground"` reads
   the same); `kind: "ground"` with no other role is read as the plate too (Sets' render export sent only that until
   2026-12-17, and the plate stayed under mux's ground as pale rock). A set's own terrain, roads and buildings are parts

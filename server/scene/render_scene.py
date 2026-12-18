@@ -83,7 +83,7 @@ def thread_info(ob):
                 return x, t
             if isinstance(t, str):
                 info = {"role": t}
-                for k in ("kind", "name", "words", "material", "id"):
+                for k in ("kind", "name", "words", "material", "slots", "id"):
                     v = x.get(k)
                     if v is not None:
                         try:
@@ -680,15 +680,16 @@ see_through_objects = []
 resolved = {}
 for o in SET_MESHES:
     node, info = thread_info(o)
+    if info.get("kind") == "kit" and node is not None and node.parent is not None:
+        info = L.with_part(info, thread_info(node.parent)[1])  # the piece's materials are on its part's node
     kind = info.get("kind") if isinstance(info.get("kind"), str) else None
     words = info.get("words") if isinstance(info.get("words"), str) else ""
-    mat_extra = info.get("material") if isinstance(info.get("material"), dict) else None
     corten = (node.name if node else o.name) in corten_parts
     if not o.material_slots:
         o.data.materials.append(None)
     for s in o.material_slots:
         name = s.material.name if s.material else (kind or "neutral")
-        spec = M.resolve(name, kind=kind, words=words, material=mat_extra, corten_part=corten)
+        spec = M.resolve(name, kind=kind, words=words, material=M.slot_material(info, name), corten_part=corten)
         mat = material_for(spec)
         s.link = "OBJECT"
         s.material = mat
@@ -1084,7 +1085,9 @@ say(f"stage ready {time.time() - T0:.1f}")
 
 # What each light should look like once metered: noon as bright as the eye sees it, dusk and night kept dark
 METER_BIAS = {"noon": 0.0, "morning": 0.0, "golden": -0.35, "dusk": -1.1, "night": -2.0, "overcast": 0.25}[PRESET]
-AUTO_EXPOSURE = not os.environ.get("MUX_SCENE_EXPOSURE")
+AUTO_EXPOSURE = not os.environ.get("MUX_SCENE_EXPOSURE") and JOB.get("exposure") is None
+if JOB.get("exposure") is not None:
+    EXPOSURE = float(JOB["exposure"])  # the request's own: every camera at this EV
 
 
 def meter():

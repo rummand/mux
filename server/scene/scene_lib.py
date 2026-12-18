@@ -32,6 +32,19 @@ class BadInput(ValueError):
     pass
 
 
+def with_part(info, part_info):
+    """A kit piece's mesh carries extras of its own ({kind: "kit", name, words}) under its part's node, which holds the
+    piece's material and its slots' materials (Thread's setMaterial, with or without `slot`). The piece is dressed by
+    those: they come down to it, its own kind and name stay. Anything else is returned as it is."""
+    info = dict(info or {})
+    if info.get("kind") != "kit" or not isinstance(part_info, dict):
+        return info
+    for k in ("material", "slots"):
+        if k not in info and isinstance(part_info.get(k), dict):
+            info[k] = part_info[k]
+    return info
+
+
 def is_viewport_ground(info, name, has_parent):
     """Whether a GLB object is Thread's viewport ground plate (which the request's own ground replaces).
 
@@ -304,6 +317,10 @@ def validate(b):
         req["seed"] = int(_num(b["seed"], "seed", 0, 2**31 - 1))
     else:
         req["seed"] = 0
+    # one exposure (EV) for every camera, instead of metering each: the frames of a take rendered as stills stay the
+    # same brightness from frame to frame
+    if b.get("exposure") is not None:
+        req["exposure"] = _num(b["exposure"], "exposure", -10, 10)
     return req
 
 
@@ -315,6 +332,7 @@ def job_spec(req, out_dir, assets_dir):
     return {"size": [w, h], "cameras": [blender_camera(c, w, h) for c in req["cameras"]], "sky": sky, "dress": req["dress"],
             "plants": plant_spec(req, w, h),
             "quality": req["quality"], "samples": req["samples"], "passes": req["passes"], "seed": req["seed"],
+            **({"exposure": req["exposure"]} if req.get("exposure") is not None else {}),
             "out": out_dir, "assets": assets_dir}
 
 

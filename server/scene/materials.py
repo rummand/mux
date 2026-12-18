@@ -69,6 +69,8 @@ LIB = {
     "stone": {"color": hex_rgb("#9c968c"), "roughness": 0.8, "texture": "granite_tile", "tile_m": 2.3, "pattern": "noise", "bump": 0.2, "tint": True},
     "granite": {"color": hex_rgb("#8f8e8c"), "roughness": 0.6, "texture": "granite_tile", "tile_m": 2.3, "pattern": "noise", "bump": 0.1},
     "marble": {"color": hex_rgb("#ecebe7"), "roughness": 0.15, "pattern": "noise", "variation": 0.1, "coat": 0.3},
+    # honed travertine: warm cream limestone with its pits (Thread's pavilion low table)
+    "travertine": {"color": hex_rgb("#d9cdb8"), "roughness": 0.55, "pattern": "noise", "bump": 0.25, "variation": 0.18},
     "sandstone": {"color": hex_rgb("#c9b48e"), "roughness": 0.85, "pattern": "noise", "bump": 0.2, "variation": 0.2},
     "slate": {"color": hex_rgb("#3d4044"), "roughness": 0.65, "texture": "roof_slates_02", "tile_m": 3.0, "pattern": "tiles", "bump": 0.4, "tint": True},
     "clay tiles": {"color": hex_rgb("#a4503a"), "roughness": 0.75, "texture": "clay_roof_tiles_02", "tile_m": 2.5, "pattern": "tiles", "bump": 0.5},
@@ -101,6 +103,9 @@ LIB = {
     "thatch": {"color": hex_rgb("#9c8150"), "roughness": 0.95, "pattern": "noise", "bump": 0.8, "variation": 0.3},
     # soft and synthetic
     "fabric": {"color": hex_rgb("#8c8a85"), "roughness": 0.95, "sheen": 0.6, "variation": 0.08},
+    # a looped wool boucle (Thread's pavilion sofa) and a sheer linen (its curtains): soft, with a nap
+    "boucle": {"color": hex_rgb("#e3d8c4"), "roughness": 1.0, "sheen": 0.9, "pattern": "noise", "bump": 0.45, "variation": 0.06},
+    "linen": {"color": hex_rgb("#ebe4d6"), "roughness": 0.92, "sheen": 0.5, "subsurface": 0.15, "pattern": "noise", "bump": 0.05, "variation": 0.05},
     "leather": {"color": hex_rgb("#5a3a25"), "roughness": 0.5, "coat": 0.2, "pattern": "noise", "bump": 0.1},
     "plastic": {"color": hex_rgb("#c8c8c8"), "roughness": 0.45, "variation": 0.04},
     "rubber": {"color": hex_rgb("#151515"), "roughness": 0.85, "variation": 0.05},
@@ -146,7 +151,7 @@ NOUNS = [
     ("mirror", "mirror"), ("screen", "screen"), ("glass", "glass"), ("water", "water"),
     ("brick", "brick"), ("concrete", "concrete"), ("cement", "concrete"), ("plaster", "plaster"), ("render", "plaster"),
     ("stucco", "plaster"), ("lime", "plaster"), ("whitewash", "plaster"),
-    ("granite", "granite"), ("marble", "marble"), ("sandstone", "sandstone"), ("limestone", "sandstone"), ("stone", "stone"),
+    ("travertine", "travertine"), ("granite", "granite"), ("marble", "marble"), ("sandstone", "sandstone"), ("limestone", "sandstone"), ("stone", "stone"),
     ("slate", "slate"), ("clay tile", "clay tiles"), ("roof tile", "clay tiles"), ("pantile", "clay tiles"), ("terracotta", "terracotta"),
     ("cobble", "cobbles"), ("setts", "cobbles"), ("ceramic", "ceramic"), ("porcelain", "ceramic"), ("tile", "tiles"),
     ("oak", "oak"), ("walnut", "dark wood"), ("teak", "dark wood"), ("mahogany", "dark wood"), ("ebony", "dark wood"),
@@ -157,7 +162,7 @@ NOUNS = [
     ("gravel", "gravel"), ("sand", "sand"), ("lawn", "grass"), ("grass", "grass"), ("earth", "earth"), ("soil", "earth"),
     ("dirt", "earth"), ("mud", "earth"), ("rock", "rock"), ("snow", "snow"), ("thatch", "thatch"), ("reeds", "thatch"),
     ("leaves", "leaves"), ("foliage", "leaves"), ("hedge", "leaves"),
-    ("leather", "leather"), ("canvas", "fabric"), ("cotton", "fabric"), ("linen", "fabric"), ("wool", "fabric"),
+    ("boucle", "boucle"), ("bouclé", "boucle"), ("leather", "leather"), ("canvas", "fabric"), ("cotton", "fabric"), ("linen", "linen"), ("wool", "fabric"),
     ("woven", "fabric"), ("fabric", "fabric"), ("upholster", "fabric"), ("velvet", "fabric"), ("denim", "fabric"), ("hessian", "fabric"), ("rope", "fabric"),
     ("rubber", "rubber"), ("tyre", "rubber"), ("tire", "rubber"), ("vinyl", "plastic"), ("plastic", "plastic"), ("acrylic", "plastic"),
     ("cardboard", "cardboard"), ("paper", "paper"), ("poster", "paper"),
@@ -289,6 +294,18 @@ def _colour_value(v):
     return None
 
 
+def slot_material(info, material_name):
+    """A part's own material for one slot (extras.thread.slots, Thread's per-slot materials: a house's fascia in corten,
+    its lining in light oak), else its part-wide material. None when it has neither."""
+    slots = info.get("slots") if isinstance(info, dict) else None
+    if isinstance(slots, dict):
+        m = slots.get(slot_of(material_name))
+        if isinstance(m, dict):
+            return m
+    m = info.get("material") if isinstance(info, dict) else None
+    return m if isinstance(m, dict) else None
+
+
 def resolve(material_name, kind=None, words="", material=None, corten_part=False):
     """The spec for one surface. material_name: the GLB material's name; kind: the part's kind; words: its words;
     material: extras.thread.material ({base, roughness, metal, words}); corten_part: the part has rust/patina slots."""
@@ -322,7 +339,10 @@ def resolve(material_name, kind=None, words="", material=None, corten_part=False
         for p in phrases(m["words"]):
             spec = apply_words(spec, p)
     col = _colour_value(m.get("base"))
-    if col is not None and spec["shader"] not in ("emission", "water"):
+    # a material whose own words say corten ("weathered corten steel fascia") stays rusted steel: its base colour is
+    # the swatch the editor shows, not a coat of paint over it
+    says_corten = spec["shader"] == "corten" and any(noun_of(p) == "corten" for p in phrases(m.get("words") or ""))
+    if col is not None and spec["shader"] not in ("emission", "water") and not says_corten:
         spec["color"] = col
         spec["tint"] = True
         if spec["shader"] == "corten":

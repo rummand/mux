@@ -79,6 +79,15 @@ class Request(unittest.TestCase):
             self.assertIn(word, str(e.exception))
 
 
+class Exposure(unittest.TestCase):
+    def test_a_fixed_exposure_for_every_camera(self):
+        b = {"glb_b64": GLB, "cameras": [CAM]}
+        self.assertNotIn("exposure", L.job_spec(L.validate(b), "/o", "/a"))
+        self.assertEqual(L.job_spec(L.validate({**b, "exposure": -3.4}), "/o", "/a")["exposure"], -3.4)
+        with self.assertRaises(L.BadInput):
+            L.validate({**b, "exposure": 40})
+
+
 class Plants(unittest.TestCase):
     """dress.vegetation as an object: a seeded scatter that a film's batches all share (docs/scene-render.md)."""
     PATH = [{"pos": [x, 0.6, -10.0], "quat": [0, 0, 0, 1], "focalMm": 28, "sensorMm": [36, 24]} for x in range(-8, 9, 2)]
@@ -200,6 +209,18 @@ class Depth(unittest.TestCase):
         self.assertIn("millimetres", text["mux:depth"])
 
 
+class KitPieces(unittest.TestCase):
+    def test_a_kit_piece_is_dressed_by_its_parts_materials(self):
+        part = {"kind": "prop", "name": "Armchair", "material": {"base": "#e6dccb", "words": "cream wool"},
+                "slots": {"oiled oak": {"base": "#c9a97c", "words": "light oiled oak"}}}
+        got = L.with_part({"kind": "kit", "name": "armchair", "words": "armchair"}, part)
+        self.assertEqual(got["kind"], "kit")
+        self.assertEqual(got["material"]["words"], "cream wool")
+        self.assertEqual(M.slot_material(got, "oiled oak")["words"], "light oiled oak")
+        self.assertEqual(L.with_part({"kind": "house", "name": "House"}, part), {"kind": "house", "name": "House"})
+        self.assertEqual(L.with_part({"kind": "kit"}, None), {"kind": "kit"})
+
+
 class ViewportGround(unittest.TestCase):
     def test_the_plate_goes_by_role_or_kind(self):
         # the contract's marker, the download export's string form, and Sets' render export before 2026-12-17
@@ -228,6 +249,30 @@ class Materials(unittest.TestCase):
     def test_slot_names_come_back_to_their_slot(self):
         for name, slot in (("door~0.2", "door"), ("door_0_2", "door"), ("cladding.001", "cladding"), ("Glazing", "glazing"), ("standin-3", "standin")):
             self.assertEqual(M.slot_of(name), slot)
+
+    def test_a_slot_of_its_own_beats_the_part_wide_material(self):
+        info = {"material": {"base": "#cfc3ad", "words": "oatmeal"},
+                "slots": {"trim": {"base": "#6b2c12", "roughness": 0.82, "metal": 0.25, "words": "weathered corten steel fascia"},
+                          "lining": {"base": "#d2b48a", "roughness": 0.5, "metal": 0, "words": "light oak boards"}}}
+        self.assertEqual(M.slot_material(info, "trim.001")["words"], "weathered corten steel fascia")
+        self.assertEqual(M.slot_material(info, "lining")["base"], "#d2b48a")
+        self.assertEqual(M.slot_material(info, "glazing")["words"], "oatmeal")  # no slot of its own: the part's
+        self.assertIsNone(M.slot_material({}, "trim"))
+        lining = M.resolve("lining", kind="house", material=M.slot_material(info, "lining"))
+        self.assertEqual(lining["_lib"], "oak")
+        glass = M.resolve("glazing", kind="house", material=M.slot_material({"slots": info["slots"]}, "glazing"))
+        self.assertTrue(glass["see_through"])  # the glass is left alone when only other slots are dressed
+
+    def test_a_material_that_says_corten_stays_corten(self):
+        fascia = M.resolve("trim", kind="house", material={"base": "#6b2c12", "roughness": 0.82, "metal": 0.25, "words": "weathered corten steel fascia"})
+        self.assertEqual(fascia["shader"], "corten")
+        painted = M.resolve("trim", kind="house", material={"base": "#6b2c12", "words": "rust red paint"})
+        self.assertNotEqual(painted["shader"], "corten")
+
+    def test_the_pavilion_materials(self):
+        self.assertEqual(self.lib("word", words="", material={"words": "a round low table in honed travertine"}), "travertine")
+        self.assertEqual(self.lib("box", material={"words": "a soft rounded sofa in cream wool boucle"}), "boucle")
+        self.assertEqual(self.lib("box", material={"words": "sheer cream linen curtains"}), "linen")
 
     def test_every_thread_slot_has_a_material(self):
         slots = ["wall", "roof", "glass", "window", "base", "road", "asphalt", "pavement", "kerb", "marking", "quay", "terrain", "ground",
