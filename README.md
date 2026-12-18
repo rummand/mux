@@ -421,8 +421,9 @@ then adds the model **`qwen-image-2.1-q8`** on the routes **`image-qwen`** (text
 (edits, up to 10 references; the first image is the person or the picture being edited). 40 steps by default; sides
 are multiples of 32. One model in memory at a time as for FLUX 3; a Qwen request while another image is being made is
 a 503 at once, and loading it needs `MUX_IMAGE_QWEN_MIN_FREE_GB` free. The routes list Qwen only: a try of this model
-never gets another model's picture in its place. `--measure` compares it with FLUX 3 Image Klein, `--railway` opens
-it on Railway mux for `thread`.
+never gets another model's picture in its place. It takes 6–8 minutes an image, so through a gateway it runs as an
+**async job**: `POST /v1/images/jobs` → 202 with an id, `GET /v1/images/jobs/{id}` (progress by step), `/content`,
+`/cancel` (`docs/qwen-image.md`). `--measure` compares it with FLUX 3 Image Klein, `--railway` opens it on Railway mux.
 
 **Presence** covers the image service like the models mux runs (`isLocalService` in `runtime/manager.ts`): busy or
 away, nothing new; **polite** (someone at the Mac, or "I'm using this Mac"), only if its model is already loaded, one

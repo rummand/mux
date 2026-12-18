@@ -23,11 +23,19 @@ pre-quantised weights, deploy/qwen-image.sh), MUX_IMAGE_QWEN_STEPS (40, the mode
 that name, `image-qwen`, `image-edit-qwen` or `qwen-image-2.1` gets it. mflux's edit pipeline does both: with no image
 it is text to image, so one pipeline serves both routes and a switch between them reloads nothing.
 
+Qwen-Image-2.1 takes 6–8 minutes an image on this Mac, past a gateway's 5-minute request limit, so it also runs as an
+async job (Qwen only): POST /v1/images/jobs {model, prompt, size, seed, steps, images: [base64 PNG/JPEG, up to 10]}
+answers 202 {id, status: "queued"}; GET /v1/images/jobs/{id} says {status: queued | in_progress | completed | failed |
+cancelled, progress 0–1, step, steps, seconds}; GET /v1/images/jobs/{id}/content gives {created, model, data:
+[{b64_json}]} once completed; POST /v1/images/jobs/{id}/cancel stops it between two steps. One job at a time, behind the
+same lock as every other image (a second is a 503 at once); a finished job is kept an hour, then forgotten. Prompts and
+pictures are never logged.
+
 A pre-quantised local copy instead of the Hugging Face cache: MUX_IMAGE_MODEL_PATH (a directory of mflux weights, e.g.
 ~/.mux/models/flux2-klein-4b-mflux-q4, 4.6 GB, from deploy/images.sh --q4), MUX_IMAGE_BASE_MODEL the architecture it
 is (flux2-klein-4b), MUX_IMAGE_MODEL the name it answers as (flux2-klein-4b-q4). Its quantisation is in the weights.
 """
-import base64, concurrent.futures, email.parser, email.policy, gc, io, json, os, random, subprocess, sys, tempfile, threading, time
+import base64, concurrent.futures, email.parser, email.policy, gc, io, json, os, random, re, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(os.environ.get("MUX_IMAGES_PORT", "8312"))
@@ -135,6 +143,32 @@ _gpu = threading.Lock()  # one generation at a time; also guards loading and let
 # Stream(cpu, 0) in current thread". ThreadingHTTPServer answers each request on a new thread, so every MLX call
 # (load, generate, let go) runs on this one worker thread instead.
 _mlx = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
+
+# Async jobs (Qwen only): id → {id, status, progress, step, steps, model, created_at, started_at, ended_at, error, data,
+# cancel}. Kept JOB_KEEP_S after they end. _progress is the job whose steps the in-loop callback counts now.
+JOB_KEEP_S = 3600
+_jobs = {}
+_jobs_lock = threading.Lock()
+_progress = None
+
+
+class JobCancelled(Exception):
+    pass
+
+
+class _StepCounter:
+    """mflux in-loop callback: counts the steps of the job being made and stops it, between two steps, when cancelled."""
+    def call_in_loop(self, t, seed, prompt, latents, config, time_steps):  # noqa: ARG002 – mflux's signature
+        job = _progress
+        if job is None:
+            return
+        job["step"] = min(job["steps"], job["step"] + 1)
+        job["progress"] = round(job["step"] / max(1, job["steps"]), 3)
+        if job.get("cancel"):
+            raise JobCancelled("cancelled")
+
+
+_counter = _StepCounter()
 
 
 def on_mlx(fn, *args, **kwargs):
@@ -269,6 +303,9 @@ def _generate_on_mlx(prompt, size, n, seed, steps, images, name=None):
     if images and name == HQ_MODEL and HQ_REF_MP > 0:
         shrink_refs(images, HQ_REF_MP)
     m = model("edit" if images else "txt2img", name)
+    reg = getattr(m, "callbacks", None)
+    if reg is not None and _counter not in getattr(reg, "in_loop", []):
+        reg.register(_counter)  # counts an async job's steps (a no-op for a plain request)
     k = mult(name or MODEL)
     w, h = edit_dims(images, k) if images and size in (None, "", "auto") else dims(size, m=k)
     qwen = family(SPECS[name or MODEL]["base"]) == "qwen21"
@@ -305,6 +342,47 @@ def generate(prompt, size, n, seed, steps, images=None, name=None):
     return out
 
 
+def _forget_old_jobs():
+    with _jobs_lock:
+        for jid in [j for j, v in _jobs.items() if v.get("ended_at") and time.time() - v["ended_at"] > JOB_KEEP_S]:
+            del _jobs[jid]
+
+
+def _run_job(job, prompt, size, seed, steps, paths, name):
+    """A job's thread: waits its turn on the GPU lock, makes the picture, records the outcome; never raises."""
+    global _progress
+    try:
+        if job.get("cancel"):
+            raise JobCancelled("cancelled")
+        with _jobs_lock:
+            job.update(status="in_progress", started_at=time.time())
+        _progress = job
+        job["data"] = generate(prompt, size, 1, seed, steps, paths or None, name)
+        job.update(status="completed", progress=1.0, step=job["steps"])
+    except JobCancelled:
+        job.update(status="cancelled")
+    except Exception as e:  # noqa: BLE001 – the caller reads the reason from the job
+        job.update(status="failed", error={"type": "generation_failed", "message": str(e)[:300]})
+    finally:
+        _progress = None
+        job["ended_at"] = time.time()
+        for p in paths:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+        print(f"job {job['id']} {job['status']} ({name}, {len(paths)} images, {job['step']}/{job['steps']} steps, "
+              f"{job['ended_at'] - job['created_at']:.1f} s)", file=sys.stderr, flush=True)
+
+
+def job_view(job):
+    """A job as GET /v1/images/jobs/{id} says it: never the prompt, never a picture."""
+    end = job.get("ended_at") or time.time()
+    return {"id": job["id"], "object": "image.job", "model": job["model"], "status": job["status"], "progress": job["progress"],
+            "step": job["step"], "steps": job["steps"], "created_at": int(job["created_at"]),
+            "seconds": round(end - (job.get("started_at") or end), 1), **({"error": job["error"]} if job.get("error") else {})}
+
+
 def form(body, content_type):
     """multipart/form-data → ({field: text}, [image bytes]). OpenAI's clients send `image` or `image[]`."""
     msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(b"content-type: " + content_type.encode() + b"\r\n\r\n" + body)
@@ -339,6 +417,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"object": "list", "data": [
                 {"id": n, "object": "model", "loaded": _model is not None and _model_name == n, "steps": SPECS[n]["steps"], "busy": _busy_since is not None,
                  **({"need_gb": NEED_GB[n]} if n in NEED_GB and _model_name != n else {})} for n in SPECS]})
+        jm = re.match(r"^/v1/images/jobs/([\w-]+)(/content)?$", self.path.split("?")[0].rstrip("/"))
+        if jm:
+            _forget_old_jobs()
+            job = _jobs.get(jm.group(1))
+            if job is None:
+                return self._error(404, "no such image job (or it ended over an hour ago)")
+            if not jm.group(2):
+                return self._send(200, job_view(job))
+            if job["status"] != "completed":
+                return self._send(409, {"error": {"message": f"the image is not made yet (status {job['status']})", "type": "not_ready"}})
+            return self._send(200, {"created": int(job["ended_at"]), "model": job["model"], "data": job["data"]})
         self._error(404, "not found")
 
     def do_POST(self):
@@ -348,6 +437,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(413, f"at most {MAX_BODY // 1024 // 1024} MB")
         raw = self.rfile.read(length)
         tmp = []
+        cm = re.match(r"^/v1/images/jobs/([\w-]+)/cancel$", path)
+        if cm:
+            job = _jobs.get(cm.group(1))
+            if job is None:
+                return self._error(404, "no such image job (or it ended over an hour ago)")
+            if job["status"] in ("queued", "in_progress"):
+                job["cancel"] = True
+                if job["status"] == "queued":
+                    job["status"] = "cancelled"
+            return self._send(200, job_view(job))
+        if path == "/v1/images/jobs":
+            return self._create_job(raw)
         try:
             if path.endswith("/images/generations"):
                 try:
@@ -392,6 +493,53 @@ class Handler(BaseHTTPRequestHandler):
                     os.unlink(p)
                 except OSError:
                     pass
+
+    def _create_job(self, raw):
+        """POST /v1/images/jobs: checks as a plain request does, then 202 with the job's id; the work runs on its own thread."""
+        try:
+            b = json.loads(raw or b"{}")
+        except ValueError:
+            return self._error(400, "body is not JSON")
+        if not isinstance(b, dict):
+            return self._error(400, "the body must be a JSON object")
+        name = pick(b.get("model") or "")
+        if not QWEN_MODEL or name != QWEN_MODEL:
+            return self._error(400, "async image jobs are for Qwen-Image-2.1 only (model image-qwen or image-edit-qwen)")
+        prompt = str(b.get("prompt") or "").strip()
+        if not prompt:
+            return self._error(400, "prompt is required")
+        pics = b.get("images") or []
+        if not isinstance(pics, list) or not all(isinstance(x, str) for x in pics):
+            return self._error(400, "images must be a list of base64 pictures")
+        need = NEED_GB[name] if name in NEED_GB and _model_name != name else MIN_FREE_GB
+        have = available_gb() if need else None
+        if have is not None and have < need:
+            return self._error(503, f"only {have:.1f} GB free on this Mac right now; {name} needs {need:g} GB: try again in a few minutes")
+        with _jobs_lock:
+            if _busy_since is not None or any(j["status"] in ("queued", "in_progress") for j in _jobs.values()):
+                return self._error(503, "the image server is busy with another image: try again in a few minutes")
+            paths = []
+            try:
+                for x in pics[:MAX_IMAGES]:
+                    data = base64.b64decode(x.split(",", 1)[1] if x.startswith("data:") else x, validate=False)
+                    if not data:
+                        raise ValueError("an image is empty")
+                    f = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+                    f.write(data)
+                    f.close()
+                    paths.append(f.name)
+            except Exception as e:  # noqa: BLE001
+                for p in paths:
+                    os.unlink(p)
+                return self._error(400, f"an image could not be read: {str(e)[:100]}")
+            steps = max(1, min(50, int(b.get("steps") or SPECS[name]["steps"])))
+            seed = int(b["seed"]) if str(b.get("seed", "")).strip().lstrip("-").isdigit() else None
+            job = {"id": f"imgjob_{os.urandom(10).hex()}", "status": "queued", "progress": 0.0, "step": 0, "steps": steps,
+                   "model": name, "created_at": time.time(), "started_at": None, "ended_at": None, "error": None, "data": None}
+            _jobs[job["id"]] = job
+        view = job_view(job)  # as queued: the thread may start before the answer goes out
+        threading.Thread(target=_run_job, args=(job, prompt, b.get("size"), seed, steps, paths, name), daemon=True).start()
+        return self._send(202, view)
 
     def log_message(self, *_):
         pass

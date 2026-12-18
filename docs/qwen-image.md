@@ -13,10 +13,9 @@ evaluation only, which is what we are (CLAUDE.md); the licence never rules a mod
 interior (a photograph where FLUX 3 looks rendered) and on lettering (every sign spelled right; FLUX 3 wrote "MARGOOY"
 on a side fascia), a little behind on portrait skin detail and the packshot's glaze. But at its own 40 steps it takes
 **357–487 s an image and peaks at 28.5 GB** against FLUX 3's **49–96 s and 12.4 GB**, and each run pushed this busy
-Mac's swap up by ~18 GB. That is past Railway's 5-minute request limit, the rule by which Thread keeps FLUX.2 [dev] out
-of its menus (Thread `docs/DECISIONS.md`), so **it is not opened to `thread` on Railway and not added to Thread yet**.
-Next: measure 20–24 steps (≈ 3–4 min if time scales with steps) for quality and fit under 5 minutes, or serve it as an
-async job; then `./deploy/qwen-image.sh --railway` and a Thread row.
+Mac's swap up by ~18 GB. That is past Railway's 5-minute request limit, so (owner, 2026-12-18: *"run it as a background job"*) **it runs
+as an async job**: `POST /v1/images/jobs` answers 202 with an id at once, and the caller polls (below). Thread has it as
+the rows *Qwen-Image 2.1* and *Qwen-Image 2.1 Edit* through that job API.
 
 ## Licence, read on 2026-12-17 and again on 2026-12-18
 
@@ -52,6 +51,30 @@ gets another model's picture). mflux's Qwen edit pipeline also does text to imag
 Sides are multiples of 32; 40 steps by default; references are resized to 1024² (`MUX_IMAGE_QWEN_REF_RES`). Loading
 needs `MUX_IMAGE_QWEN_MIN_FREE_GB` (30) free; a Qwen request while another image is being made is a 503 at once, in
 words. The server drops Qwen's vision and text caches after every request, so no picture or prompt outlives it.
+
+## As an async job (2026-12-18)
+
+Through Railway a request is cut at 5 minutes, and Qwen takes 6–8, so Qwen's routes are used as jobs, the way video
+and backdrops are (`server/src/router/image-jobs.ts`, `server/images/image_server.py`):
+
+```
+POST /v1/images/jobs           {model: "image-qwen" | "image-edit-qwen", prompt, size?, seed?, steps?, images?: [base64, ≤ 10]}
+  → 202 {id: "imgjob_…", object: "image.job", status: "queued", progress: 0, step: 0, steps: 40, model}
+GET  /v1/images/jobs/{id}      → {status: queued | in_progress | completed | failed | cancelled, progress 0–1, step, steps, seconds, error?}
+GET  /v1/images/jobs/{id}/content → {created, model, data: [{b64_json}]}   (409 until completed)
+POST /v1/images/jobs/{id}/cancel  → stops it between two steps
+```
+
+- The image server takes jobs for Qwen only (any other model is a 400) and one image at a time: a job while another
+  image is on the GPU, or with under 30 GB free to load Qwen, is a **503 at once, in words** (mux: `all_models_failed`),
+  so the caller waits and asks again rather than queueing blind. Progress is real: an mflux in-loop callback counts the
+  denoising steps, and a cancel stops the job at the next step.
+- Each mux in the way (Railway, then the Mac) gives its own id and remembers the tenant, the model and the upstream id:
+  a tenant sees only its own jobs (`server/test/image-jobs.test.ts`). Finished jobs are kept an hour. Prompts and
+  pictures are never logged; the image server's log says only the id, status, steps and seconds.
+- Railway's `/health` lists `image-jobs` once it runs this mux; `./deploy/qwen-image.sh --railway` waits for that.
+- Qwen's routes are not opt-in, so `thread` (allowed `["+image-adult"]`: `+` entries only add) reaches them once
+  Railway has them; nothing is added to its list.
 
 ## Qwen-Image-2.1 against FLUX 3 Image Klein (2026-12-18)
 
@@ -107,7 +130,7 @@ is at least its equal on people and products, at a fifth of the time.
 | Text to image on the real weights, 1024², 40 steps | **Proven** (four pictures above) |
 | Edits from references on the real weights | **Not run** |
 | On the live image server (`./deploy/qwen-image.sh`: restarts `com.mux.images` when idle) | **Not run**: the comparison used separate processes |
-| Railway / Thread | **Not opened** (5-minute limit, above) |
+| Async jobs: progress, cancel, one at a time, 503 in words, tenant isolation | **Proven** with stand-ins (`test_image_qwen.py`, `image-jobs.test.ts`) |
 
 `./deploy/qwen-image.sh --railway` adds `image-qwen` and `image-edit-qwen` to the `thread` tenant only when its allowed
 list restricts (has plain entries): `"+name"` entries only add, so a plain name beside thread's `"+image-adult"` would

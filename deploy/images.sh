@@ -139,8 +139,8 @@ if [ -n "$QWEN" ]; then
   QWEN_NOTES="mflux, Qwen-Image-2.1 (Qwen, 7.1B; Qwen Research License: research and evaluation only, we are research; NOTICE beside the weights) pre-quantised to 8 bits (OsaurusAI/Qwen-Image-2.1-mflux-8bit, 18.5 GB in $QWEN_DIR): text to image and edits from up to 10 references in 40 steps, on the same server as $MODEL_ID (one in memory at a time); docs/qwen-image.md."
   QWEN_MODEL=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"Qwen-Image-2.1 Q8 (research licence)",kind:"image",backend:"external",base_url:"http://127.0.0.1:"+process.argv[2]+"/v1",upstream_model:process.argv[1],size_bytes:30*1024**3,caps:{quality:9,speed:3},notes:process.argv[3]}))' "$QWEN_ID" "$PORT" "$QWEN_NOTES")
   api POST /models "$QWEN_MODEL" >/dev/null 2>&1 || api PATCH "/models/$QWEN_ID" "$QWEN_MODEL" >/dev/null
-  api PUT /routes/image-qwen '{"kind":"image","strategy":"priority","description":"Text to image with Qwen-Image-2.1 (research licence; docs/qwen-image.md): /v1/images/generations","candidates":["'$QWEN_ID'"]}' >/dev/null
-  api PUT /routes/image-edit-qwen '{"kind":"image","strategy":"priority","description":"Edits from up to 10 references with Qwen-Image-2.1 (research licence; docs/qwen-image.md): /v1/images/edits","candidates":["'$QWEN_ID'"]}' >/dev/null
+  api PUT /routes/image-qwen '{"kind":"image","strategy":"priority","description":"Text to image with Qwen-Image-2.1 (research licence; docs/qwen-image.md), 6–8 min: POST /v1/images/jobs (async)","candidates":["'$QWEN_ID'"]}' >/dev/null
+  api PUT /routes/image-edit-qwen '{"kind":"image","strategy":"priority","description":"Edits from up to 10 references with Qwen-Image-2.1 (research licence; docs/qwen-image.md), 6–8 min: POST /v1/images/jobs with images (async)","candidates":["'$QWEN_ID'"]}' >/dev/null
 fi
 
 echo "→ a test image, straight from the image server (512x512, the first one loads the model)"

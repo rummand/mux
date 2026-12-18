@@ -11,6 +11,7 @@ import { runSystemOne } from "../router/systemone.js";
 import { runSearch } from "../router/web.js";
 import { runRead } from "../router/reader.js";
 import { cancelVideo, createVideo, videoContent, videoStatus } from "../router/video.js";
+import { cancelImageJob, createImageJob, IMAGE_JOB_BODY_LIMIT, imageJobContent, imageJobStatus } from "../router/image-jobs.js";
 import { cancelReconstruction, createReconstruction, measureName, reconstructionStatus } from "../router/measure.js";
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
@@ -259,6 +260,40 @@ async function videoJob(req: FastifyRequest, reply: FastifyReply, what: "status"
   }
 }
 
+/** POST /v1/images/jobs: an image as an async job (Qwen-Image-2.1); 202 with mux's id for it. Prompts and pictures are never logged. */
+async function imageJobCreate(req: FastifyRequest, reply: FastifyReply) {
+  const ctx = begin(req, reply, "openai.images.jobs", "openai", false);
+  if (!ctx) return reply;
+  ctx.bodyReq = null;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await createImageJob(ctx, (req.body ?? {}) as Record<string, unknown>, ac.signal);
+    finish(ctx, 202);
+    reply.headers(muxHeaders(ctx));
+    return reply.code(202).send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
+/** Status, content and cancel of an image job: the caller's key, and only its own jobs. Polls are not metered. */
+async function imageJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "content" | "cancel") {
+  const who = authenticate(bearer(req));
+  if (!who) return sendError(reply, "openai", new MuxError(401, "invalid_api_key", "a mux API key is required (Authorization: Bearer mux-sk-… or x-api-key)"));
+  const id = (req.params as { id: string }).id;
+  try {
+    const signal = abortOnClose(reply).signal;
+    return await (what === "status" ? imageJobStatus(who.tenant, id, signal) : what === "content" ? imageJobContent(who.tenant, id, signal) : cancelImageJob(who.tenant, id, signal));
+  } catch (e) {
+    return sendError(reply, "openai", toMuxError(e));
+  }
+}
+
 /** POST /v1/depth: one photo, metric depth back (Measure, route `depth`). The photo is never logged. */
 async function depth(req: FastifyRequest, reply: FastifyReply) {
   const ctx = begin(req, reply, "measure.depth", "openai", false);
@@ -418,6 +453,10 @@ export function registerGateway(app: FastifyInstance) {
   app.post("/v1/audio/speech", (req, reply) => audio(req, reply, "speech"));
   app.post("/v1/images/generations", (req, reply) => image(req, reply, "generations"));
   app.post("/v1/images/edits", (req, reply) => image(req, reply, "edits"));
+  app.post("/v1/images/jobs", { bodyLimit: IMAGE_JOB_BODY_LIMIT }, imageJobCreate);
+  app.get("/v1/images/jobs/:id", (req, reply) => imageJob(req, reply, "status"));
+  app.get("/v1/images/jobs/:id/content", (req, reply) => imageJob(req, reply, "content"));
+  app.post("/v1/images/jobs/:id/cancel", (req, reply) => imageJob(req, reply, "cancel"));
   // Video: async jobs; a depth pass comes as base64 in the JSON, so the body may be up to 200 MB
   app.post("/v1/videos/generations", { bodyLimit: 200 * 1024 * 1024 }, videoCreate);
   app.get("/v1/videos/:id", (req, reply) => videoJob(req, reply, "status"));

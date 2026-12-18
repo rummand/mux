@@ -12,7 +12,8 @@
 #                                     a still life and a try-on edit at 1024x1024 and 1536x2048, each model in a fresh
 #                                     process on a free port (the live server is not touched), into ~/.mux/logs/qwen-measure/.
 #                                     The try-on needs synthetic inputs there first: person.png and garment-*.png
-#   ./deploy/qwen-image.sh --railway  after that, the routes image-qwen and image-edit-qwen on Railway mux, allowed for thread
+#   ./deploy/qwen-image.sh --railway  after that, the routes image-qwen and image-edit-qwen on Railway mux, allowed for thread;
+#                                     callers go through POST /v1/images/jobs (6–8 min an image: past Railway's 5-minute cut)
 # One model in memory at a time (klein, FLUX 3 or Qwen), the same 2 GB MLX cache cap and 10-minute idle let-go; a Qwen
 # request while another image is being made is a 503 at once. Nothing loaded now is unloaded. Keys are never printed.
 set -eu
@@ -111,9 +112,13 @@ if [ -n "$RAILWAY" ]; then
   . "$MUX_HOME/railway.env"
   GW="${MUX_GATEWAY_URL:-https://mux-production-0b55.up.railway.app}"
   gw() { curl -sf -X "$1" -H "Authorization: Bearer $MUX_GATEWAY_ADMIN_TOKEN" -H "content-type: application/json" ${3:+-d "$3"} "$GW/api/admin$2"; }
+  # 6–8 minutes an image is past Railway's 5-minute request limit: callers use POST /v1/images/jobs, which Railway's mux
+  # must have (its /health lists "image-jobs")
+  curl -sf "$GW/health" | js 'process.exit((j.features||[]).includes("image-jobs")?0:1)' \
+    || { echo "✗ Railway's mux has no image jobs yet: deploy main there first (docs/handover.md, How to ship a change)"; exit 1; }
   i=0; until gw GET /models | js 'process.exit(j.some(m=>m.id==="mac-studio/'$QWEN_ID'"&&m.enabled)?0:1)' 2>/dev/null; do i=$((i + 5)); [ $i -lt 180 ] || { echo "✗ the gateway has not synced mac-studio/$QWEN_ID"; exit 1; }; sleep 5; done
-  gw PUT /routes/image-qwen '{"kind":"image","strategy":"priority","description":"Text to image with Qwen-Image-2.1 (research licence): /v1/images/generations","candidates":["mac-studio/'$QWEN_ID'"]}' >/dev/null
-  gw PUT /routes/image-edit-qwen '{"kind":"image","strategy":"priority","description":"Edits from up to 10 references with Qwen-Image-2.1 (research licence): /v1/images/edits","candidates":["mac-studio/'$QWEN_ID'"]}' >/dev/null
+  gw PUT /routes/image-qwen '{"kind":"image","strategy":"priority","description":"Text to image with Qwen-Image-2.1 (research licence), 6–8 min: POST /v1/images/jobs (async)","candidates":["mac-studio/'$QWEN_ID'"]}' >/dev/null
+  gw PUT /routes/image-edit-qwen '{"kind":"image","strategy":"priority","description":"Edits from up to 10 references with Qwen-Image-2.1 (research licence), 6–8 min: POST /v1/images/jobs with images (async)","candidates":["mac-studio/'$QWEN_ID'"]}' >/dev/null
   # Only a tenant restricted by plain entries needs the routes named: "+name" entries only add (tenants.ts mayUse), so a
   # plain name added beside thread's "+image-adult" would cut thread down to these two routes
   gw GET /tenants | js 'for (const t of j) if (t.id === "thread" && t.allowed.some((a) => !a.startsWith("+"))) { const add = ["image-qwen", "image-edit-qwen"].filter((r) => !t.allowed.includes(r)); if (add.length) console.log(JSON.stringify({ allowed: [...t.allowed, ...add] })) }' > "$MUX_HOME/logs/qwen-image-tenant.json"
@@ -121,4 +126,4 @@ if [ -n "$RAILWAY" ]; then
   rm -f "$MUX_HOME/logs/qwen-image-tenant.json"
   echo "  ✓ Railway mux: routes image-qwen, image-edit-qwen"
 fi
-echo "✓ Qwen-Image-2.1: $QWEN_ID on :$PORT — model image-qwen (/v1/images/generations) or image-edit-qwen (/v1/images/edits) on mux"
+echo "✓ Qwen-Image-2.1: $QWEN_ID on :$PORT — image-qwen / image-edit-qwen as async jobs (POST /v1/images/jobs), or /v1/images/generations and /edits on the Mac"

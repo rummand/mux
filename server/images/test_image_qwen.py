@@ -13,11 +13,15 @@ os.environ.update({
 })
 
 made, asked = [], []
+hold = threading.Event()  # cleared: a stand-in generation waits before each step (a job held mid-run)
+hold.set()
 
 
 def pipeline(cls_name):
     class Pipe:
         def __init__(self, quantize=None, model_path=None, model_config=None):
+            self.callbacks = types.SimpleNamespace(in_loop=[])
+            self.callbacks.register = lambda cb: self.callbacks.in_loop.append(cb)
             self.prompt_cache = {}
             self._vision_cache = {}
             self.transformer = types.SimpleNamespace(_text_caches={})
@@ -28,6 +32,10 @@ def pipeline(cls_name):
             self._vision_cache["ref"] = "features"
             self.transformer._text_caches[1] = "prefix"
             asked.append((cls_name, kw))
+            for t in range(kw["num_inference_steps"]):
+                hold.wait(5)
+                for cb in self.callbacks.in_loop:
+                    cb.call_in_loop(t=t, seed=kw["seed"], prompt=kw["prompt"], latents=None, config=None, time_steps=None)
             from PIL import Image
             return types.SimpleNamespace(image=Image.new("RGB", (kw["width"], kw["height"]), (200, 10, 10)))
     Pipe.__name__ = cls_name
@@ -164,6 +172,79 @@ im._busy_since = None
 status, out = gen("image-qwen")
 assert status == 200 and not models()["qwen-image-2.1-q8"]["busy"], out
 print("ok busy: a Qwen request while the GPU works is a 503 at once; /v1/models says busy")
+
+# async jobs (Qwen only): 202 with an id, progress by step, the picture once completed, one at a time, cancel between steps
+import base64 as b64
+
+
+def job(method, path, body=None):
+    data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
+    return call(urllib.request.Request(f"{base}/v1/images/jobs{path}", data=data, method=method, headers={"content-type": "application/json"}))
+
+
+def wait(jid, until):
+    for _ in range(300):
+        status, j = job("GET", f"/{jid}")
+        if j.get("status") in until:
+            return j
+        time.sleep(0.02)
+    raise AssertionError(f"job {jid} stuck: {j}")
+
+
+status, out = job("POST", "", {"model": "image", "prompt": "a still life"})
+assert status == 400 and "Qwen-Image-2.1 only" in out["error"]["message"], out
+status, out = job("POST", "", {"model": "image-qwen"})
+assert status == 400 and "prompt" in out["error"]["message"], out
+status, out = job("POST", "", {"model": "image-qwen", "prompt": "A bakery at dusk", "size": "1024x1024", "seed": 4, "steps": 8})
+assert status == 202 and out["status"] == "queued" and out["id"].startswith("imgjob_") and out["steps"] == 8 and "prompt" not in out, out
+done = wait(out["id"], ("completed", "failed"))
+assert done["status"] == "completed" and done["step"] == 8 and done["progress"] == 1.0, done
+assert asked[-1][1]["num_inference_steps"] == 8 and (asked[-1][1]["width"], asked[-1][1]["height"]) == (1024, 1024), asked[-1]
+status, c = job("GET", f"/{out['id']}/content")
+assert status == 200 and c["model"] == "qwen-image-2.1-q8" and b64.b64decode(c["data"][0]["b64_json"])[:4] == b"\x89PNG", c.keys()
+print("ok jobs: 202 with an id, progress by step, the picture from /content once completed; Qwen only")
+
+# an edit job with references: the pictures reach the pipeline, and their files are gone afterwards
+status, out = job("POST", "", {"model": "image-edit-qwen", "prompt": "The room from image 1 at night", "steps": 3, "images": [b64.b64encode(png(640, 480)).decode(), "data:image/png;base64," + b64.b64encode(png(64, 64)).decode()]})
+assert status == 202, out
+assert wait(out["id"], ("completed", "failed"))["status"] == "completed"
+paths = asked[-1][1]["image_paths"]
+assert len(paths) == 2 and not any(os.path.exists(p) for p in paths), paths
+print("ok edit jobs: references as base64 (or data URLs) reach the pipeline and are deleted after")
+
+# one at a time; a job held mid-run is in_progress with its step; cancel stops it between two steps
+hold.clear()
+status, a = job("POST", "", {"model": "image-qwen", "prompt": "An interior", "steps": 20})
+assert status == 202, a
+for _ in range(200):
+    if job("GET", f"/{a['id']}")[1]["status"] == "in_progress":
+        break
+    time.sleep(0.01)
+status, b = job("POST", "", {"model": "image-qwen", "prompt": "Another"})
+assert status == 503 and "busy" in b["error"]["message"], b
+status, c = job("POST", f"/{a['id']}/cancel")
+assert status == 200, c
+hold.set()
+end = wait(a["id"], ("cancelled", "completed", "failed"))
+assert end["status"] == "cancelled" and end["step"] < 20, end
+assert job("GET", f"/{a['id']}/content")[0] == 409
+assert not models()["qwen-image-2.1-q8"]["busy"], "the GPU is free again"
+assert job("GET", "/imgjob_nope")[0] == 404
+print("ok jobs: one at a time (503 in words), cancel stops between steps, content 409 until made, 404 for none")
+
+# a job that fails says why; the next one runs
+real = im._generate_on_mlx
+im._generate_on_mlx = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("out of memory on the GPU"))
+status, f = job("POST", "", {"model": "image-qwen", "prompt": "x", "steps": 2})
+fail = wait(f["id"], ("failed", "completed"))
+assert fail["status"] == "failed" and "out of memory" in fail["error"]["message"], fail
+im._generate_on_mlx = real
+free["gb"] = 10.0
+im.let_go()
+status, out = job("POST", "", {"model": "image-qwen", "prompt": "x"})
+assert status == 503 and "needs 30 GB" in out["error"]["message"], out
+free["gb"] = 64.0
+print("ok jobs: a failure is reported in words; memory below 30 GB is a 503 before a job starts")
 
 srv.shutdown()
 print("all image-qwen tests pass")
