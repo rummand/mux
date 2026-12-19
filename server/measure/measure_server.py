@@ -27,6 +27,8 @@ Contract (Thread is built against it; docs/measure.md has the long form):
 """
 import base64, binascii, concurrent.futures, gc, io, json, math, os, queue, secrets, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mux_governed  # noqa: E402  server/mux_governed.py: the /health fields and POST /admin/unload of mux's memory governor
 
 PORT = int(os.environ.get("MUX_MEASURE_PORT", "8314"))
 DEVICE = os.environ.get("MUX_MEASURE_DEVICE", "mps")
@@ -648,6 +650,17 @@ def reap():
             del _jobs[jid]
 
 
+def active_jobs():
+    """Jobs accepted and not ended: mux's memory governor never unloads while there is one."""
+    return sum(1 for j in list(_jobs.values()) if j.status in ("queued", "running"))
+
+
+def let_go_all():
+    for which in ("depth", "recon"):
+        if _models[which] is not None:
+            let_go_model(which)
+
+
 def idle_watch():
     while True:
         time.sleep(30)
@@ -683,8 +696,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self._path()
         if path in ("", "/health", "/v1/models"):
-            return self._send(200, {"object": "list", "data": [{"id": DEPTH_MODEL, "object": "model", "route": "depth", "loaded": _models["depth"] is not None},
-                                                               {"id": RECON_MODEL, "object": "model", "route": "reconstruct", "loaded": _models["recon"] is not None}]})
+            busy = bool(active_jobs()) or _gpu.locked()
+            return self._send(200, {"object": "list", "data": [
+                {"id": DEPTH_MODEL, "object": "model", "route": "depth", "loaded": _models["depth"] is not None, "busy": busy, **mux_governed.health(_last_used["depth"], active_jobs())},
+                {"id": RECON_MODEL, "object": "model", "route": "reconstruct", "loaded": _models["recon"] is not None, "busy": busy, **mux_governed.health(_last_used["recon"], active_jobs())}]})
         parts = path.split("/")  # ["", "v1", "reconstruct", id]
         if len(parts) == 4 and parts[1:3] == ["v1", "reconstruct"]:
             job = get(parts[3])
@@ -704,6 +719,9 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._error(413, f"the body is over {limit // 1024 // 1024} MB", "request_too_large")
         raw = self.rfile.read(length) if length else b""
+        if path == "/admin/unload":  # mux's memory governor: let both models go now, never mid-work (server/mux_governed.py)
+            return self._send(*mux_governed.unload(_gpu, lambda: any(m is not None for m in _models.values()), lambda: on_device(let_go_all),
+                                                   jobs=active_jobs, name="the measure models"))
         parts = path.split("/")
         if path in ("/v1/depth", "/v1/reconstruct"):
             try:

@@ -371,7 +371,7 @@ test("video-camera: a take the Mac has not the memory for is refused before the 
     for (let i = 0; i < 4; i++) {   // more refusals than the failures that would put a model in cooldown
       const r = await app.inject({ method: "POST", url: "/v1/videos/generations", headers: h, payload: TAKE });
       assert.equal(r.statusCode, 503, r.body);
-      assert.match(JSON.parse(r.body).error.message, /GB of memory free, and lingbot-mem-test needs about/);
+      assert.match(JSON.parse(r.body).error.message, /not enough memory for lingbot-mem-test: it needs about .* GB plus .* GB kept free, .* GB is free/);
     }
     assert.equal(cam.state.created.length, 0, "the camera server was not asked");
     assert.equal(inCooldown("lingbot-mem-test"), false, "short of memory is not failing");

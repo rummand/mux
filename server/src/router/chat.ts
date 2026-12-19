@@ -4,7 +4,7 @@ import { competing } from "../speed.js";
 import { affinityKey } from "./affinity.js";
 import { intentRoute } from "./intent.js";
 import type { Model } from "../models.js";
-import { MuxError } from "./errors.js";
+import { later, MuxError, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide, features, resolve } from "./select.js";
@@ -80,6 +80,7 @@ export async function runChat(ctx: Ctx, body: ChatBody, signal: AbortSignal, onC
   ctx.route = d.route?.name ?? null;
   ctx.reason = d.reason;
   let lastErr: Error | null = null;
+  let retry: number | undefined;
   for (const [i, m] of (ctx.noFallback ? d.candidates.slice(0, 1) : d.candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
     const tq = performance.now();
@@ -89,6 +90,7 @@ export async function runChat(ctx: Ctx, body: ChatBody, signal: AbortSignal, onC
       ctx.queueMs = (ctx.queueMs ?? 0) + (performance.now() - tq);
       if (signal.aborted) throw e; // the caller went away while waiting: not the model's failure
       recordFailure(m.id);
+      retry = later(retry, retryAfterOf(e));
       lastErr = e as Error;
       continue;
     }
@@ -117,7 +119,7 @@ export async function runChat(ctx: Ctx, body: ChatBody, signal: AbortSignal, onC
     }
   }
   const msg = lastErr?.message ?? "no model could take the request";
-  throw new MuxError(503, "all_models_failed", d.candidates.length > 1 ? `every model on the route failed; the last: ${msg}` : msg);
+  throw new MuxError(503, "all_models_failed", d.candidates.length > 1 ? `every model on the route failed; the last: ${msg}` : msg, retry);
 }
 
 /** What a node is told along with the call: the class, the caller's trace (else this gateway's request id), its stages. */

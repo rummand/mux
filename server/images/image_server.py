@@ -37,6 +37,8 @@ is (flux2-klein-4b), MUX_IMAGE_MODEL the name it answers as (flux2-klein-4b-q4).
 """
 import base64, concurrent.futures, email.parser, email.policy, gc, io, json, os, random, re, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mux_governed  # noqa: E402  server/mux_governed.py: the /health fields and POST /admin/unload of mux's memory governor
 
 PORT = int(os.environ.get("MUX_IMAGES_PORT", "8312"))
 MODEL = os.environ.get("MUX_IMAGE_MODEL", "flux2-klein-4b")
@@ -242,7 +244,7 @@ def forget_prompts():
             cache.clear()
 
 
-def let_go():
+def let_go(why=None):
     global _model, _model_name
     _model = None
     _model_name = None
@@ -252,7 +254,7 @@ def let_go():
         mx.clear_cache()
     except Exception:  # noqa: BLE001 – an older mlx; the memory still goes when Python frees it
         pass
-    print(f"let go of the image model after {IDLE_MIN:g} idle minutes", file=sys.stderr, flush=True)
+    print(f"let go of the image model: {why or f'{IDLE_MIN:g} idle minutes'}", file=sys.stderr, flush=True)
 
 
 def idle_watch():
@@ -375,10 +377,22 @@ def _run_job(job, prompt, size, seed, steps, paths, name):
               f"{job['ended_at'] - job['created_at']:.1f} s)", file=sys.stderr, flush=True)
 
 
+def active_jobs():
+    """Jobs accepted and not ended: mux's memory governor never unloads while there is one."""
+    return sum(1 for j in list(_jobs.values()) if j["status"] in ("queued", "in_progress"))
+
+
+def job_phase(job):
+    """queued, warming (its model is being loaded: nothing to show yet), running, or the job's end status."""
+    if job["status"] == "in_progress":
+        return "warming" if not job.get("step") and (_model is None or _model_name != job["model"]) else "running"
+    return job["status"]
+
+
 def job_view(job):
     """A job as GET /v1/images/jobs/{id} says it: never the prompt, never a picture."""
     end = job.get("ended_at") or time.time()
-    return {"id": job["id"], "object": "image.job", "model": job["model"], "status": job["status"], "progress": job["progress"],
+    return {"id": job["id"], "object": "image.job", "model": job["model"], "status": job["status"], "phase": job_phase(job), "progress": job["progress"],
             "step": job["step"], "steps": job["steps"], "created_at": int(job["created_at"]),
             "seconds": round(end - (job.get("started_at") or end), 1), **({"error": job["error"]} if job.get("error") else {})}
 
@@ -416,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.rstrip("/") in ("", "/health", "/v1/models"):
             return self._send(200, {"object": "list", "data": [
                 {"id": n, "object": "model", "loaded": _model is not None and _model_name == n, "steps": SPECS[n]["steps"], "busy": _busy_since is not None,
-                 **({"need_gb": NEED_GB[n]} if n in NEED_GB and _model_name != n else {})} for n in SPECS]})
+                 **({"need_gb": NEED_GB[n]} if n in NEED_GB and _model_name != n else {}), **mux_governed.health(_last_used, active_jobs())} for n in SPECS]})
         jm = re.match(r"^/v1/images/jobs/([\w-]+)(/content)?$", self.path.split("?")[0].rstrip("/"))
         if jm:
             _forget_old_jobs()
@@ -436,6 +450,9 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             return self._error(413, f"at most {MAX_BODY // 1024 // 1024} MB")
         raw = self.rfile.read(length)
+        if path == "/admin/unload":  # mux's memory governor: let the model go now, never mid-image (server/mux_governed.py)
+            return self._send(*mux_governed.unload(_gpu, lambda: _model is not None, lambda: on_mlx(let_go, "mux's memory governor"),
+                                                   jobs=active_jobs, name=_model_name or "the image model"))
         tmp = []
         cm = re.match(r"^/v1/images/jobs/([\w-]+)/cancel$", path)
         if cm:

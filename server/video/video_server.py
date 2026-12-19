@@ -29,6 +29,8 @@ Contract (Thread is built against it):
 """
 import base64, binascii, concurrent.futures, contextlib, fcntl, gc, io, json, os, queue, secrets, shutil, subprocess, sys, tempfile, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mux_governed  # noqa: E402  server/mux_governed.py: the /health fields and POST /admin/unload of mux's memory governor
 
 PORT = int(os.environ.get("MUX_VIDEO_PORT", "8313"))
 MODEL = os.environ.get("MUX_VIDEO_MODEL", "wan2.1-vace-1.3b")
@@ -722,6 +724,11 @@ def loaded():
     return _pipe is not None
 
 
+def active_jobs():
+    """Jobs accepted and not ended: mux's memory governor never unloads while there is one."""
+    return sum(1 for j in list(_jobs.values()) if j.status in ("queued", "running"))
+
+
 def idle_watch():
     while True:
         time.sleep(30)
@@ -756,7 +763,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self._path()
         if path in ("", "/health", "/v1/models"):
-            return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "loaded": loaded()}]})
+            return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "loaded": loaded(), "busy": bool(active_jobs()) or _gpu.locked(),
+                                                                **mux_governed.health(_last_used, active_jobs())}]})
         parts = path.split("/")  # ["", "v1", "videos", id, ("content")]
         if len(parts) in (4, 5) and parts[1:3] == ["v1", "videos"]:
             job = get(parts[3])
@@ -785,6 +793,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._error(413, f"the body is over {MAX_BODY // 1024 // 1024} MB", "request_too_large")
         raw = self.rfile.read(length) if length else b""
+        if path == "/admin/unload":  # mux's memory governor: let the model go now, never mid-job (server/mux_governed.py)
+            return self._send(*mux_governed.unload(_gpu, loaded, lambda: on_device(let_go), jobs=active_jobs, name=MODEL))
         parts = path.split("/")
         if path == "/v1/videos/generations":
             try:

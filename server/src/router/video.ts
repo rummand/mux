@@ -3,7 +3,7 @@ import { db, now } from "../db.js";
 import { getModel, getRoute, listModels, type Kind } from "../models.js";
 import { acquire, ModelUnavailable, release, upstreamFor } from "../runtime/manager.js";
 import type { Tenant } from "../tenants.js";
-import { MuxError } from "./errors.js";
+import { later, MuxError, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide } from "./select.js";
@@ -79,10 +79,12 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
   ctx.requested = requested;
   db.prepare("DELETE FROM video_jobs WHERE created_at < ?").run(now() - ROW_KEEP_MS);
   let last = "";
+  let retry: number | undefined;
   for (const [i, m] of (ctx.noFallback ? d.candidates.slice(0, 1) : d.candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
     let up;
     try { up = await acquire(m); } catch (e) {
+      retry = later(retry, retryAfterOf(e));
       // This machine resting (presence) or short of memory is not the model failing: no cooldown for it
       if (!(e instanceof ModelUnavailable && (e.type === "node_resting" || e.type === "memory_busy"))) recordFailure(m.id);
       last = `${m.id}: ${(e as Error).message}`;
@@ -110,6 +112,7 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
       // The request itself is wrong (or the queue is full there): another model would say the same
       if (res.status < 500 && res.status !== 429) throw new MuxError(res.status, err.type ?? "invalid_request", err.message);
       if (res.status !== 429 && err.type !== "memory_busy") recordFailure(m.id);   // busy or short of memory is not failing
+      retry = later(retry, retryAfterOf(null, res));
       last = `${m.id}: HTTP ${res.status} ${err.message.slice(0, 200)}`;
     } catch (e) {
       if (e instanceof MuxError || signal.aborted) throw e;
@@ -119,7 +122,7 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
       release(m.id);
     }
   }
-  throw new MuxError(503, "all_models_failed", last || "no video model could take the request");
+  throw new MuxError(503, "all_models_failed", last || "no video model could take the request", retry);
 }
 
 function jobOf(tenant: Tenant, id: string): { row: JobRow; base: string; headers: Record<string, string> } {

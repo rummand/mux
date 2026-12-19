@@ -16,7 +16,7 @@ import { addCloudModel, addFreeTier, getProvider, joinNode, listProviders, PRESE
 import { decide, features } from "../router/select.js";
 import { inflightNow } from "../router/limits.js";
 import { live } from "../router/metering.js";
-import { estimateGb, failures, isLoaded, status, unload, warm } from "../runtime/manager.js";
+import { estimateGb, failures, governorUnloadNow, isLoaded, memoryReport, status, unload, warm } from "../runtime/manager.js";
 import { live as liveSystem } from "../runtime/live.js";
 import { systemStats } from "../runtime/system.js";
 import { createKey, deleteTenant, getTenant, listKeys, listTenants, revokeKey, upsertTenant } from "../tenants.js";
@@ -76,6 +76,12 @@ export function registerAdmin(app: FastifyInstance) {
       };
     });
     api.get("/system/live", async () => liveSystem((await status()).map((i) => i.pid)));
+    // The memory governor (runtime/governor.ts, docs/memory.md): every model's class, state, memory and last use, and its decisions
+    api.get("/memory", async () => memoryReport());
+    api.post("/memory/unload/:id", async (req, reply) => {
+      const r = await governorUnloadNow((req.params as { id: string }).id);
+      return reply.code(r.ok ? 200 : 409).send(r);
+    });
     api.get("/events", async (req) => {
       const q = req.query as { limit?: string; level?: string };
       return db.prepare(`SELECT * FROM events ${q.level ? "WHERE level = ?" : ""} ORDER BY ts DESC LIMIT ?`).all(...(q.level ? [q.level] : []), Math.min(Math.max(Math.floor(Number(q.limit)) || 200, 1), 1000));

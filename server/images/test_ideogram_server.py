@@ -137,6 +137,43 @@ assert s == 200 and st["status"] == "cancelled" and st["step"] < 12, st
 s, c = call("GET", f"/v1/images/jobs/{j['id']}/content")
 assert s == 409 and c["error"]["type"] == "not_ready", c
 
+# mux's memory governor (server/mux_governed.py): /health says last use, jobs and that it can unload; POST /admin/unload
+# never lets go mid-job (409 with the reason, the model kept), lets go when idle, and says when nothing was loaded
+h = call("GET", "/health")[1]["data"][0]
+assert h["loaded"] is True and h["can_unload"] is True and h["jobs"] == 0 and h["last_used"] > 0 and h["busy"] is False, h
+hold.clear()
+s, j = call("POST", "/v1/images/jobs", {"prompt": "held", "size": "512x512"})
+for _ in range(200):
+    v = call("GET", f"/v1/images/jobs/{j['id']}")[1]
+    if v["status"] == "in_progress":
+        break
+    time.sleep(0.01)
+assert v["phase"] == "running", v  # the model is in memory: no warming
+assert call("GET", "/health")[1]["data"][0]["jobs"] == 1
+s, u = call("POST", "/admin/unload")
+assert s == 409 and u["unloaded"] is False and u["busy"] is True and "mid-job" in u["reason"] and srv._pipe is not None, (s, u)
+hold.set()
+assert wait(j["id"])["status"] == "completed"
+s, u = call("POST", "/admin/unload")
+assert s == 200 and u == {"unloaded": True, "loaded": False} and srv._pipe is None, (s, u)
+h = call("GET", "/health")[1]["data"][0]
+assert h["loaded"] is False and h["need_gb"] == 40, h
+s, u = call("POST", "/admin/unload")
+assert s == 200 and u["unloaded"] is False and u["loaded"] is False, u
+# a cold job says it is warming while the model loads (hold the load itself)
+slow_load, srv.load = srv.load, (lambda: (hold.wait(5), slow_load())[1])
+hold.clear()
+s, j = call("POST", "/v1/images/jobs", {"prompt": "cold", "size": "512x512"})
+for _ in range(200):
+    v = call("GET", f"/v1/images/jobs/{j['id']}")[1]
+    if v["status"] == "in_progress":
+        break
+    time.sleep(0.01)
+assert v["phase"] == "warming", v
+hold.set()
+assert wait(j["id"])["status"] == "completed"
+srv.load = slow_load
+
 # what it refuses, in words
 assert call("POST", "/v1/images/jobs", {"prompt": " "})[0] == 400
 assert call("POST", "/v1/images/jobs", {"model": "image-qwen", "prompt": "x"})[0] == 400
@@ -165,7 +202,7 @@ srv._last_used = time.time() - srv.IDLE_MIN * 60 - 1
 srv.let_go()
 assert srv._pipe is None
 assert wait(call("POST", "/v1/images/jobs", {"prompt": "x", "size": "512x512"})[1]["id"])["status"] == "completed"
-assert len(made) == 3, made  # loaded again after each let-go
+assert len(made) == 4, made  # loaded again after each let-go (the governor's unload is one)
 
 httpd.shutdown()
 print("ideogram server: all checks passed")

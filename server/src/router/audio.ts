@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Kind, Model } from "../models.js";
 import { acquire, ModelUnavailable, release } from "../runtime/manager.js";
-import { MuxError } from "./errors.js";
+import { later, MuxError, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide } from "./select.js";
@@ -158,13 +158,15 @@ async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, 
     if (candidates !== d.candidates) ctx.reason = `${d.reason}; voice ${String(voice).slice(0, 60)} → ${candidates.map((m) => m.id).join(", ") || "none"}`;
   }
   let last = "";
+  let retry: number | undefined;
   if (kind === "transcription" && !isJson) body = await asWav(body, contentType);
   for (const [i, m] of (ctx.noFallback ? candidates.slice(0, 1) : candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
     let up;
     try { up = await acquire(m); } catch (e) {
-      // This machine resting (presence) is not the model failing: no cooldown for it
-      if (!(e instanceof ModelUnavailable && e.type === "node_resting")) recordFailure(m.id);
+      // This machine resting (presence) or short of memory is not the model failing: no cooldown for it
+      if (!(e instanceof ModelUnavailable && (e.type === "node_resting" || e.type === "memory_busy"))) recordFailure(m.id);
+      retry = later(retry, retryAfterOf(e));
       last = `${m.id}: ${(e as Error).message}`;
       continue;
     }
@@ -182,6 +184,7 @@ async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, 
       // The request itself is wrong: another model would say the same. Not a 404: that is this model (or the engine
       // behind it) missing where it was registered, and the next one on the route may well be there.
       if (res.status < 500 && res.status !== 429 && res.status !== 404) throw new MuxError(res.status, "upstream_error", text);
+      retry = later(retry, retryAfterOf(null, res));
       recordFailure(m.id);
       last = `${m.id}: HTTP ${res.status} ${text.slice(0, 200)}`;
     } catch (e) {
@@ -192,5 +195,5 @@ async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, 
       release(m.id);
     }
   }
-  throw new MuxError(503, "all_models_failed", last || `no ${kind} model could take the request`);
+  throw new MuxError(503, "all_models_failed", last || `no ${kind} model could take the request`, retry);
 }

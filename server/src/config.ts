@@ -54,8 +54,29 @@ export const defaultSettings = {
    * the autopilot have one again, take it out with PATCH /settings. A download asked for by hand is not stopped.
    */
   retiredCatalog: [] as string[],
-  keepAliveMin: 20,
+  /** Idle minutes before a model is unloaded, unless its keep_alive_min says otherwise (owner, 2026-12-19: 10 min for every model but the pinned planner). */
+  keepAliveMin: 10,
   maxLoaded: 4,
+  /**
+   * The memory governor (runtime/governor.ts, docs/memory.md), over the llama-servers mux runs and the Python model
+   * servers beside it. "observe": the model servers are only watched (what it would unload is logged); "idle": they are
+   * also unloaded past their idle time, in-process (POST /admin/unload), never busy, never pinned; "swap": besides, an
+   * idle model server may be unloaded to make room for another model, least recently used first. The llama-servers are
+   * unloaded for idleness and for room in every mode, as before, under the same rules.
+   */
+  governorMode: "idle" as "observe" | "idle" | "swap",
+  /** A model hot for less than this is never unloaded to make room (no thrash). */
+  governorMinHotSec: 120,
+  /** A model loaded this often in the last hour is kept hot rather than unloaded again (0: no limit). */
+  governorMaxLoadsPerHour: 6,
+  /** A model server's idle time when its model sets no keep_alive_min (their own *_IDLE_MIN stays as a backstop). */
+  governorServiceIdleMin: 10,
+  /**
+   * What counts as free memory when making room: "macos" (memory_pressure's figure, as mux has always used) or "pages"
+   * (only what needs no compressing or swapping first: runtime/system.ts pagesAvailGb). With swap 90% full or more,
+   * the margin kept free doubles in either.
+   */
+  governorMeter: "macos" as "macos" | "pages",
   retentionDays: 90,
   /** Unload idle models when macOS reports memory pressure (warn or critical). */
   pressureGuard: true,

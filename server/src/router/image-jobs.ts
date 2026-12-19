@@ -3,7 +3,7 @@ import { db, now } from "../db.js";
 import { getModel } from "../models.js";
 import { acquire, ModelUnavailable, release, upstreamFor } from "../runtime/manager.js";
 import type { Tenant } from "../tenants.js";
-import { MuxError } from "./errors.js";
+import { later, MuxError, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide, RouteError } from "./select.js";
@@ -54,6 +54,7 @@ export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, si
   ctx.requested = requested;
   db.prepare("DELETE FROM image_jobs WHERE created_at < ?").run(now() - ROW_KEEP_MS);
   const why: string[] = [];
+  let retry: number | undefined;
   // A job is a try of the model asked for: never another model in its place (no fallback past the first that answers)
   for (const [i, m] of (ctx.noFallback ? d.candidates.slice(0, 1) : d.candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
@@ -61,6 +62,7 @@ export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, si
     try { up = await acquire(m); } catch (e) {
       const busy = e instanceof ModelUnavailable && (e.type === "node_resting" || e.type === "memory_busy");
       if (!busy) recordFailure(m.id);
+      retry = later(retry, retryAfterOf(e));
       why.push((e as Error).message);
       continue;
     }
@@ -85,6 +87,7 @@ export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, si
       if (res.status < 500 && res.status !== 429) throw new MuxError(res.status, err.type ?? "invalid_request", err.message);
       // Busy there (another image, its memory) or a node whose own models could not: not this model failing
       const busy = res.status === 503 || res.status === 429 || err.type === "all_models_failed";
+      retry = later(retry, retryAfterOf(null, res));
       if (!busy) recordFailure(m.id);
       why.push(busy ? err.message : `${m.id}: HTTP ${res.status} ${err.message.slice(0, 200)}`);
     } catch (e) {
@@ -95,7 +98,7 @@ export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, si
       release(m.id);
     }
   }
-  throw new MuxError(503, "all_models_failed", why.length ? `no image can be made now: ${[...new Set(why)].join("; ")}` : "no model on this route takes image jobs");
+  throw new MuxError(503, "all_models_failed", why.length ? `no image can be made now: ${[...new Set(why)].join("; ")}` : "no model on this route takes image jobs", retry);
 }
 
 function jobOf(tenant: Tenant, id: string): { row: JobRow; base: string; headers: Record<string, string> } {

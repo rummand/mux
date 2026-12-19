@@ -205,7 +205,7 @@ test("backdrop: a service that needs more memory than the Mac has free is refuse
     assert.equal(r.statusCode, 503, r.body);
     const e = JSON.parse(r.body).error;
     assert.equal(e.type, "all_models_failed");
-    assert.match(e.message, /is busy: .* GB of memory free, and bmem needs about/);
+    assert.match(e.message, /is busy: not enough memory for bmem: it needs about .* GB plus .* GB kept free, .* GB is free/);
     assert.equal(up.state.created.length, 0, "the backdrop server was not asked");
     assert.equal(inCooldown("bmem"), false);
     // Loaded already: the room is there, the job goes in

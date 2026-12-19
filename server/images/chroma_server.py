@@ -22,6 +22,8 @@ tenant must list `+image-adult` or `+chroma1-hd` in `allowed`), not open to Thre
 """
 import base64, ctypes, importlib.util, io, json, os, random, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mux_governed  # noqa: E402  server/mux_governed.py: the /health fields and POST /admin/unload of mux's memory governor
 
 HOME = os.path.expanduser("~")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -425,7 +427,7 @@ class Handler(BaseHTTPRequestHandler):
             loaded = running()
             return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "loaded": loaded, "busy": _busy_since is not None,
                                                                  "mode": DEFAULT_MODE, "steps": STEPS, "fast_steps": FAST_STEPS, "guidance_scale": CFG, "label": "always",
-                                                                 **({} if loaded else {"need_gb": NEED_GB})}]})
+                                                                 **({} if loaded else {"need_gb": NEED_GB}), **mux_governed.health(_last_used)}]})
         self._error(404, "not found")
 
     def do_POST(self):
@@ -435,6 +437,8 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             return self._error(413, f"at most {MAX_BODY // 1024} KB")
         raw = self.rfile.read(length)
+        if path == "/admin/unload":  # mux's memory governor: stop sd-server now, never mid-image (server/mux_governed.py)
+            return self._send(*mux_governed.unload(_gpu, running, stop, name=MODEL))
         if not (path.endswith("/images/generations") or path.endswith("/images/edits")):
             return self._error(404, "POST /v1/images/generations or /v1/images/edits")
         try:

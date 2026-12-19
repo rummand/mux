@@ -178,7 +178,7 @@ test("scene-render: busy on the Mac (its memory, its queue) is 503 all_models_fa
     const before = up.state.created.length;
     const m = await app.inject({ method: "POST", url: "/v1/scenes/renders", headers: h, payload: ASK });
     assert.equal(m.statusCode, 503, m.body);
-    assert.match(JSON.parse(m.body).error.message, /is busy: .* GB of memory free, and smem needs about/);
+    assert.match(JSON.parse(m.body).error.message, /is busy: not enough memory for smem: it needs about .* GB plus .* GB kept free, .* GB is free/);
     assert.equal(up.state.created.length, before, "the scene server was not asked");
     assert.equal(inCooldown("smem"), false);
   } finally {

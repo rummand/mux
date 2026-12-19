@@ -23,6 +23,8 @@ Started by deploy/ideogram.sh as launchd agent com.mux.ideogram on 127.0.0.1:832
 """
 import base64, gc, io, json, os, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import mux_governed  # noqa: E402  server/mux_governed.py: the /health fields and POST /admin/unload of mux's memory governor
 
 PORT = int(os.environ.get("MUX_IDEOGRAM_PORT", "8320"))
 MODEL_ID = os.environ.get("MUX_IDEOGRAM_MODEL", "ideogram-4.6-dev-fp8")
@@ -215,10 +217,22 @@ def _forget_old_jobs():
             del _jobs[jid]
 
 
+def active_jobs():
+    """Jobs accepted and not ended: mux's memory governor never unloads while there is one."""
+    return sum(1 for j in list(_jobs.values()) if j["status"] in ("queued", "in_progress"))
+
+
+def job_phase(job):
+    """queued, warming (the model is being loaded: nothing to show yet), running, or the job's end status."""
+    if job["status"] == "in_progress":
+        return "warming" if not job.get("step") and _pipe is None else "running"
+    return job["status"]
+
+
 def job_view(job):
     """A job as GET /v1/images/jobs/{id} says it: never the prompt, never a picture."""
     end = job.get("ended_at") or time.time()
-    return {"id": job["id"], "object": "image.job", "model": job["model"], "status": job["status"], "progress": job["progress"],
+    return {"id": job["id"], "object": "image.job", "model": job["model"], "status": job["status"], "phase": job_phase(job), "progress": job["progress"],
             "step": job["step"], "steps": job["steps"], "created_at": int(job["created_at"]),
             "seconds": round(end - (job.get("started_at") or end), 1), **({"error": job["error"]} if job.get("error") else {})}
 
@@ -241,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"object": "list", "data": [{
                 "id": MODEL_ID, "object": "model", "kind": "image", "weights_present": weights_present(),
                 "loaded": _pipe is not None, "busy": _busy_since is not None, "steps": STEPS,
-                **({"need_gb": NEED_GB} if _pipe is None else {})}]})
+                **({"need_gb": NEED_GB} if _pipe is None else {}), **mux_governed.health(_last_used, active_jobs())}]})
         jm = re.match(r"^/v1/images/jobs/([\w-]+)(/content)?$", path)
         if jm:
             _forget_old_jobs()
@@ -261,6 +275,8 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             return self._error(413, f"at most {MAX_BODY // 1024 // 1024} MB")
         raw = self.rfile.read(length)
+        if path == "/admin/unload":  # mux's memory governor: let the model go now, never mid-picture (server/mux_governed.py)
+            return self._send(*mux_governed.unload(_gpu, lambda: _pipe is not None, let_go, jobs=active_jobs, name=MODEL_ID))
         cm = re.match(r"^/v1/images/jobs/([\w-]+)/cancel$", path)
         if cm:
             job = _jobs.get(cm.group(1))

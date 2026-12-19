@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, statSync, truncateSync, unlinkSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
@@ -7,7 +7,8 @@ import { config } from "../config.js";
 import { event, settings } from "../db.js";
 import { getModel, listModels, type Model } from "../models.js";
 import { getProvider } from "../providers.js";
-import { rssGb, systemStats } from "./system.js";
+import { rssGb, systemStats, type SystemStats } from "./system.js";
+import { evictable, evictionOrder, Governor, type Backend, type Policy } from "./governor.js";
 import { admit, presence, Resting, setLoadReader } from "../presence.js";
 import type { Priority } from "../priority.js";
 import { QueueTimeout, SlotGate } from "./slots.js";
@@ -28,7 +29,8 @@ interface Instance {
 export interface Upstream { baseUrl: string; model: string; headers: Record<string, string>; coldStartMs: number }
 
 export class ModelUnavailable extends Error {
-  constructor(message: string, public status = 503, public type = "model_unavailable") { super(message); }
+  /** retryAfterS: when to ask again (a Retry-After header), when mux knows (the memory governor's refusals). */
+  constructor(message: string, public status = 503, public type = "model_unavailable", public retryAfterS?: number) { super(message); }
 }
 
 const instances = new Map<string, Instance>();
@@ -167,31 +169,25 @@ async function waitHealthy(inst: Instance, m: Model, timeoutMs: number) {
 
 /**
  * Room for a local service that needs a lot of memory (the backdrop server: FLUX, ~30 GB when it loads; the camera
- * server: ~28 GB while it makes a take): what the service says it still needs (`need_gb` in its /models), else its
- * model's `size_bytes` when it has nothing loaded (a model without `size_bytes` is not checked). When macOS lacks that much (beside the headroom), idle models mux
- * runs go first, least recently used first; pinned or busy ones stay. If that is not enough the request is refused
- * now, in words, rather than failing minutes later in the service (or swapping). mux's budget is not counted: the
- * service is outside it, only the Mac's free memory is.
+ * server: ~28 GB while it makes a take; the image server's Qwen-Image: 30 GB): what the service says it still needs
+ * (`need_gb` in its /models), else its model's `size_bytes` when it has nothing loaded (a model without `size_bytes` is
+ * not checked). The memory governor (governor.ts) makes the room: idle models go, cold before warm, least recently used
+ * first; pinned, busy, just-loaded and thrashing ones stay. The llama-servers mux runs may always go; the other model
+ * servers only in governorMode "swap" (the service asked for included, when it holds another of its models). If that is
+ * not enough the request is refused now, in words and with a Retry-After, rather than failing minutes later in the
+ * service (or swapping). mux's budget is not counted: the service is outside it, only the Mac's free memory is.
  */
 async function roomForService(m: Model): Promise<void> {
   if (!(m.size_bytes > 0)) return;   // a service registered without a size is not asked
   const st = await serviceState(m);
   const need = st.needGb ?? (st.loaded ? 0 : m.size_bytes / GB);
   if (!(need > 0)) return;
-  for (;;) {
-    const sys = await systemStats();
-    const headroom = settings().memoryHeadroomGb;
-    if (sys.memFreeGb - need >= headroom) return;
-    const victim = [...instances.values()]
-      .filter((i) => i.inflight === 0 && i.state === "ready" && !getModel(i.id)?.pinned)
-      .sort((a, b) => a.lastUsed - b.lastUsed)[0];
-    if (!victim) {
-      throw new ModelUnavailable(`${config.name} is busy: ${sys.memFreeGb.toFixed(0)} GB of memory free, and ${m.id} needs about ${need.toFixed(0)} GB `
-        + `(with ${headroom} GB kept for everything else); every other model is in use or pinned, so try again later`, 503, "memory_busy");
-    }
-    event("info", "runtime", `unloading ${victim.id} to make room for ${m.id} (~${need.toFixed(0)} GB, ${sys.memFreeGb.toFixed(1)} GB free)`);
-    await unload(victim.id, `room for ${m.id}`);
-  }
+  await refreshServices(true);
+  const own = serviceId(portOf(m));
+  const except = new Set<string>(st.loaded ? [own] : []);   // its own model is what is asked for: never unload it for itself
+  if (settings().governorMode !== "swap") for (const b of currentBackends()) if (b.kind === "service") except.add(b.id);
+  const r = await gov.makeRoom({ id: `${own}/${m.id}`, name: m.id, needGb: need }, except);
+  if (!r.ok) throw new ModelUnavailable(`${config.name} is busy: ${r.why}`, 503, "memory_busy", r.retryAfterS);
 }
 
 /** Make room for `needGb`: unload idle models, least recently used first. Returns whether it fits. */
@@ -206,16 +202,20 @@ async function makeRoom(needGb: number, except: string): Promise<{ ok: boolean; 
     // Free memory already counts the loaded models, so only the newcomer is compared with it.
     const overFree = sys.memFreeGb - needGb < s.memoryHeadroomGb;
     if (!overBudget && !overCount && !overFree) return { ok: true, why: "" };
-    const victim = loaded
-      .filter((i) => i.inflight === 0 && i.state === "ready" && !getModel(i.id)?.pinned)
-      .sort((a, b) => a.lastUsed - b.lastUsed)[0];
+    // The governor's rules pick (governor.ts): never pinned, busy, loading, just loaded or thrashing; cold before warm,
+    // then least recently used. The model servers beside mux count only for free memory, and only in mode "swap".
+    if (overFree && s.governorMode === "swap") await refreshServices();
+    const pool = currentBackends().filter((b) => b.id !== except && (b.kind === "llama" || (overFree && !overBudget && !overCount && s.governorMode === "swap")));
+    const victim = evictionOrder(pool, Date.now(), governorPolicy(), gov.loadsLastHour)[0];
     const why = overBudget ? `mux's memory budget (${used.toFixed(1)} + ${needGb.toFixed(1)} of ${s.memoryBudgetGb} GB)`
       : overCount ? `the most models loaded at once (${s.maxLoaded})`
       : `the Mac's free memory (${sys.memFreeGb.toFixed(1)} GB free, ${needGb.toFixed(1)} GB needed, ${s.memoryHeadroomGb} GB kept for everything else)`;
     if (!victim) return { ok: false, why };
-    event("info", "runtime", `unloading ${victim.id} to make room: ${why}`);
-    const before = sys.memFreeGb, freed = victim.estimateGb;
-    await unload(victim.id, `room: ${why}`);
+    event("info", "runtime", `unloading ${victim.name} to make room: ${why}`);
+    const before = sys.memFreeGb, freed = victim.heldGb;
+    const went = await governorUnload(victim, `room for ${except}: ${why}`);
+    gov.note({ action: went ? "unload" : "keep", id: victim.id, why: `room for ${except}: ${why}${went ? "" : " (it refused: busy)"}`, freeGb: sys.memFreeGb });
+    if (!went) return { ok: false, why: `${why}; ${victim.name} turned busy` };
     // macOS reports a big model's memory as free some seconds after its process has gone: wait for most of it to show
     // before judging again, or the check sees the old figure and refuses (2026-11-20: Qwen3-Coder-Next's 50 GB showed
     // as 26.9 GB free right after the unload, and the swap to qwen3.6 failed).
@@ -232,7 +232,7 @@ async function load(m: Model): Promise<Instance> {
   const need = estimateGb(m);
   if (need > settings().memoryBudgetGb) throw new ModelUnavailable(`${m.id} needs ~${need} GB, more than mux's whole memory budget (${settings().memoryBudgetGb} GB)`, 507, "memory_budget");
   const room = await makeRoom(need, m.id);
-  if (!room.ok) throw new ModelUnavailable(`cannot load ${m.id} (~${need} GB): it would exceed ${room.why}, and every loaded model is busy or pinned`, 503, "memory_budget");
+  if (!room.ok) throw new ModelUnavailable(`cannot load ${m.id} (~${need} GB): it would exceed ${room.why}, and every loaded model is busy, pinned or just loaded`, 503, "memory_budget", 120);
   const port = await freePort();
   const { cmd, args, env } = command(m, port);
   const logPath = join(config.logsDir, "models", `${m.id}.log`);
@@ -264,6 +264,7 @@ async function load(m: Model): Promise<Instance> {
     () => {
       inst.state = "ready"; inst.readyAt = Date.now();
       lastFailure.delete(m.id);
+      gov.noteLoad(m.id, `loaded in ${((inst.readyAt - inst.startedAt) / 1000).toFixed(1)} s`);
       event("info", "runtime", `${m.id} ready in ${((inst.readyAt - inst.startedAt) / 1000).toFixed(1)} s`, { ms: inst.readyAt - inst.startedAt });
       if (m.pinned && m.kind === "chat" && m.backend === "llamacpp") void warmUp(m, inst.port);
     },
@@ -314,6 +315,7 @@ export async function acquire(m: Model, opts: AcquireOptions = {}): Promise<Upst
       catch (e) { if (e instanceof Resting) throw new ModelUnavailable(e.message, 503, "node_resting"); throw e; }
       await roomForService(m);
       serviceInflight.set(m.id, (serviceInflight.get(m.id) ?? 0) + 1);
+      serviceUse.set(portOf(m), Date.now());
     }
     return upstreamFor(m);
   }
@@ -496,15 +498,10 @@ export { logTail, isLocal };
 /** Unload what has been idle past its keep-alive, and, under memory pressure, the idle ones LRU first. */
 async function sweep() {
   const s = settings();
-  for (const inst of [...instances.values()]) {
-    const m = getModel(inst.id);
-    if (!m) { await unload(inst.id, "model removed"); continue; }
-    const keep = (m.keep_alive_min ?? s.keepAliveMin) * 60_000;
-    if (!m.pinned && inst.state === "ready" && inst.inflight === 0 && keep > 0 && Date.now() - inst.lastUsed > keep) {
-      event("info", "runtime", `${inst.id} idle for ${Math.round((Date.now() - inst.lastUsed) / 60_000)} min; unloading`);
-      await unload(inst.id, "idle past its keep-alive");
-    }
-  }
+  for (const inst of [...instances.values()]) if (!getModel(inst.id)) await unload(inst.id, "model removed");
+  // Past their idle time (keep_alive_min): the llama-servers as before; the model servers unless only observing
+  if (config.role !== "gateway") await refreshServices();
+  await gov.sweepIdle();
   if (s.pressureGuard) {
     const sys = await systemStats();
     if (sys.pressure >= 2) {
@@ -533,6 +530,7 @@ function reapOrphans() {
 
 export function startRuntime() {
   reapOrphans();
+  if (config.role !== "gateway") setInterval(() => void refreshServices().catch(() => undefined), 15_000).unref();
   setInterval(() => void sweep().catch((e) => event("error", "runtime", `sweep: ${e.message}`)), 30_000).unref();
   // Pinned models are wanted warm: load them once mux is up.
   setTimeout(() => {
@@ -542,4 +540,196 @@ export function startRuntime() {
 
 export async function stopAll() {
   await Promise.all([...instances.keys()].map((id) => unload(id, "mux stopping")));
+}
+
+/* -- The memory governor (governor.ts, docs/memory.md): every model on this machine that holds memory ----------- */
+
+/** What a Python model server says about each of its models in GET /v1/models (server/mux_governed.py). */
+interface ServiceEntry { id?: string; loaded?: boolean; busy?: boolean; need_gb?: number; last_used?: number | null; jobs?: number; can_unload?: boolean }
+interface ServiceSeen { port: number; base: string; origin: string; up: boolean; entries: ServiceEntry[]; at: number; loadedAt: number | null; pid: number | null; rssGb: number | null }
+/** The model servers beside mux, by port, as last asked (every 15 s, and before room is made). */
+const services = new Map<number, ServiceSeen>();
+/** When mux last sent each model server work (by port): its last use when the server does not say. */
+const serviceUse = new Map<number, number>();
+const runFile = (cmd: string, args: string[]) => new Promise<string>((res) => execFile(cmd, args, { timeout: 5000 }, (_e, out) => res(String(out ?? ""))));
+
+const portOf = (m: Model) => { try { const u = new URL(m.base_url ?? ""); return Number(u.port) || 80; } catch { return 0; } };
+const serviceId = (port: number) => `service:${port}`;
+const localServices = () => listModels().filter((m) => m.enabled && isLocalService(m));
+
+let refreshing: Promise<void> | null = null;
+let refreshedAt = 0;
+/** Ask every model server how it is (at most every 2 s; concurrent callers share one round). */
+export function refreshServices(fresh = false): Promise<void> {
+  if (config.role === "gateway") return Promise.resolve();
+  if (fresh && !refreshing) refreshedAt = 0;
+  if (Date.now() - refreshedAt < 2000) return Promise.resolve();
+  return (refreshing ??= doRefresh().finally(() => { refreshing = null; refreshedAt = Date.now(); }));
+}
+async function doRefresh() {
+  const byPort = new Map<number, Model[]>();
+  for (const m of localServices()) { const p = portOf(m); if (p) byPort.set(p, [...(byPort.get(p) ?? []), m]); }
+  for (const p of [...services.keys()]) if (!byPort.has(p)) services.delete(p);
+  await Promise.all([...byPort].map(async ([port, ms]) => {
+    const base = (ms[0].base_url ?? "").replace(/\/$/, "");
+    const prev = services.get(port);
+    let entries: ServiceEntry[] = [], up = false;
+    try {
+      const r = await fetch(`${base}/models`, { signal: AbortSignal.timeout(1500) });
+      entries = ((await r.json()) as { data?: ServiceEntry[] }).data ?? [];
+      up = r.ok;
+    } catch { /* down, or not started */ }
+    const loaded = entries.some((e) => e.loaded === true);
+    let loadedAt = prev?.loadedAt ?? null;
+    if (loaded && loadedAt == null) {
+      loadedAt = Date.now();
+      // Seen loading since the last look (at mux's start it may have been loaded for long: not counted as a load)
+      if (prev) gov.noteLoad(serviceId(port), `${entries.filter((e) => e.loaded).map((e) => e.id).join(", ")} loaded`);
+    }
+    if (!loaded) loadedAt = null;
+    let pid = prev?.pid ?? null;
+    if (loaded && pid == null) pid = Number((await runFile("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"])).trim().split("\n")[0]) || null;
+    const rss = loaded && pid ? (await rssGb([pid]))[pid] ?? null : null;
+    services.set(port, { port, base, origin: new URL(base).origin, up, entries, at: Date.now(), loadedAt, pid, rssGb: rss });
+  }));
+}
+
+function serviceBackend(sv: ServiceSeen, ms: Model[]): Backend {
+  const s = settings();
+  const loaded = sv.entries.filter((e) => e.loaded === true);
+  const rows = loaded.map((e) => ms.find((m) => (m.upstream_model || m.id) === e.id) ?? ms.find((m) => m.id === e.id)).filter((m): m is Model => !!m);
+  const registered = rows.reduce((a, m) => a + (typeof m.caps?.memGb === "number" && m.caps.memGb > 0 ? m.caps.memGb : m.size_bytes / GB), 0);
+  const heldGb = loaded.length ? Math.round(Math.max(registered, sv.rssGb ?? 0) * 10) / 10 : 0;
+  const busy = ms.some((m) => (serviceInflight.get(m.id) ?? 0) > 0) || sv.entries.some((e) => e.busy === true || (e.jobs ?? 0) > 0);
+  const keeps = rows.map((m) => m.keep_alive_min).filter((x): x is number => typeof x === "number");
+  const cls = rows.some((m) => m.pinned) ? "pinned" : keeps.includes(0) ? "warm" : "cold";
+  const idleMin = keeps.length ? Math.max(...keeps) : s.governorServiceIdleMin;
+  const said = Math.max(0, ...sv.entries.map((e) => (typeof e.last_used === "number" ? e.last_used * 1000 : 0)));
+  const lastUsed = Math.max(said, serviceUse.get(sv.port) ?? 0) || (sv.loadedAt ?? 0);
+  return {
+    id: serviceId(sv.port), name: `${loaded.length ? loaded.map((e) => e.id).join(", ") : ms.map((m) => m.upstream_model || m.id).join(" / ")} (model server :${sv.port})`,
+    kind: "service", models: ms.map((m) => m.id), cls,
+    state: !loaded.length ? (busy ? "warming" : "cold") : busy ? "busy" : "hot",
+    heldGb, lastUsed, loadedAt: sv.loadedAt, idleMs: cls === "cold" ? idleMin * 60_000 : 0,
+    canUnload: sv.entries.some((e) => e.can_unload === true),
+  };
+}
+
+function llamaBackend(i: Instance): Backend {
+  const m = getModel(i.id), s = settings();
+  const keep = m?.keep_alive_min ?? s.keepAliveMin;
+  const cls = m?.pinned ? "pinned" : keep > 0 ? "cold" : "warm";
+  const hot = i.state === "ready" || i.state === "loading";
+  return {
+    id: i.id, name: i.id, kind: "llama", models: [i.id], cls,
+    state: i.state === "loading" ? "warming" : i.state !== "ready" ? "cold" : i.inflight > 0 ? "busy" : "hot",
+    heldGb: hot ? i.estimateGb : 0, lastUsed: i.lastUsed, loadedAt: i.readyAt, idleMs: cls === "cold" ? keep * 60_000 : 0, canUnload: true,
+  };
+}
+
+/** Every backend as last seen: the llama-servers mux runs now, and the model servers beside it. */
+export function currentBackends(): Backend[] {
+  const ms = localServices();
+  return [
+    ...[...instances.values()].map(llamaBackend),
+    ...[...services.values()].map((sv) => serviceBackend(sv, ms.filter((m) => portOf(m) === sv.port))),
+  ];
+}
+
+let lastSys: SystemStats | null = null;
+const swapFull = () => !meterForTests && !!lastSys && lastSys.swapTotalGb > 0 && lastSys.swapGb / lastSys.swapTotalGb >= 0.9;
+/** The rules now. In "swap" (the whole governor) the margin doubles while swap is 90% full or more. */
+export function governorPolicy(): Policy {
+  const s = settings();
+  return { marginGb: s.memoryHeadroomGb * (s.governorMode === "swap" && swapFull() ? 2 : 1), minHotMs: s.governorMinHotSec * 1000, maxLoadsPerHour: s.governorMaxLoadsPerHour };
+}
+let meterForTests: (() => Promise<number>) | null = null;
+/** Tests only: a stand-in for the Mac's free memory. */
+export const setGovernorMeterForTests = (fn: (() => Promise<number>) | null) => { meterForTests = fn; };
+async function governorFree(): Promise<number> {
+  lastSys = await systemStats();
+  if (meterForTests) return meterForTests();
+  return settings().governorMeter === "pages" ? lastSys.pagesAvailGb : lastSys.memFreeGb;
+}
+
+/** Unload one backend: a llama-server stops (if still idle); a model server lets its weights go in-process. */
+async function governorUnload(b: Backend, why: string): Promise<boolean> {
+  if (b.kind === "llama") {
+    const i = instances.get(b.id);
+    if (!i || i.inflight > 0 || i.state !== "ready" || getModel(b.id)?.pinned) return false;
+    return unload(b.id, why);
+  }
+  const sv = services.get(Number(b.id.split(":")[1]));
+  if (!sv) return false;
+  try {
+    const r = await fetch(`${sv.origin}/admin/unload`, { method: "POST", signal: AbortSignal.timeout(120_000) });
+    const j = (await r.json().catch(() => ({}))) as { unloaded?: boolean; reason?: string };
+    if (!r.ok) { event("info", "memory", `${b.name} kept: ${j.reason ?? `answered ${r.status}`}`); return false; }
+    noteUnload(b.id, why, sv.loadedAt);
+    sv.entries = sv.entries.map((e) => ({ ...e, loaded: false }));
+    sv.loadedAt = null;
+    refreshedAt = 0;
+    event("info", "memory", `unloaded ${b.name} (~${b.heldGb} GB): ${why}`);
+    return true;
+  } catch (e) {
+    event("warn", "memory", `could not unload ${b.name}: ${(e as Error).message}`);
+    return false;
+  }
+}
+
+export const gov = new Governor({
+  meter: governorFree,
+  backends: async () => { await refreshServices(); return currentBackends(); },
+  unload: governorUnload,
+  policy: governorPolicy,
+  // The llama-servers act in every mode (as mux always has); the model servers not while only observing
+  acting: (b) => b.kind === "llama" || settings().governorMode !== "observe",
+  log: (d) => { if (d.action !== "unload") event(d.action === "refuse" ? "warn" : "info", "memory", `${d.action} ${d.id}: ${d.why}`); },
+});
+
+/** GET /api/admin/memory: each model's class, state, memory and last use, the Mac's memory, and the governor's last decisions. */
+export async function memoryReport() {
+  await refreshServices(true);
+  const free = await governorFree();
+  const sys = lastSys!;
+  const s = settings(), p = governorPolicy(), now = Date.now();
+  const live = currentBackends();
+  // The local models mux runs that are not loaded now, so every model's class shows
+  const cold = listModels().filter((m) => m.enabled && isLocal(m) && !instances.has(m.id)).map((m): Backend => {
+    const keep = m.keep_alive_min ?? s.keepAliveMin;
+    const cls = m.pinned ? "pinned" : keep > 0 ? "cold" : "warm";
+    return { id: m.id, name: m.id, kind: "llama", models: [m.id], cls, state: "cold", heldGb: 0, lastUsed: 0, loadedAt: null, idleMs: cls === "cold" ? keep * 60_000 : 0, canUnload: true };
+  });
+  const r1 = (n: number) => Math.round(n * 10) / 10;
+  return {
+    mode: s.governorMode, meter: s.governorMeter, policy: { ...p, minHotSec: p.minHotMs / 1000, serviceIdleMin: s.governorServiceIdleMin, llamaIdleMin: s.keepAliveMin },
+    memory: {
+      totalGb: r1(sys.memTotalGb), freeGb: r1(free), macosFreeGb: r1(sys.memFreeGb), pagesAvailGb: r1(sys.pagesAvailGb), compressedGb: r1(sys.compressedGb),
+      swapUsedGb: r1(sys.swapGb), swapTotalGb: r1(sys.swapTotalGb), swapFull: swapFull(), pressure: sys.pressure === 4 ? "critical" : sys.pressure === 2 ? "warn" : "normal",
+      heldByMuxGb: r1(live.reduce((a, b) => a + b.heldGb, 0)),
+    },
+    backends: [...live, ...cold].map((b) => {
+      const e = evictable(b, now, p, gov.loadsLastHour(b.id));
+      return {
+        id: b.id, name: b.name, kind: b.kind, models: b.models, class: b.cls, state: b.state, heldGb: b.heldGb,
+        lastUsed: b.lastUsed || null, idleForMin: b.lastUsed ? r1((now - b.lastUsed) / 60_000) : null, idleMin: b.idleMs ? b.idleMs / 60_000 : null,
+        loadedAt: b.loadedAt, loadsLastHour: gov.loadsLastHour(b.id), canUnload: b.canUnload,
+        unloadableNow: b.state === "cold" ? null : e.ok ? true : e.why,
+        ...(b.kind === "service" ? { up: services.get(Number(b.id.split(":")[1]))?.up ?? false } : {}),
+      };
+    }),
+    decisions: gov.decisions.slice(-50).reverse(),
+  };
+}
+
+/** POST /api/admin/memory/unload/:id: unload one backend now, under the governor's rules for busy and pinned. */
+export async function governorUnloadNow(id: string): Promise<{ ok: boolean; why: string }> {
+  await refreshServices(true);
+  const b = currentBackends().find((x) => x.id === id || (x.kind === "llama" && x.models.includes(id)));
+  if (!b || b.state === "cold") return { ok: false, why: `${id} holds nothing now` };
+  if (b.cls === "pinned") return { ok: false, why: `${b.name} is pinned: unpin it first (PATCH /api/admin/models/<id> {pinned: false})` };
+  if (b.state !== "hot") return { ok: false, why: `${b.name} is ${b.state}: never unloaded then` };
+  const went = await governorUnload(b, "unloaded from the admin API");
+  gov.note({ action: went ? "unload" : "keep", id: b.id, why: went ? "unloaded from the admin API" : "asked to unload from the admin API, but it is busy" });
+  return { ok: went, why: went ? `unloaded ${b.name}` : `${b.name} is busy` };
 }

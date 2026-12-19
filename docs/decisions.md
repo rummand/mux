@@ -35,3 +35,18 @@ each node, so the node meters and limits it like any caller and the gateway does
 `x-mux-no-fallback: 1`). Cloud APIs go through their OpenAI-compatible endpoints (Anthropic and Gemini included), so one
 upstream shape covers every provider; the gateway's Anthropic Messages API still translates for callers. SQLite on a
 Railway volume, one replica: enough until the gateway needs to scale out, when Postgres replaces it.
+
+**Memory governor in the gateway, not a sidecar (2026-12-19).** The owner asked for models to pause when idle and swap
+in on demand (`docs/memory.md`). The gateway already starts, unloads and accounts for every llama-server (its
+instances, in-flight counts, LRU `makeRoom`, pinned models) and is the one place every request passes through, so it
+knows "busy" first-hand; a sidecar would have to copy that state or ask for it, and two deciders would race. The policy
+is one pure module (`runtime/governor.ts`) used by the gateway's room-making, idle sweep and `GET /api/admin/memory`;
+the Python model servers only report (`loaded`, `busy`, `jobs`, `last_used`, `need_gb`) and obey
+(`POST /admin/unload`, in-process, refused while busy), through `server/mux_governed.py`. llama-server's own
+`--sleep-idle-seconds` is not used: it reloads on its own outside mux's memory check. Rolled out safe: idle unloading
+live; unloading other model servers to make room (`governorMode: swap`) and the page-based meter built but off.
+
+**Pinned and idle times (the owner, 2026-12-19).** *Pin the Assistant planner*: `qwen3.6-35b-a3b` on llama-server
+(:8200), Thread's customer Assistant, stays always hot. *Idle unload after 10 minutes* is the default for every other
+model (`keepAliveMin` 20 → 10; `governorServiceIdleMin` 10); a per-model `keep_alive_min` may override it. The anti-thrash
+minimum hot time (`governorMinHotSec`, 120 s) is shorter than that.
