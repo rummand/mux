@@ -97,7 +97,7 @@ the owner's call to switch it on with `swap`.
 1. Code on `main` (529427d), built on the Mac. Model servers restarted one by one, each only while its /health said
    nothing loaded or busy and mux had no job of its in the last hour: ideogram, chroma, video, video-camera, video-hq,
    measure (08:47; all answer `/admin/unload` and the new /health fields). backdrop and video-subject are not running.
-2. **Waiting:** `com.mux.server` (the governor itself, `GET /api/admin/memory`, the 10 min default) and `com.mux.images`.
+2. **Done 10:58–10:59** (after waiting for an idle moment): `com.mux.server` (the governor itself, `GET /api/admin/memory`, the 10 min default) and `com.mux.images`.
    Neither was idle once from 08:47 to 09:48: Railway kept 3 image requests in flight and bloom-quality one on qwen3.6
    the whole time, and mux is never restarted with a request in flight. Restart each when idle:
    `launchctl kickstart -k gui/$(id -u)/com.mux.server` (with `inflight` all 0 in `GET /api/admin/system`), then
