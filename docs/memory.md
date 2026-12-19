@@ -94,10 +94,17 @@ the owner's call to switch it on with `swap`.
 
 ## Roll-out (2026-12-19)
 
-1. Live: `governorMode: idle`, `governorMeter: macos`. Model servers restarted one by one, each only while its
-   /health said not busy and no job was queued or running.
-2. Built, off: `swap` and `pages`. To switch on: `PATCH /api/admin/settings {"governorMode": "swap", "governorMeter": "pages"}`;
-   back: `{"governorMode": "idle", "governorMeter": "macos"}`. No restart needed.
+1. Code on `main` (529427d), built on the Mac. Model servers restarted one by one, each only while its /health said
+   nothing loaded or busy and mux had no job of its in the last hour: ideogram, chroma, video, video-camera, video-hq,
+   measure (08:47; all answer `/admin/unload` and the new /health fields). backdrop and video-subject are not running.
+2. **Waiting:** `com.mux.server` (the governor itself, `GET /api/admin/memory`, the 10 min default) and `com.mux.images`.
+   Neither was idle once from 08:47 to 09:48: Railway kept 3 image requests in flight and bloom-quality one on qwen3.6
+   the whole time, and mux is never restarted with a request in flight. Restart each when idle:
+   `launchctl kickstart -k gui/$(id -u)/com.mux.server` (with `inflight` all 0 in `GET /api/admin/system`), then
+   `com.mux.images` (its /v1/models not busy, no image job in the last 10 min). Restarting mux also reloads qwen3.6.
+3. The mode on restart: `governorMode: idle`, `governorMeter: macos`. Built, off: `swap` and `pages`. To switch on:
+   `PATCH /api/admin/settings {"governorMode": "swap", "governorMeter": "pages"}`; back:
+   `{"governorMode": "idle", "governorMeter": "macos"}`. No restart needed.
 
 ## For Thread (not changed here)
 
