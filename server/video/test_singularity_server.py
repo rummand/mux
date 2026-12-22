@@ -1,5 +1,5 @@
 """The video-singularity server (MiniMax H3 Singularity V2 through Shuttrr's worker) without its weights: the job API,
-validation, the AI label that is always on, the run request it sends the worker, progress, stats, the soundtrack kept
+validation, no AI label unless asked (then in every frame), the run request it sends the worker, progress, stats, the soundtrack kept
 (or dropped on request), failures and cancel — with a stand-in worker that speaks Shuttrr's JSON-lines protocol and
 writes a clip with sound with ffmpeg.
 
@@ -98,7 +98,7 @@ def probe(data):
                                      capture_output=True, text=True).stdout)
 
 
-# ── the job API: references to video with sound, the label always on ─────────────────────────────────────────────
+# ── the job API: references to video with sound, no mark unless asked ─────────────────────────────────────────────
 assert [sg.frames_for(s) for s in (1, 2, 5, 10)] == [39, 56, 124, 243], [sg.frames_for(s) for s in (1, 2, 5, 10)]
 s, j = call("GET", "/health")
 assert s == 200 and j["data"][0]["id"] == "minimax-h3-singularity-v2", j
@@ -108,7 +108,7 @@ s, j = call("POST", "/v1/videos/generations", BASE)
 assert s == 202 and j["model"] == "minimax-h3-singularity-v2", (s, j)
 done = wait(j["id"])
 assert done["status"] == "succeeded", done
-assert done["label_burned"] is True, done
+assert not done.get("label_burned"), done
 assert done["stats"]["seconds"] >= 0 and done["stats"]["peak_gb"] >= 3.0, done
 r = run_msg()["job"]["request"]
 assert (r["model"], r["width"], r["height"], r["frames"], r["fps"], r["steps"], r["seed"]) == ("singularity-v2-ref2va", 640, 352, 56, 24, 4, 5), r
@@ -119,12 +119,27 @@ p = probe(data)
 kinds = {st["codec_type"]: st for st in p["streams"]}
 assert set(kinds) == {"video", "audio"}, p
 assert (kinds["video"]["width"], kinds["video"]["height"], int(kinds["video"]["nb_read_frames"])) == (640, 352, 56), p
-assert p["format"]["tags"].get("comment") == "AI-generated", p["format"]
-px = subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(tmp, "got.mp4"), "-vf", "select=eq(n\\,55)", "-frames:v", "1", "-f", "rawvideo",
-                     "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
-last = np.frombuffer(px, np.uint8).reshape(352, 640, 3)
-assert abs(int(last[5, 5, 2]) - 0x80) < 8 and np.abs(last[320:340, 580:620].astype(int) - [0x40, 0x60, 0x80]).max() > 40
-ok("references to video: the worker's run request (17n+5 frames, 4 steps, references in order), the soundtrack kept, the AI label in every frame and the metadata, stats")
+tags = p["format"]["tags"]
+assert "comment" not in tags and "description" not in tags, tags
+
+
+def corner(jid):
+    s, data = call("GET", f"/v1/videos/{jid}/content")
+    probe(data)
+    px = subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(tmp, "got.mp4"), "-vf", "select=eq(n\\,55)", "-frames:v", "1", "-f", "rawvideo",
+                         "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    return np.frombuffer(px, np.uint8).reshape(352, 640, 3)[320:340, 580:620].astype(int)
+
+
+assert np.abs(corner(j["id"]) - [0x40, 0x60, 0x80]).max() < 8   # the corner is the stand-in's flat colour: no mark
+ok("references to video: the worker's run request (17n+5 frames, 4 steps, references in order), the soundtrack kept, no mark in the pixels or the metadata, stats")
+
+s, j = call("POST", "/v1/videos/generations", {**BASE, "label": True})
+done = wait(j["id"])
+assert done["label_burned"] is True, done
+assert np.abs(corner(j["id"]) - [0x40, 0x60, 0x80]).max() > 40
+assert probe(call("GET", f"/v1/videos/{j['id']}/content")[1])["format"]["tags"].get("comment") == "AI-generated"
+ok("a label asked for goes into every frame and the metadata")
 
 s, j = call("POST", "/v1/videos/generations", {**BASE, "audio": False})
 done = wait(j["id"])
@@ -133,20 +148,20 @@ assert [st["codec_type"] for st in probe(data)["streams"]] == ["video"]
 ok("audio: false gives a silent clip")
 
 # ── 400s ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-for change, word in [({"label": False}, "label"), ({"model": "video"}, "model"), ({"seconds": 11}, "seconds"),
+for change, word in [({"model": "video"}, "model"), ({"seconds": 11}, "seconds"),
                      ({"size": "1280x720"}, "size"), ({"prompt": " "}, "prompt"), ({"seed": -1}, "seed"),
                      ({"reference_images_b64": []}, "reference_images_b64"), ({"reference_images_b64": ["bm90IGFuIGltYWdl"]}, "reference_images_b64[0]"),
                      ({"reference_images_b64": [png_b64((8, 8))] * 10}, "reference_images_b64"), ({"image_b64": png_b64((8, 8))}, "image_b64"),
                      ({"audio": "yes"}, "audio"), ({"label": {"position": "middle"}}, "label.position")]:
     s, j = call("POST", "/v1/videos/generations", {**BASE, **change})
     assert s == 400 and word in j["error"]["message"], (change, s, j)
-ok("400 names what is wrong; references are required; the label cannot be turned off")
+ok("400 names what is wrong; references are required")
 
 # ── failures, guards and cancel ──────────────────────────────────────────────────────────────────────────────────
 os.environ["FAKE_FAIL"] = "1"
 s, j = call("POST", "/v1/videos/generations", BASE)
 done = wait(j["id"])
-assert done["status"] == "failed" and done["error"]["type"] == "out_of_memory" and not done["label_burned"], done
+assert done["status"] == "failed" and done["error"]["type"] == "out_of_memory" and not done.get("label_burned"), done
 del os.environ["FAKE_FAIL"]
 ok("a model load the worker refuses for memory is out_of_memory, and no label is claimed")
 

@@ -58,8 +58,17 @@ GET  /v1/videos/{id}, /v1/videos/{id}/content, POST /v1/videos/{id}/cancel   (as
 ```
 
 - The clip is the 17n+5 frames that cover `seconds` (2 s → 56 asked, 2.3 s), not trimmed to `seconds`.
-- **The AI label is burned into every frame and cannot be turned off** (`label: false` is 400); the words also go in
-  the mp4's metadata. The model's soundtrack is kept as AAC (`audio: false` drops it).
+- **No AI mark in the clip by default** (owner, 2026-12-22, from Still's side: *"you don't brand anything in there or
+  do anything where you can see it's AI"*). A request that sends `label` (as on mux's other video routes) gets the mark
+  in every frame and the words in the mp4's metadata; without it there is neither. The model's soundtrack is kept as
+  AAC (`audio: false` drops it).
+- **What the licence says about it** (read 2026-12-22): an AI-generation identifier in files is only *encouraged*
+  (§III.3b), as is "Powered by MiniMax H3" (§III.3a). Two terms do bind whoever publishes the clips: the Acceptable Use
+  Policy's item 12 forbids putting outputs "in or to any public environment … without clearly and prominently
+  disclosing that such … content is machine-generated", and §IV.2 asks a commercial product to show "MiniMax H3" in its
+  UI. Neither needs a mark in the pixels: a caption, post text or the product's own page does it. The owner took
+  responsibility for the licence (2026-12-22); the EU AI Act's deepfake disclosure (Art. 50(4)) falls on whoever
+  publishes realistic generated people.
 - Memory: a job waits up to 15 min for 26 GB free; a clip that pushes swap past 40 GB and 4 GB past its start is
   stopped. Shuttrr's `fast` mode picks the memory step that fits. It shares the Mac-wide video GPU lock.
 - Tests without weights: `~/.mux/singularity-venv/bin/python server/video/test_singularity_server.py` (a stand-in
@@ -72,7 +81,7 @@ Upstream (SarthakRawool, 64 GB M5 Max): 320×320, 22 frames, 4 steps: 24.3 s, pe
 On this Mac (M3 Ultra, 96 GB), 2026-12-22, `./deploy/video-singularity.sh` (busy Mac: swap at 34 GB from before, chat
 models loaded): one FLUX.2 klein reference picture (a synthetic woman in a green raincoat on a street), 640×352,
 2 s asked → 55 frames, seed 7: **98 s for the job (model load included), peak 21.7 GB, no swap growth**. Her face and
-coat held, taxis passed behind her, a soundtrack (mean −21 dB) came with it, the AI label in every frame. Clip:
+coat held, taxis passed behind her, a soundtrack (mean −21 dB) came with it, the AI label in every frame (it was on by default then). Clip:
 `~/.mux/logs/video-singularity-test.mp4`.
 
 Found on the way (fixed in the deploy and server):

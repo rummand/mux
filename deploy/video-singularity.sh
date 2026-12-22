@@ -4,7 +4,7 @@
 # route `video-singularity`. A clip with its own soundtrack of what 1–9 reference pictures show, doing what the prompt
 # says. What it is, its licence and what was measured: docs/video-singularity.md.
 # server/video/singularity_server.py on 127.0.0.1:8331 (launchd com.mux.video-singularity) runs one Shuttrr worker per
-# job and burns the AI label into every frame (it cannot be turned off).
+# job; no AI mark in the clip unless a request asks for one (`label`).
 # Opt-in only (caps.optIn): no tenant reaches it unless its `allowed` names it ("+video-singularity"); this script opens
 # it to nobody here; --railway opens it to Thread on Railway.
 #   ./deploy/video-singularity.sh                  install what is missing (pinned), fetch the weights (pinned, ~54 GB
@@ -119,10 +119,10 @@ for i in $(seq 1 30); do curl -sf -o /dev/null "http://127.0.0.1:$PORT/health" &
 curl -sf -o /dev/null "http://127.0.0.1:$PORT/health" || { echo "✗ the video-singularity server is not up: see $MUX_HOME/logs/video-singularity.log"; exit 1; }
 
 echo "→ model $MODEL_ID (opt-in) and route $ROUTE in mux on this Mac"
-NOTES="MiniMax H3 Singularity V2 Ref2VA (WAS's pruned fine-tune of MiniMax H3; SarthakRawool's MLX int8 build; MiniMax H3 Community License: keep LICENSE/NOTICE, outputs may not train other models, show MiniMax H3 in commercial products) via Shuttrr (MIT) in MLX: a clip with its own soundtrack from 1-9 reference pictures and a prompt, 4 steps, 24 fps, up to 864x480, 1-10 s. One Shuttrr worker per job (com.mux.video-singularity, :$PORT), nothing held between jobs. The AI label is always burned in. Opt-in: a tenant needs +$ROUTE. docs/video-singularity.md"
+NOTES="MiniMax H3 Singularity V2 Ref2VA (WAS's pruned fine-tune of MiniMax H3; SarthakRawool's MLX int8 build; MiniMax H3 Community License: keep LICENSE/NOTICE, outputs may not train other models, show MiniMax H3 in commercial products) via Shuttrr (MIT) in MLX: a clip with its own soundtrack from 1-9 reference pictures and a prompt, 4 steps, 24 fps, up to 864x480, 1-10 s. One Shuttrr worker per job (com.mux.video-singularity, :$PORT), nothing held between jobs. No AI mark unless a request asks (label). Opt-in: a tenant needs +$ROUTE. docs/video-singularity.md"
 MODEL=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"MiniMax H3 Singularity V2 (video-singularity; opt-in)",kind:"video",backend:"external",base_url:"http://127.0.0.1:"+process.argv[2]+"/v1",upstream_model:process.argv[1],size_bytes:30000000000,caps:{quality:8,speed:3,optIn:true},notes:process.argv[3]}))' "$MODEL_ID" "$PORT" "$NOTES")
 api POST /models "$MODEL" >/dev/null 2>&1 || api PATCH "/models/$MODEL_ID" "$MODEL" >/dev/null
-api PUT "/routes/$ROUTE" '{"kind":"video","strategy":"priority","candidates":["'$MODEL_ID'"],"description":"Reference video with sound (MiniMax H3 Singularity V2 in MLX): 1-9 reference pictures and a prompt, up to 864x480, 1-10 s; the AI label burned in. Opt-in: only for tenants whose allowed list names it (+video-singularity). docs/video-singularity.md"}' >/dev/null
+api PUT "/routes/$ROUTE" '{"kind":"video","strategy":"priority","candidates":["'$MODEL_ID'"],"description":"Reference video with sound (MiniMax H3 Singularity V2 in MLX): 1-9 reference pictures and a prompt, up to 864x480, 1-10 s; no AI mark unless asked (label). Opt-in: only for tenants whose allowed list names it (+video-singularity). docs/video-singularity.md"}' >/dev/null
 api GET /models | js 'const m=j.find(m=>m.id==="'$MODEL_ID'");if(!m||!m.caps||m.caps.optIn!==true)throw new Error("'$MODEL_ID' is not opt-in here");console.log("  "+m.id+": opt-in, route '$ROUTE'")'
 
 if [ -n "$RAILWAY" ]; then
@@ -136,7 +136,7 @@ if [ -n "$RAILWAY" ]; then
   T=$(api GET /tenants | js 'const t=j.find(t=>t.id==="gateway-railway");if(!t)throw new Error("no tenant gateway-railway here");if(!t.allowed.includes("+'$MODEL_ID'"))console.log(JSON.stringify({allowed:[...t.allowed,"+'$MODEL_ID'"]}))')
   if [ -n "$T" ]; then api PUT /tenants/gateway-railway "$T" >/dev/null; echo "  this Mac: gateway-railway may use $MODEL_ID"; fi
   i=0; until gw GET /models | js 'process.exit(j.some(m=>m.id==="mac-studio/'$MODEL_ID'"&&m.enabled&&m.caps&&m.caps.optIn===true)?0:1)' 2>/dev/null; do i=$((i + 5)); [ $i -lt 180 ] || { echo "✗ the gateway has not synced mac-studio/$MODEL_ID (with optIn) yet: run again in a minute"; exit 1; }; sleep 5; done
-  gw PUT "/routes/$ROUTE" '{"kind":"video","strategy":"priority","candidates":["mac-studio/'$MODEL_ID'"],"description":"Reference video with sound (MiniMax H3 Singularity V2 on the Mac): 1-9 reference pictures and a prompt, up to 864x480, 1-10 s; the AI label burned in. Opt-in (+video-singularity). docs/video-singularity.md"}' >/dev/null
+  gw PUT "/routes/$ROUTE" '{"kind":"video","strategy":"priority","candidates":["mac-studio/'$MODEL_ID'"],"description":"Reference video with sound (MiniMax H3 Singularity V2 on the Mac): 1-9 reference pictures and a prompt, up to 864x480, 1-10 s; no AI mark unless asked (label). Opt-in (+video-singularity). docs/video-singularity.md"}' >/dev/null
   T=$(gw GET /tenants | js 'const t=j.find(t=>t.id==="thread");if(!t)throw new Error("no tenant thread on Railway");if(!t.allowed.includes("+'$ROUTE'"))console.log(JSON.stringify({allowed:[...t.allowed,"+'$ROUTE'"]}))')
   if [ -n "$T" ]; then gw PUT /tenants/thread "$T" >/dev/null; fi
   echo "  ✓ Railway mux: route $ROUTE; thread: +$ROUTE"
@@ -160,7 +160,7 @@ ID=$(curl -sf -H "content-type: application/json" --data-binary "@$BODY" "http:/
 rm -f "$BODY"
 T0=$(date +%s)
 while :; do
-  S=$(curl -sf "http://127.0.0.1:$PORT/v1/videos/$ID" | js 'console.log(j.status+" "+Math.round(j.progress*100)+"%"+(j.error?" "+j.error.message:"")+(j.stats?" "+j.stats.seconds+" s, peak "+j.stats.peak_gb+" GB":"")+(j.label_burned?" (label burned)":""))')
+  S=$(curl -sf "http://127.0.0.1:$PORT/v1/videos/$ID" | js 'console.log(j.status+" "+Math.round(j.progress*100)+"%"+(j.error?" "+j.error.message:"")+(j.stats?" "+j.stats.seconds+" s, peak "+j.stats.peak_gb+" GB":"")+(j.label_burned?" (label burned)":" (no mark)"))')
   case "$S" in
     succeeded*) echo "  $S"; break ;;
     failed*|cancelled*) echo "✗ test clip: $S (see $MUX_HOME/logs/video-singularity.log)"; exit 1 ;;

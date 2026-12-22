@@ -11,8 +11,8 @@ label and the mp4 writer are video_server.py's; this file is only the model. Eac
 (`python -m shutter.worker`, JSON lines on stdin/stdout, docs/WORKER_PROTOCOL.md in Shuttrr) as a child process: the
 weights load for the job and every byte goes back to macOS when it ends, a cancel is a kill, a crash fails one job.
 
-**The AI label is burned into every frame of every clip and cannot be turned off** (`label: false` is 400). The words
-also go into the mp4's metadata. The model's soundtrack is kept (AAC) unless the request says `audio: false`.
+No mark by default (owner, 2026-12-22: nothing in the clip that shows it is AI): a clip carries the AI label, in every
+frame and the mp4's metadata, only when the request asks for one (`label`), as on mux's other video routes. The model's soundtrack is kept (AAC) unless the request says `audio: false`.
 
 Runs in ~/.mux/singularity-venv (deploy/video-singularity.sh) on 127.0.0.1:8331 (launchd com.mux.video-singularity).
 
@@ -82,13 +82,6 @@ def footprint_gb(pid):
 
 # ── Requests ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def read_label(v):
-    """The AI label always goes on: no label asked means the default mark."""
-    if v is False:
-        raise vs.BadInput("label cannot be turned off on video-singularity: every clip carries the AI label")
-    return vs.read_label({} if v is None or v is True else v)
-
-
 def picture(data, what):
     """Bytes → a PNG-able RGB picture (raises BadInput when it is not one)."""
     import io
@@ -133,7 +126,7 @@ def validate(b):
         raise vs.BadInput("audio must be true or false")
     return {"prompt": prompt.strip(), "seconds": seconds, "fps": FPS, "size": size, "seed": seed,
             "frames": frames_for(seconds), "references": pictures, "audio": audio,
-            "label": read_label(b.get("label")), "stats": {}}
+            "label": vs.read_label(b.get("label")), "stats": {}}
 
 
 # ── The model: one Shuttrr worker per job ───────────────────────────────────────────────────────────────────────
