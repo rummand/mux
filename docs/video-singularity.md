@@ -4,8 +4,10 @@ Owner, 2026-12-22, with a screenshot of `WarmBloodAban/Minimax-h3_Singularity` a
 `Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors` marked: *"Please install the video model … that is marked
 with red."*
 
-Model `minimax-h3-singularity-v2`, route `video-singularity` (kind `video`), **opt-in**: no tenant reaches it until its
-`allowed` list names `+video-singularity`. Mac only; nothing on Railway.
+Model `minimax-h3-singularity-v2`, route `video-singularity` (kind `video`), **opt-in**: a tenant reaches it only when its
+`allowed` list names `+video-singularity`. Opened to **Thread on Railway** (owner, 2026-12-22: *"Yes go"*;
+`./deploy/video-singularity.sh --railway`): Railway's route points at `mac-studio/minimax-h3-singularity-v2`, and this
+Mac's `gateway-railway` tenant names the model.
 
 ## What it is
 
@@ -78,3 +80,6 @@ Found on the way (fixed in the deploy and server):
   pinned below 1.0 (1.0 dropped `Tokenizer.encode`, which Shuttrr calls).
 - Shuttrr's face-fix pass (on by default on big Macs) indexes the 8-step schedule and fails on this 4-step model, after
   denoising; mux sends `face_fix: "off"`.
+
+Through Railway with Thread's key, 2026-12-22: 2 s at 640×352 from the same reference, **103 s** queued to done,
+video + soundtrack, `label_burned: true`.

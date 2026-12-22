@@ -6,12 +6,15 @@
 # server/video/singularity_server.py on 127.0.0.1:8331 (launchd com.mux.video-singularity) runs one Shuttrr worker per
 # job and burns the AI label into every frame (it cannot be turned off).
 # Opt-in only (caps.optIn): no tenant reaches it unless its `allowed` names it ("+video-singularity"); this script opens
-# it to nobody, and nothing here touches Railway.
+# it to nobody here; --railway opens it to Thread on Railway.
 #   ./deploy/video-singularity.sh                  install what is missing (pinned), fetch the weights (pinned, ~54 GB
 #                                                  once), (re)load the agent, register model and route, then a 2 s test
 #                                                  clip from a reference picture mux's image server draws
 #   ./deploy/video-singularity.sh --ref face.png   the test clip from this picture instead
 #   ./deploy/video-singularity.sh --no-test        the same without the test clip (the Mac's memory is left alone)
+#   ./deploy/video-singularity.sh --railway        also on Railway's mux: route video-singularity → mac-studio/<model>,
+#                                                  named for tenant thread (owner, 2026-12-22: "Yes go"); this Mac lets
+#                                                  gateway-railway use the opt-in model
 # Keys and tokens are never printed.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,9 +35,11 @@ WEIGHTS_REV=ace213d31be0a4e31f9d2539c83e979f3b37aad1
 WEIGHTS="$MUX_HOME/models/minimax-h3-singularity-v2-ref2va-mlx-8bit"
 TEST=1
 REF=
+RAILWAY=
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-test) TEST= ;;
+    --railway) RAILWAY=1 ;;
     --ref) REF="$2"; shift ;;
     *) echo "unknown flag $1"; exit 2 ;;
   esac
@@ -119,6 +124,23 @@ MODEL=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"Mi
 api POST /models "$MODEL" >/dev/null 2>&1 || api PATCH "/models/$MODEL_ID" "$MODEL" >/dev/null
 api PUT "/routes/$ROUTE" '{"kind":"video","strategy":"priority","candidates":["'$MODEL_ID'"],"description":"Reference video with sound (MiniMax H3 Singularity V2 in MLX): 1-9 reference pictures and a prompt, up to 864x480, 1-10 s; the AI label burned in. Opt-in: only for tenants whose allowed list names it (+video-singularity). docs/video-singularity.md"}' >/dev/null
 api GET /models | js 'const m=j.find(m=>m.id==="'$MODEL_ID'");if(!m||!m.caps||m.caps.optIn!==true)throw new Error("'$MODEL_ID' is not opt-in here");console.log("  "+m.id+": opt-in, route '$ROUTE'")'
+
+if [ -n "$RAILWAY" ]; then
+  echo "→ Railway mux: route $ROUTE → mac-studio/$MODEL_ID, named for thread"
+  . "$MUX_HOME/railway.env"
+  GW="${MUX_GATEWAY_URL:-https://mux-production-0b55.up.railway.app}"
+  gw() { curl -sf -X "$1" -H "Authorization: Bearer $MUX_GATEWAY_ADMIN_TOKEN" -H "content-type: application/json" ${3:+-d "$3"} "$GW/api/admin$2"; }
+  curl -sf "$GW/health" | js 'process.exit((j.features||[]).includes("opt-in")?0:1)' \
+    || { echo "✗ Railway's mux has no opt-in models: deploy main there first"; exit 1; }
+  # Railway reaches this Mac as tenant gateway-railway, which must name the opt-in model too (as for Chroma, Ideogram)
+  T=$(api GET /tenants | js 'const t=j.find(t=>t.id==="gateway-railway");if(!t)throw new Error("no tenant gateway-railway here");if(!t.allowed.includes("+'$MODEL_ID'"))console.log(JSON.stringify({allowed:[...t.allowed,"+'$MODEL_ID'"]}))')
+  if [ -n "$T" ]; then api PUT /tenants/gateway-railway "$T" >/dev/null; echo "  this Mac: gateway-railway may use $MODEL_ID"; fi
+  i=0; until gw GET /models | js 'process.exit(j.some(m=>m.id==="mac-studio/'$MODEL_ID'"&&m.enabled&&m.caps&&m.caps.optIn===true)?0:1)' 2>/dev/null; do i=$((i + 5)); [ $i -lt 180 ] || { echo "✗ the gateway has not synced mac-studio/$MODEL_ID (with optIn) yet: run again in a minute"; exit 1; }; sleep 5; done
+  gw PUT "/routes/$ROUTE" '{"kind":"video","strategy":"priority","candidates":["mac-studio/'$MODEL_ID'"],"description":"Reference video with sound (MiniMax H3 Singularity V2 on the Mac): 1-9 reference pictures and a prompt, up to 864x480, 1-10 s; the AI label burned in. Opt-in (+video-singularity). docs/video-singularity.md"}' >/dev/null
+  T=$(gw GET /tenants | js 'const t=j.find(t=>t.id==="thread");if(!t)throw new Error("no tenant thread on Railway");if(!t.allowed.includes("+'$ROUTE'"))console.log(JSON.stringify({allowed:[...t.allowed,"+'$ROUTE'"]}))')
+  if [ -n "$T" ]; then gw PUT /tenants/thread "$T" >/dev/null; fi
+  echo "  ✓ Railway mux: route $ROUTE; thread: +$ROUTE"
+fi
 
 [ -n "$TEST" ] || { echo "✓ video-singularity: $MODEL_ID on :$PORT (no test clip)"; exit 0; }
 if [ -z "$REF" ]; then
