@@ -9,7 +9,7 @@ owner runs `./deploy/loras.sh` for the first real image and clip.
 
 - Files: `~/.mux/loras/<family>/<id>.safetensors`; rows in mux's database (`loras`, `server/src/loras.ts`).
 - **Safetensors only, header only.** mux reads the 8-byte length and the JSON header (≤ 100 MB, every tensor's dtype,
-  shape and offsets checked against the file) and nothing else: no pickle, no code, nothing executed. At most **2 GB**.
+  shape and offsets checked against the file) and nothing else: no pickle, no code, nothing executed. At most **2.5 GB** (raised from 2 GB on 2026-12-23 for Lightricks' 2.2 GB jib and static LoRAs).
   The **SHA-256** is computed while the file is written, stored, and checked again before a request uses the file (once
   per size and mtime: a file changed on disk is hashed again and refused, `lora_corrupt`).
 - Sources: **huggingface.co** and **civitai.com**, https only, or an upload. Downloads redirect to the sites' own storage,
@@ -63,7 +63,8 @@ DELETE /v1/loras/{id}       → 204 (the tenant that added it; a shared one: 403
 /api/admin/loras            GET, POST (also `id`, `sha256` to pin, `tenants`), PATCH /{id} {owner_tenant, tenants, name,
                             licence, credit, kind, default_scale, trigger_words}, DELETE /{id}
 Lora = {id, name, family, routes, kind, licence, credit, source_url, revision?, trigger_words, default_scale, size_bytes,
-        sha256, owner_tenant, added_at, status, error?}
+        sha256, owner_tenant, added_at, status, error?, notes}
+POST /api/admin/loras/builtins → 202 {data: [{id, status}]}  fetch the built-in camera LoRAs that are missing
 ```
 
 On a request — `/v1/images/generations` (JSON), `/v1/images/edits` (a multipart field `loras` holding the JSON) and
@@ -78,6 +79,7 @@ On a request — `/v1/images/generations` (JSON), `/v1/images/edits` (a multipar
 - Other errors: `not_safetensors`, `too_large`, `family_unsupported`, `likeness`, `refused_content`, `adult`,
   `source_refused` (a host or a redirect outside the two sites), `fetch_failed`, `sha256_mismatch`, `lora_corrupt`,
   `lora_in_use` (a delete while a request holds it).
+- Every Lora also carries `notes` (the camera built-ins: trained for LTX-2 19B, a trial on LTX-2.3).
 
 ### Through Railway
 
@@ -109,28 +111,36 @@ once**: `hq_server.py` puts the IC-LoRA first (ltx-2-mlx reads the reference dow
 a camera LoRA has none) and the LoRAs after it; without control, `generate --distilled … --lora <file> <scale>`.
 Untested on the Mac: the time and memory a LoRA adds (each one is ~0.3 GB at rank 32 and streamed with the blocks).
 
-### The camera LoRAs: none for LTX-2.3 yet
+### The camera LoRAs: Lightricks' LTX-2 19B ones, a trial on LTX-2.3
 
 Looked for on Hugging Face on 2026-12-23 (`author=Lightricks`): Lightricks' **LTX-2.3** LoRAs are IC-LoRAs (Union-Control,
 Motion-Track, In/Outpainting, …) and Cinemagraph / Foley — **no camera-control LoRA**. Its camera LoRAs are for
-**LTX-2 19B**, so, as the contract says, no `ltx-camera-*` id is registered and Thread falls back to the prompt. They
-are listed here for the owner's choice:
+**LTX-2 19B**. The owner said on 2026-12-23 *"Yes try the LTX-2 camera LoRAs"*: all seven are built in under the
+contract's ids, **as a trial**. Their tensors have the same names and shapes as LTX-2.3's (48 blocks, 4096 wide, read
+from their headers), so ltx-2-mlx loads them; how well the moves come through on 2.3 is what `deploy/loras.sh`'s clips
+are for. Each one's `notes` says so; `kind: camera`, `family: ltx2`, `routes: ["video-hq"]`, shared with every tenant
+allowed `+video-hq`. The list is `BUILTIN_LORAS` in `server/src/loras.ts`; `POST /api/admin/loras/builtins` fetches the
+missing ones, each pinned to its commit and refused unless its SHA-256 is the one below.
 
-| Move | Repo @ revision | File, size | SHA-256 |
+| id | Repo (`Lightricks/…`) @ revision | Size | SHA-256 |
 |---|---|---|---|
-| dolly in | `Lightricks/LTX-2-19b-LoRA-Camera-Control-Dolly-In` @ `da9310669a50` | `ltx-2-19b-lora-camera-control-dolly-in.safetensors`, 327 MB | `0da937d5…51f237` |
-| dolly out | `…-Dolly-Out` @ `5e5fba47ca3c` | 327 MB | `554c30e6…8d644d` |
-| dolly left | `…-Dolly-Left` @ `9259da7cb828` | 327 MB | `fdd28ee1…d1f5f6` |
-| dolly right | `…-Dolly-Right` @ `4494707e3b7f` | 327 MB | `ee1a3a34…aa5dd` |
-| jib up | `…-Jib-Up` @ `e3d0e1565a6c` | 2.2 GB | `c4e8bd62…dce77f` |
-| jib down | `…-Jib-Down` @ `65341c5c5e37` | 2.2 GB | `5a2f72b2…bee3` |
-| static | `…-Static` @ `502972f4be62` | 2.2 GB | `6b79aad7…0d2e0d` |
+| `ltx-camera-dolly-in` | `LTX-2-19b-LoRA-Camera-Control-Dolly-In` @ `da9310669a50dd6224149eab903e0ce586936fc4` | 327 MB | `0da937d528ea619c95859ad0c5cab012c7213fe058b7cb289e2a513ec351f237` |
+| `ltx-camera-dolly-out` | `…-Dolly-Out` @ `5e5fba47ca3c7aa7e8058490cfdbe3b67a115049` | 327 MB | `554c30e64fa57b6c98e059f1b3ccabc50ad85195aab0911aed317b714f8d644d` |
+| `ltx-camera-dolly-left` | `…-Dolly-Left` @ `9259da7cb8283cf416eb8f79df55a434b0f9618b` | 327 MB | `fdd28ee1a53e5413d74b90064c7ec0fe98b78457b5da06c0c9c4ea5810d1f5f6` |
+| `ltx-camera-dolly-right` | `…-Dolly-Right` @ `4494707e3b7f67fc574792b09aeb0a26a372823e` | 327 MB | `ee1a3a34dc21c6b61a4c5775756dd0fab8700e06dd35658c852c0127202aa5dd` |
+| `ltx-camera-jib-up` | `…-Jib-Up` @ `e3d0e1565a6cc8a02424868edc935411013ae5ce` | 2.2 GB | `c4e8bd628238caf20079515ba2bce5770fa1108e6ed8c1d403a3179a68dce77f` |
+| `ltx-camera-jib-down` | `…-Jib-Down` @ `65341c5c5e3722e73a413ddadde71b0202ed785f` | 2.2 GB | `5a2f72b231841f998a46b949271fa0bcec21012d4238a53e7eb4762bc828bee3` |
+| `ltx-camera-static` | `…-Static` @ `502972f4be629c6067a5f520371fa893c8756a56` | 2.2 GB | `6b79aad7ecdd60aef07f39177d1ac225a6608806086af94848436fec432e2d0d` |
 
-Their tensors have the same names and shapes as LTX-2.3's (48 blocks, 4096 wide), so ltx-2-mlx would load them, but they
-were trained on another base model and nothing says how they behave on 2.3; jib and static are also over the 2 GB cap.
-Community LTX-2.3 camera LoRAs exist (e.g. `elismasilva/LTX-2.3-LoRa-Camera-Controls`, `Muapi/camera-controls-ltx-2.3`)
-but are not Lightricks'. To add Lightricks' 2.3 ones when they appear: a line each in `deploy/loras.sh`'s `BUILTINS`
-(id, kind, repo, revision, file, SHA-256, licence, credit) and run it; the ids are fixed by the contract.
+Files: `ltx-2-19b-lora-camera-control-<move>.safetensors`; 7.6 GB together in `~/.mux/loras/ltx2/`. Lightricks' card
+advises describing the *destination* of the move in the prompt. Community LTX-2.3 camera LoRAs exist
+(`elismasilva/LTX-2.3-LoRa-Camera-Controls`, `Muapi/camera-controls-ltx-2.3`) but are not Lightricks' and are not used.
+If Lightricks publishes LTX-2.3 camera LoRAs, they replace these under the same ids (change `BUILTIN_LORAS`).
+
+**The check** (`./deploy/loras.sh`): a first frame made like Thread's approved frames (route `image`, a sunlit museum
+hall, 1344×768), then four 2 s clips from it at 768×448, seed 7: no LoRA, dolly-in, jib-up, static. Times and peaks are
+printed; the clips go to `~/.mux/logs/loras-camera/` with `none-vs-dolly-in.mp4` (side by side) and `grid.mp4`
+(none | dolly-in / jib-up | static) for the owner to judge.
 
 ## Licences and credit
 
@@ -141,8 +151,10 @@ but are not Lightricks'. To add Lightricks' 2.3 ones when they appear: a line ea
   starts charging for output made with a non-commercial LoRA, raise it with the owner first.
 - A LoRA applied to a model is used with the base model's licence as well: FLUX.2 klein 4B (Apache-2.0), FLUX 3 Image
   Klein (FLUX Kommunity License v1.0), LTX-2.3 (LTX-2.x Community License, Attachment A — docs/video-hq.md).
-- **Lightricks' LoRAs** (any built-in camera LoRA): LTX-2 Community License Agreement (the file's own `license` metadata),
-  credit "Lightricks". Attachment A's use rules pass on to tenants.
+- **Lightricks' camera LoRAs** (the seven built-ins): **LTX-2 Community License Agreement** (dated 2026-01-05, in each
+  file's `license` metadata; github.com/Lightricks/LTX-2/blob/main/LICENSE-2): free for entities under USD 10 M annual
+  revenue, Attachment A's use restrictions passed on to tenants (no deepfakes without consent, disclose AI output, …),
+  AI disclosures kept. Credit: Lightricks, with the repo, on every one (`credit`).
 - **The deploy test LoRA**: `Limbicnation/pixel-art-lora` @ `0ac8e5c3400a` (`pytorch_lora_weights.safetensors`, 310 MB,
   SHA-256 `72ac6e652196cd9f450d4d3256d197978d3fa690e22dc21361d3bd4fb4e8250e`), **Apache-2.0**, credit Limbicnation. Added
   for the test tenant only and deleted at the end of `deploy/loras.sh`.
@@ -151,7 +163,7 @@ but are not Lightricks'. To add Lightricks' 2.3 ones when they appear: a line ea
 ## Running it
 
 ```sh
-git pull --ff-only && npm ci && ./deploy/loras.sh   # library, build, restarts when idle, test image (+ clip once a camera LoRA exists)
+git pull --ff-only && npm ci && ./deploy/loras.sh   # library, build, restarts when idle, the seven camera LoRAs, a test image, four camera clips
 ./deploy/loras.sh --no-test
 cd server && node --import tsx --import ./test/setup.ts --test test/loras.test.ts test/loras-gateway.test.ts
 python3 server/images/test_image_loras.py && python3 server/video/test_hq_server.py
@@ -161,4 +173,5 @@ Railway runs the same code (it deploys `main`); it needs no variable (`MUX_LORA_
 
 ## Measured on this Mac
 
-Not yet: the owner's first `./deploy/loras.sh` run prints the image's time and the image server's peak; record them here.
+Not yet: the owner's first `./deploy/loras.sh` run prints the image's time and the image server's peak, and each camera clip's time and peak; record them here, with the
+owner's verdict on each move.

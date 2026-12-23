@@ -254,3 +254,39 @@ test("library, uploads, fetches, tenant isolation, and the loras field on image 
     srv.close();
   }
 });
+
+test("built-ins: Lightricks' seven camera LoRAs under the contract's ids, pinned, hash-checked, marked as a trial; the 2.5 GB cap", async () => {
+  const { BUILTIN_LORAS, MAX_LORA_BYTES, installBuiltins, setLoraFetcher, fetched, download, listLoras, ADMIN_CALLER } = await import("../src/loras.js");
+  assert.equal(MAX_LORA_BYTES, 2.5 * 1024 ** 3);
+  assert.deepEqual(BUILTIN_LORAS.map((b) => b.id), ["dolly-in", "dolly-out", "dolly-left", "dolly-right", "jib-up", "jib-down", "static"].map((m) => `ltx-camera-${m}`));
+  for (const b of BUILTIN_LORAS) {
+    assert.match(b.url, /^https:\/\/huggingface\.co\/Lightricks\/LTX-2-19b-LoRA-Camera-Control-[A-Za-z-]+\/resolve\/[0-9a-f]{40}\/ltx-2-19b-lora-camera-control-[a-z-]+\.safetensors$/);
+    assert.match(b.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(b.size <= MAX_LORA_BYTES, `${b.id} fits under the cap`);
+    assert.match(b.notes, /LTX-2 19B.*trial/);
+    assert.match(b.licence, /LTX-2 Community License/);
+  }
+  // the cap: a 2.2 GB download (jib, static) is let through, 2.6 GB is refused before a byte is written
+  const sized = (bytes: number) => (async () => new Response("x", { headers: { "content-length": String(bytes) } })) as unknown as typeof fetch;
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(`${tmpdir()}/cap-`);
+  setLoraFetcher(sized(2214978664));
+  assert.equal((await download({ site: "huggingface.co", download: "https://huggingface.co/a/b/resolve/c/d.safetensors" }, `${dir}/ok`)).size, 1);
+  setLoraFetcher(sized(2.6 * 1024 ** 3));
+  await assert.rejects(download({ site: "huggingface.co", download: "https://huggingface.co/a/b/resolve/c/d.safetensors" }, `${dir}/big`), (e: { type?: string }) => e.type === "too_large");
+  // a file that is not the pinned one is refused (sha256_mismatch), and nothing lands in the library
+  const wrong = ltx({});
+  setLoraFetcher((async (input: string | URL | Request) => {
+    const u = String(input);
+    if (u.includes("/api/models/")) { const b = BUILTIN_LORAS.find((x) => u.includes(x.url.split("/")[4]))!; return Response.json({ sha: b.revision, tags: ["lora", "camera-motion"], siblings: [{ rfilename: b.url.split("/").pop(), lfs: { sha256: b.sha256 } }] }); }
+    return new Response(wrong);
+  }) as typeof fetch);
+  const started = await installBuiltins();
+  assert.equal(started.length, 7);
+  for (const s of started) await fetched(s.id);
+  const rows = listLoras(ADMIN_CALLER).filter((l) => l.id.startsWith("ltx-camera-"));
+  assert.equal(rows.length, 7);
+  for (const r of rows) { assert.equal(r.status, "failed"); assert.match(r.error ?? "", /sha256_mismatch/); assert.match(r.notes, /trial/); }
+  setLoraFetcher(null);
+});

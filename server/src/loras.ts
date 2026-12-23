@@ -29,7 +29,9 @@ export const LORA_FAMILIES: Record<LoraFamily, { name: string; routes: string[] 
   ltx2: { name: "LTX-2.3", routes: ["video-hq"] },
 };
 const KINDS: LoraKind[] = ["style", "character", "camera", "speed", "other"];
-export const MAX_LORA_BYTES = 2 * 1024 ** 3;
+/** 2.5 GB (owner, 2026-12-23: Lightricks' jib and static camera LoRAs are 2.2 GB). */
+export const MAX_LORA_BYTES = 2.5 * 1024 ** 3;
+const CAP = "2.5 GB";
 export const MAX_LORAS = 3;
 export const MAX_SCALE = 2;
 /** safetensors' own limit on the header (its reference implementation refuses more). */
@@ -42,18 +44,20 @@ db.exec(`CREATE TABLE IF NOT EXISTS loras (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, family TEXT NOT NULL DEFAULT '', routes TEXT NOT NULL DEFAULT '[]',
   kind TEXT NOT NULL DEFAULT 'other', licence TEXT NOT NULL DEFAULT '', credit TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '',
   revision TEXT, trigger_words TEXT NOT NULL DEFAULT '[]', default_scale REAL NOT NULL DEFAULT 1, size_bytes INTEGER NOT NULL DEFAULT 0,
-  sha256 TEXT NOT NULL DEFAULT '', owner TEXT, tenants TEXT, status TEXT NOT NULL DEFAULT 'ready', error TEXT, added_at INTEGER NOT NULL)`);
+  sha256 TEXT NOT NULL DEFAULT '', owner TEXT, tenants TEXT, status TEXT NOT NULL DEFAULT 'ready', error TEXT, added_at INTEGER NOT NULL, notes TEXT NOT NULL DEFAULT '')`);
 
 export interface Lora {
   id: string; name: string; family: LoraFamily; routes: string[]; kind: LoraKind; licence: string; credit: string; source_url: string;
   revision?: string; trigger_words: string[]; default_scale: number; size_bytes: number; sha256: string;
   /** The tenant that added it (as its caller knows it), or null: built-in or shared. */
   owner_tenant: string | null; added_at: number; status: "fetching" | "ready" | "failed"; error?: string;
+  /** What a caller should know: e.g. a built-in trained for another base model and served as a trial. */
+  notes: string;
 }
 interface Row {
   id: string; name: string; family: string; routes: string; kind: string; licence: string; credit: string; source_url: string; revision: string | null;
   trigger_words: string; default_scale: number; size_bytes: number; sha256: string; owner: string | null; tenants: string | null;
-  status: Lora["status"]; error: string | null; added_at: number;
+  status: Lora["status"]; error: string | null; added_at: number; notes: string;
 }
 
 /** The caller as the library sees it: the key its LoRAs are kept under, the name it is shown, and its tenant's routes. */
@@ -70,7 +74,7 @@ export const ADMIN_CALLER: LoraCaller = { owner: "", shownAs: "admin", tenant: n
 const toLora = (r: Row, caller: LoraCaller): Lora => ({
   id: r.id, name: r.name, family: r.family as LoraFamily, routes: json(r.routes, []), kind: r.kind as LoraKind, licence: r.licence, credit: r.credit,
   source_url: r.source_url, ...(r.revision ? { revision: r.revision } : {}), trigger_words: json(r.trigger_words, []), default_scale: r.default_scale,
-  size_bytes: r.size_bytes, sha256: r.sha256, added_at: r.added_at, status: r.status, ...(r.error ? { error: r.error } : {}),
+  size_bytes: r.size_bytes, sha256: r.sha256, added_at: r.added_at, notes: r.notes ?? "", status: r.status, ...(r.error ? { error: r.error } : {}),
   owner_tenant: r.owner === null ? null : caller.admin ? r.owner : r.owner === caller.owner ? caller.shownAs : r.owner,
 });
 
@@ -290,7 +294,7 @@ function metadataTexts(m: Record<string, string>): string[] {
 
 // ── Adding one: a fetch or an upload ────────────────────────────────────────────────────────────────────────────
 
-export interface AddFields { name?: string; licence?: string; credit?: string; trigger_words?: string[] | string; default_scale?: number | string; kind?: string; file?: string; revision?: string; sha256?: string; id?: string; tenants?: string[] }
+export interface AddFields { name?: string; licence?: string; credit?: string; trigger_words?: string[] | string; default_scale?: number | string; kind?: string; file?: string; revision?: string; sha256?: string; id?: string; tenants?: string[]; notes?: string }
 
 function checkScale(v: unknown, what = "scale"): number {
   const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
@@ -311,7 +315,7 @@ function idFor(c: LoraCaller, f: AddFields): string {
 /** A file on disk (fetched or uploaded) checked and moved into the library; the row becomes ready. Refusals delete it. */
 function admit(tmp: string, size: number, sha256: string, row: Row, extraTexts: string[], flags: { poi?: boolean; nsfw?: boolean }, expectSha?: string): Row {
   try {
-    if (size > MAX_LORA_BYTES) throw refuse("too_large", `the file is ${(size / 1024 ** 3).toFixed(2)} GB; at most 2 GB`);
+    if (size > MAX_LORA_BYTES) throw refuse("too_large", `the file is ${(size / 1024 ** 3).toFixed(2)} GB; at most ${CAP}`);
     if (expectSha && expectSha.toLowerCase() !== sha256) throw refuse("sha256_mismatch", `the file's SHA-256 is ${sha256}, not the pinned ${expectSha.toLowerCase()}`);
     const h = readHeader(tmp);
     const family = detectFamily(h);
@@ -332,11 +336,11 @@ function admit(tmp: string, size: number, sha256: string, row: Row, extraTexts: 
 }
 
 function insert(r: Row) {
-  db.prepare(`INSERT INTO loras(id, name, family, routes, kind, licence, credit, source_url, revision, trigger_words, default_scale, size_bytes, sha256, owner, tenants, status, error, added_at)
-    VALUES(@id, @name, @family, @routes, @kind, @licence, @credit, @source_url, @revision, @trigger_words, @default_scale, @size_bytes, @sha256, @owner, @tenants, @status, @error, @added_at)
+  db.prepare(`INSERT INTO loras(id, name, family, routes, kind, licence, credit, source_url, revision, trigger_words, default_scale, size_bytes, sha256, owner, tenants, status, error, added_at, notes)
+    VALUES(@id, @name, @family, @routes, @kind, @licence, @credit, @source_url, @revision, @trigger_words, @default_scale, @size_bytes, @sha256, @owner, @tenants, @status, @error, @added_at, @notes)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, family=excluded.family, routes=excluded.routes, kind=excluded.kind, licence=excluded.licence, credit=excluded.credit,
       source_url=excluded.source_url, revision=excluded.revision, trigger_words=excluded.trigger_words, default_scale=excluded.default_scale, size_bytes=excluded.size_bytes,
-      sha256=excluded.sha256, owner=excluded.owner, tenants=excluded.tenants, status=excluded.status, error=excluded.error`).run(r);
+      sha256=excluded.sha256, owner=excluded.owner, tenants=excluded.tenants, status=excluded.status, error=excluded.error, notes=excluded.notes`).run(r);
 }
 
 function baseRow(c: LoraCaller, f: AddFields, source: string): Row {
@@ -345,7 +349,7 @@ function baseRow(c: LoraCaller, f: AddFields, source: string): Row {
   if (rowOf(id) && !c.admin) throw new MuxError(409, "lora_exists", `${id} exists`);
   return {
     id, name: (f.name ?? "").trim().slice(0, 200) || id, family: "", routes: "[]", kind, licence: (f.licence ?? "").slice(0, 2000), credit: (f.credit ?? "").slice(0, 500),
-    source_url: source, revision: f.revision ?? null, trigger_words: JSON.stringify(words(f.trigger_words)),
+    source_url: source, revision: f.revision ?? null, notes: c.admin ? (f.notes ?? "").slice(0, 2000) : "", trigger_words: JSON.stringify(words(f.trigger_words)),
     default_scale: f.default_scale === undefined || f.default_scale === "" ? 1 : checkScale(f.default_scale, "default_scale"), size_bytes: 0, sha256: "",
     owner: c.admin ? null : c.owner, tenants: c.admin && Array.isArray(f.tenants) ? JSON.stringify(f.tenants.map(String)) : null, status: "fetching", error: null, added_at: now(),
   };
@@ -438,7 +442,7 @@ export async function resolveSource(url: string, f: AddFields): Promise<Source> 
   };
 }
 
-/** Stream a download into `dest`, following redirects by hand: https only, each hop on the source's own hosts, ≤ 2 GB. */
+/** Stream a download into `dest`, following redirects by hand: https only, each hop on the source's own hosts, ≤ 2.5 GB. */
 export async function download(src: Pick<Source, "download" | "site">, dest: string): Promise<{ size: number; sha256: string }> {
   let url = src.download;
   for (let hop = 0; hop < 6; hop++) {
@@ -450,13 +454,13 @@ export async function download(src: Pick<Source, "download" | "site">, dest: str
     if (r.status >= 300 && r.status < 400 && r.headers.get("location")) { url = new URL(r.headers.get("location")!, url).toString(); continue; }
     if (!r.ok || !r.body) throw new MuxError(400, "fetch_failed", `${u.hostname} answered ${r.status}`);
     const len = Number(r.headers.get("content-length"));
-    if (Number.isFinite(len) && len > MAX_LORA_BYTES) throw refuse("too_large", `the file is ${(len / 1024 ** 3).toFixed(2)} GB; at most 2 GB`);
+    if (Number.isFinite(len) && len > MAX_LORA_BYTES) throw refuse("too_large", `the file is ${(len / 1024 ** 3).toFixed(2)} GB; at most ${CAP}`);
     return await toFile(r.body as unknown as AsyncIterable<Uint8Array>, dest);
   }
   throw new MuxError(400, "fetch_failed", "too many redirects");
 }
 
-/** Write a stream to a file, counting and hashing it; past 2 GB it stops and the file goes. */
+/** Write a stream to a file, counting and hashing it; past 2.5 GB it stops and the file goes. */
 export async function toFile(body: AsyncIterable<Uint8Array>, dest: string, limit = MAX_LORA_BYTES): Promise<{ size: number; sha256: string }> {
   const hash = createHash("sha256");
   const out = createWriteStream(dest);
@@ -464,7 +468,7 @@ export async function toFile(body: AsyncIterable<Uint8Array>, dest: string, limi
   try {
     for await (const chunk of body) {
       size += chunk.length;
-      if (size > limit) throw refuse("too_large", "the file is over 2 GB");
+      if (size > limit) throw refuse("too_large", `the file is over ${CAP}`);
       hash.update(chunk);
       if (!out.write(chunk)) await new Promise<void>((r) => out.once("drain", () => r()));
     }
@@ -608,4 +612,44 @@ export function loraErrorOf(text: string): { type: string; message: string } | n
     if (typeof e?.type === "string" && e.type.startsWith("lora_")) return { type: e.type, message: String(e.message ?? "") };
   } catch { /* not JSON */ }
   return null;
+}
+
+// ── Built-ins: Lightricks' camera LoRAs for video-hq ─────────────────────────────────────────────────────────────
+
+/**
+ * The built-in camera LoRAs (contract ids). Lightricks has published camera-control LoRAs for LTX-2 19B only; the owner
+ * said on 2026-12-23 "Yes try the LTX-2 camera LoRAs": they run on LTX-2.3 as a trial (same tensor names and shapes,
+ * another base model). Pinned to a commit, checked by SHA-256 (the Hub's LFS hash, read 2026-12-23). docs/loras.md.
+ */
+const LTX2_19B_NOTE = "Trained by Lightricks for LTX-2 19B, not LTX-2.3: served on video-hq (LTX-2.3) as a trial (owner, 2026-12-23). Its tensors fit LTX-2.3; how well the move comes through is being judged. Prompt the destination of the move.";
+const CAMERA: [string, string, string, string, number][] = [
+  ["dolly-in", "Dolly-In", "da9310669a50dd6224149eab903e0ce586936fc4", "0da937d528ea619c95859ad0c5cab012c7213fe058b7cb289e2a513ec351f237", 327309208],
+  ["dolly-out", "Dolly-Out", "5e5fba47ca3c7aa7e8058490cfdbe3b67a115049", "554c30e64fa57b6c98e059f1b3ccabc50ad85195aab0911aed317b714f8d644d", 327309208],
+  ["dolly-left", "Dolly-Left", "9259da7cb8283cf416eb8f79df55a434b0f9618b", "fdd28ee1a53e5413d74b90064c7ec0fe98b78457b5da06c0c9c4ea5810d1f5f6", 327309208],
+  ["dolly-right", "Dolly-Right", "4494707e3b7f67fc574792b09aeb0a26a372823e", "ee1a3a34dc21c6b61a4c5775756dd0fab8700e06dd35658c852c0127202aa5dd", 327309208],
+  ["jib-up", "Jib-Up", "e3d0e1565a6cc8a02424868edc935411013ae5ce", "c4e8bd628238caf20079515ba2bce5770fa1108e6ed8c1d403a3179a68dce77f", 2214978664],
+  ["jib-down", "Jib-Down", "65341c5c5e3722e73a413ddadde71b0202ed785f", "5a2f72b231841f998a46b949271fa0bcec21012d4238a53e7eb4762bc828bee3", 2214978664],
+  ["static", "Static", "502972f4be629c6067a5f520371fa893c8756a56", "6b79aad7ecdd60aef07f39177d1ac225a6608806086af94848436fec432e2d0d", 2214978664],
+];
+export const BUILTIN_LORAS = CAMERA.map(([move, Repo, rev, sha256, size]) => {
+  const repo = `Lightricks/LTX-2-19b-LoRA-Camera-Control-${Repo}`;
+  return {
+    id: `ltx-camera-${move}`, name: `Camera: ${move.replace("-", " ")} (LTX-2 19B, trial on LTX-2.3)`, kind: "camera" as const, size,
+    url: `https://huggingface.co/${repo}/resolve/${rev}/ltx-2-19b-lora-camera-control-${move}.safetensors`, revision: rev, sha256,
+    licence: "LTX-2 Community License Agreement (2026-01-05; github.com/Lightricks/LTX-2/blob/main/LICENSE-2): free under USD 10M annual revenue, Attachment A use restrictions, keep AI disclosures",
+    credit: `Lightricks (huggingface.co/${repo})`, notes: LTX2_19B_NOTE,
+  };
+});
+
+/** Fetch every built-in that is not here at its pinned hash (admin); answers which were started and which are ready. */
+export async function installBuiltins(): Promise<{ id: string; status: string }[]> {
+  const out: { id: string; status: string }[] = [];
+  for (const b of BUILTIN_LORAS) {
+    const r = rowOf(b.id);
+    if (r && r.status === "ready" && r.sha256 === b.sha256 && existsSync(loraPath(r.family, r.id))) { out.push({ id: b.id, status: "ready" }); continue; }
+    if (r?.status === "fetching" && fetching.has(b.id)) { out.push({ id: b.id, status: "fetching" }); continue; }
+    const got = await addFromUrl(ADMIN_CALLER, b.url, { id: b.id, name: b.name, kind: b.kind, sha256: b.sha256, licence: b.licence, credit: b.credit, notes: b.notes, revision: b.revision });
+    out.push({ id: got.id, status: got.status });
+  }
+  return out;
 }

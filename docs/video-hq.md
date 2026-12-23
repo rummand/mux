@@ -95,7 +95,8 @@ POST /v1/videos/{id}/cancel  → {id, status}   (kills the ltx-2-mlx process at 
 - No `negative_prompt` (distilled, no CFG: it is ignored), no `reference_images_b64`, no `camera` (400 for those two).
 - `loras: [{id, scale}]` (2026-12-23, `docs/loras.md`): up to 3 LTX-2.3 LoRAs from mux's library, given to ltx-2-mlx as
   `--lora <file> <scale>` on `generate --distilled`, or after the Union-Control IC-LoRA on `ic-lora` (both at once); the
-  job carries `loras_applied`. Lightricks has no LTX-2.3 camera LoRA yet, so no `ltx-camera-*` is built in.
+  job carries `loras_applied`. Built in: Lightricks' seven LTX-2 19B camera LoRAs (`ltx-camera-dolly-in` …
+  `ltx-camera-static`), a trial on LTX-2.3 (owner, 2026-12-23).
 - Memory: a job starts only with **32 GB free** on macOS (`MUX_HQ_MIN_FREE_GB`); short of it, it **waits up to 15
   minutes** (`MUX_HQ_WAIT_MEM_S`; Wan lets its model go 10 idle minutes after a job), then fails `out_of_memory` in
   words. Swap already used is no reason to wait (macOS keeps pages there long after RAM is free again), but a clip that

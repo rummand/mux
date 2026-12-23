@@ -467,13 +467,14 @@ with `model: "video-hq"`, `seconds` 1–8, `fps` 24, `size` up to `"1344x768"`, 
 off. LTX-2.5 and Layout-To-Render are gated on Hugging Face (the owner's click): the same server takes their pack.
 
 LoRAs (2026-12-23, `docs/loras.md`; phases 1 and 2 of Thread's proposal): a library in `~/.mux/loras/<family>/` —
-safetensors only, the header read and never run, ≤ 2 GB, SHA-256 kept and checked — fed from huggingface.co, civitai.com
+safetensors only, the header read and never run, ≤ 2.5 GB, SHA-256 kept and checked — fed from huggingface.co, civitai.com
 or an upload, with likeness, illegal and adult LoRAs refused. `GET/POST/DELETE /v1/loras` (a tenant's own LoRAs and the
 shared ones on its routes) and `/api/admin/loras`; on Railway they go on to the Mac, uploads streamed. Image generations
 and edits and video jobs take `loras: [{id, scale}]` (≤ 3, scale 0–2): FLUX.2 klein 4B LoRAs on `image`/`image-edit`
 and FLUX 3 Klein's on `image-edit-hq` through mflux 0.24's `lora_paths`, LTX-2.3 LoRAs on `video-hq` through ltx-2-mlx's
 `--lora` (beside the Union-Control IC-LoRA); a LoRA of another family is `lora_family_mismatch`, and answers carry
-`loras_applied`. `./deploy/loras.sh` sets it up on the Mac.
+`loras_applied`. Built in: Lightricks' seven camera LoRAs (`ltx-camera-*`, made for LTX-2 19B, a trial on LTX-2.3).
+`./deploy/loras.sh` sets it up on the Mac and makes camera clips side by side to judge.
 
 Measure (2026-11-17, `docs/measure.md`; Thread's Reference Build, stage 2): `./deploy/measure.sh` installs PyTorch,
 Apple's **Depth Pro** and Meta's **MapAnything** in `~/.mux/measure-venv`, fetches the weights at pinned revisions

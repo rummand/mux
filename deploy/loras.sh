@@ -1,9 +1,10 @@
 #!/bin/sh
 # LoRAs on this Mac (docs/loras.md): the library in ~/.mux/loras, the built-in camera LoRAs for video-hq, mux and the
-# image and video-hq servers restarted on the new code, then one image with a test LoRA and one 2 s video-hq clip with
-# ltx-camera-dolly-in, with their times and peak memory.
+# image and video-hq servers restarted on the new code, Lightricks' seven camera LoRAs (LTX-2 19B, a trial on LTX-2.3),
+# then one image with a test LoRA, and four 2 s video-hq clips from one first frame (none, dolly-in, jib-up, static) with
+# their times and peak memory, side by side in ~/.mux/logs/loras-camera/ for the owner to judge.
 #   ./deploy/loras.sh            all of it
-#   ./deploy/loras.sh --no-test  without the image and the clip
+#   ./deploy/loras.sh --no-test  without the test image and the camera clips (the LoRAs are still fetched)
 # Run it from a tree on main that has the LoRA code (git pull --ff-only first). Nothing is restarted while it works:
 # each server is restarted only once it says it has no job. Keys and tokens are never printed.
 set -eu
@@ -19,13 +20,6 @@ api() { curl -sf -X "$1" -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content
 js() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);$1})"; }
 U="gui/$(id -u)"
 
-# Built-in LoRAs: id | kind | Hugging Face repo | pinned revision | file | SHA-256 | licence | credit.
-# Lightricks has published no camera-control LoRA for LTX-2.3 (checked on Hugging Face 2026-12-23: its seven camera
-# LoRAs — dolly in/out/left/right, jib up/down, static — are for LTX-2 19B, `Lightricks/LTX-2-19b-LoRA-Camera-Control-*`).
-# So, as agreed, no camera id is registered and Thread falls back to the prompt. When Lightricks publishes LTX-2.3 ones,
-# add a line per move here (ids ltx-camera-dolly-in, -dolly-out, -dolly-left, -dolly-right, -jib-up, -jib-down, -static)
-# and run this again. docs/loras.md lists the 19B ones with their pins and why they are not used.
-BUILTINS=""
 
 echo "→ the library: $LIB/{flux2,flux3,ltx2}"
 mkdir -p "$LIB/flux2" "$LIB/flux3" "$LIB/ltx2" "$LIB/tmp"
@@ -49,22 +43,16 @@ for svc in com.mux.images com.mux.video-hq; do
 done
 sleep 5
 
-echo "→ built-in LoRAs (pinned, SHA-256 checked by mux as they land)"
-if [ -z "$BUILTINS" ]; then
-  echo "  none: Lightricks has no LTX-2.3 camera LoRA yet (docs/loras.md); Thread falls back to the prompt for camera moves"
-fi
-echo "$BUILTINS" | while IFS='|' read -r id kind repo rev file sha licence credit; do
-  [ -n "$id" ] || continue
-  body=$(node -e 'const [id,kind,repo,rev,file,sha,licence,credit]=process.argv.slice(1);console.log(JSON.stringify({id,kind,url:`https://huggingface.co/${repo}/resolve/${rev}/${file}`,sha256:sha,licence,credit,name:id}))' "$id" "$kind" "$repo" "$rev" "$file" "$sha" "$licence" "$credit")
-  have=$(api GET /loras | js "const l=j.data.find(x=>x.id==='$id');console.log(l&&l.status==='ready'&&l.sha256==='$sha'?'yes':'no')")
-  [ "$have" = yes ] && { echo "  $id: already here"; continue; }
-  api POST /loras "$body" >/dev/null || { echo "✗ $id: mux refused it"; exit 1; }
-  for i in $(seq 1 360); do
-    st=$(api GET /loras | js "const l=j.data.find(x=>x.id==='$id');console.log(l?l.status+(l.error?' '+l.error:''):'gone')")
-    case "$st" in ready*) echo "  $id: ready"; break ;; fetching*) sleep 5 ;; *) echo "✗ $id: $st"; exit 1 ;; esac
-  done
+echo "→ built-in camera LoRAs: Lightricks' seven LTX-2 19B camera LoRAs, a trial on LTX-2.3 (owner, 2026-12-23)"
+echo "  pinned to a commit, SHA-256 checked by mux as they land (4 × 0.3 GB, 3 × 2.2 GB; LTX-2 Community License, credit Lightricks)"
+api POST /loras/builtins >/dev/null || { echo "✗ mux refused the built-ins"; exit 1; }
+for i in $(seq 1 720); do
+  st=$(api GET /loras | js 'const c=j.data.filter(l=>l.id.startsWith("ltx-camera-"));const f=c.filter(l=>l.status==="failed");if(f.length){console.log("failed "+f.map(l=>l.id+": "+l.error).join("; "));return}console.log(c.length===7&&c.every(l=>l.status==="ready")?"ready":"fetching "+c.filter(l=>l.status==="ready").length+"/7")')
+  case "$st" in ready) echo "  all seven ready"; break ;; failed*) echo "✗ $st"; exit 1 ;; *) [ $((i % 12)) = 1 ] && echo "  $st"; sleep 5 ;; esac
 done
+[ "$st" = ready ] || { echo "✗ the camera LoRAs did not arrive in an hour"; exit 1; }
 
+[ -z "$TEST" ] || command -v ffmpeg >/dev/null || { echo "ffmpeg is needed for the side-by-side clips (brew install ffmpeg)"; exit 1; }
 [ -n "$TEST" ] || { echo "✓ LoRAs: library in $LIB, mux and the model servers on the new code (no test)"; exit 0; }
 
 echo "→ a test tenant (loras-test: image and +video-hq) with a key of its own, removed at the end"
@@ -90,20 +78,36 @@ node -e 'const j=require(process.argv[1]);if(!j.data){console.log("✗ "+JSON.st
 echo "  $(( $(date +%s) - T0 )) s; wrote $MUX_HOME/logs/loras-test.png"
 grep "request done" "$MUX_HOME/logs/images.log" 2>/dev/null | tail -1 | sed 's/^/  image server: /' || true
 
-echo "→ one 2 s video-hq clip with ltx-camera-dolly-in (768x448)"
-HAS=$(v1 GET /loras | js 'console.log(j.data.some(l=>l.id==="ltx-camera-dolly-in"&&l.status==="ready")?"yes":"no")')
-if [ "$HAS" != yes ]; then
-  echo "  skipped: ltx-camera-dolly-in is not in the library (no LTX-2.3 camera LoRA from Lightricks yet; docs/loras.md)"
-else
-  ID=$(v1 POST /videos/generations '{"model":"video-hq","prompt":"A long hallway with tall windows, the camera moves forward toward the door at the end","seconds":2,"size":"768x448","seed":7,"loras":[{"id":"ltx-camera-dolly-in","scale":1}]}' | js 'if(!j.id){console.error(JSON.stringify(j));process.exit(1)}console.log(j.id)')
+# The camera check: a first frame made like Thread's approved frames (route image, no LoRA), then the same 2 s clip from
+# it without a LoRA, with dolly-in, with jib-up and with static: same frame, prompt and seed, so only the LoRA differs
+OUT="$MUX_HOME/logs/loras-camera"
+mkdir -p "$OUT"
+echo "→ the first frame (route image, 1344x768) for the camera clips"
+v1 POST /images/generations '{"model":"image","prompt":"A sunlit museum hall with tall arched windows, a marble bench in the middle, a doorway at the far end, photograph, eye level","size":"1344x768","seed":11}' > "$OUT/frame.json"
+node -e 'const j=require(process.argv[1]);if(!j.data){console.log("✗ "+JSON.stringify(j.error));process.exit(1)}require("fs").writeFileSync(process.argv[2],Buffer.from(j.data[0].b64_json,"base64"))' "$OUT/frame.json" "$OUT/frame.png"
+FRAME_FILE="$OUT/frame.json"
+clip() {   # clip <name> <lora id or ""> <prompt>
+  body=$(node -e 'const [f,id,prompt]=process.argv.slice(1);const img=require(f).data[0].b64_json;console.log(JSON.stringify({model:"video-hq",prompt,seconds:2,size:"768x448",seed:7,image_b64:img,...(id?{loras:[{id,scale:1}]}:{})}))' "$FRAME_FILE" "$2" "$3")
+  ID=$(printf '%s' "$body" | curl -sS -H "Authorization: Bearer $KEY" -H "content-type: application/json" --data-binary @- "$LOCAL/v1/videos/generations" | js 'if(!j.id){console.error(JSON.stringify(j));process.exit(1)}console.log(j.id)')
   T0=$(date +%s)
   while :; do
-    S=$(v1 GET "/videos/$ID" | js 'console.log(j.status+" "+Math.round((j.progress||0)*100)+"%"+(j.error?" "+j.error.message:"")+(j.stats?" "+j.stats.seconds+" s, peak "+j.stats.peak_gb+" GB":"")+(j.loras_applied?" loras_applied "+JSON.stringify(j.loras_applied):""))')
-    case "$S" in succeeded*) echo "  $S"; break ;; failed*|cancelled*) echo "✗ clip: $S (see $MUX_HOME/logs/video-hq.log)"; exit 1 ;; esac
-    [ $(( $(date +%s) - T0 )) -lt 3600 ] || { echo "✗ clip: not done after an hour ($S)"; exit 1; }
-    sleep 15
+    S=$(v1 GET "/videos/$ID" | js 'console.log(j.status+(j.error?" "+j.error.message:"")+(j.stats?" — "+j.stats.seconds+" s, peak "+j.stats.peak_gb+" GB":"")+(j.loras_applied?" — loras_applied "+j.loras_applied.map(l=>l.id).join(","):""))')
+    case "$S" in succeeded*) break ;; failed*|cancelled*) echo "✗ $1: $S (see $MUX_HOME/logs/video-hq.log)"; exit 1 ;; esac
+    [ $(( $(date +%s) - T0 )) -lt 3600 ] || { echo "✗ $1: not done after an hour"; exit 1; }
+    sleep 10
   done
-  curl -sf -H "Authorization: Bearer $KEY" -o "$MUX_HOME/logs/loras-test-dolly-in.mp4" "$LOCAL/v1/videos/$ID/content"
-  echo "  $(( $(date +%s) - T0 )) s; wrote $MUX_HOME/logs/loras-test-dolly-in.mp4"
-fi
+  curl -sf -H "Authorization: Bearer $KEY" -o "$OUT/$1.mp4" "$LOCAL/v1/videos/$ID/content"
+  echo "  $1: $S (wall $(( $(date +%s) - T0 )) s)"
+}
+echo "→ four 2 s video-hq clips from that frame (768x448, seed 7): none, dolly-in, jib-up, static"
+clip none "" "A sunlit museum hall with tall arched windows and a marble bench, quiet, natural light"
+clip dolly-in ltx-camera-dolly-in "The camera dollies in toward the doorway at the far end of the sunlit museum hall, past the marble bench"
+clip jib-up ltx-camera-jib-up "The camera rises up on a jib to the tops of the tall arched windows of the sunlit museum hall"
+clip static ltx-camera-static "A sunlit museum hall with tall arched windows and a marble bench, the camera holds still"
+echo "→ side by side"
+ffmpeg -v error -y -i "$OUT/none.mp4" -i "$OUT/dolly-in.mp4" -filter_complex hstack=inputs=2 "$OUT/none-vs-dolly-in.mp4"
+ffmpeg -v error -y -i "$OUT/none.mp4" -i "$OUT/dolly-in.mp4" -i "$OUT/jib-up.mp4" -i "$OUT/static.mp4" \
+  -filter_complex "[0][1]hstack=inputs=2[top];[2][3]hstack=inputs=2[bottom];[top][bottom]vstack=inputs=2" "$OUT/grid.mp4"
+echo "  $OUT: none-vs-dolly-in.mp4 (left none, right dolly-in), grid.mp4 (none | dolly-in / jib-up | static), each clip alone, frame.png"
+echo "  Judge whether each move happens; these are LTX-2 19B LoRAs on LTX-2.3, a trial."
 echo "✓ LoRAs on this Mac — record the times and peaks above in docs/loras.md"
