@@ -109,3 +109,15 @@ when `ready` is true.
 - `PUT /api/admin/storage/folders {model, paths}`: a launchd model server's folders.
 - `POST /api/admin/storage/models/{id}/in|out`: move one now.
 - `POST /api/admin/storage/tick`: one look now (the 5-minute loop's).
+
+## Measured (2026-12-23, on the Mac)
+
+- First run of `deploy/cold-storage.sh`: 30 folders known (267 GB); the internal disk had 44 GB free, so the plan sent
+  out everything idle over 24 hours (~120 GB: Inkling, Qwen2.5-Omni, MapAnything, LTX-2.3 with its Gemma encoder,
+  Qwen-Image 2.1, Chroma, Ideogram 4.6, lingbot, depth-pro), one folder every 5 minutes, LRU first.
+- Inkling 2 Mini (17 GB) out by hand: copied, checked and deleted in under 2 minutes.
+- Asked for by a tenant while on the drive: the request was answered at once by the model's fallback
+  (`ovh/Qwen3.8-27B`) and Inkling came back in **~40 s** (~430 MB/s off the drive); its status went `moving_in`
+  14 % → 90 % with an ETA that counted down accurately (38 s → 5 s), then `ready: true`, `storage.state: internal`.
+- Through Railway with Still's key, `GET /v1/models/video-singularity/status` gave the Mac's own state (54 GB
+  internal, unloaded, idle, ready).

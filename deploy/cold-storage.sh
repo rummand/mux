@@ -63,7 +63,7 @@ whisper whisper
 EOF
 
 echo "→ a first look (sizes measured), then what goes out first"
-api POST /storage/tick >/dev/null
+api POST /storage/tick >/dev/null || true   # the startup look may be under way: the listing below is what counts
 api GET /storage | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);
   console.log('  internal disk: '+j.internal_free_gb+' GB free; drive: '+(j.drive.online?j.drive.free_gb+' GB free':'not connected'));
   const gb=(b)=>(b/1024**3).toFixed(1);
