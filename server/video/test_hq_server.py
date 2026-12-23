@@ -18,6 +18,8 @@ os.environ["MUX_HQ_CONTROL_LORA"] = os.path.join(tmp, "union.safetensors")
 os.environ["MUX_HQ_MIN_FREE_GB"] = "0"
 os.environ["MUX_HQ_MAX_SWAP_GB"] = "0"
 os.environ["MUX_HQ_WAIT_MEM_S"] = "0"
+os.environ["MUX_LORA_DIR"] = os.path.join(tmp, "loras")
+os.makedirs(os.path.join(tmp, "loras", "ltx2"))
 # The stand-in: records its arguments, prints two tqdm-like bars, writes an mp4 of the asked size and frame count.
 # FAKE_SLEEP makes it slow (for cancel); FAKE_FAIL makes it die like an out-of-memory Metal allocation.
 fake = os.path.join(tmp, "ltx-2-mlx")
@@ -146,6 +148,25 @@ pr = json.loads(subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-sho
                                capture_output=True, text=True).stdout)["streams"][0]
 assert (pr["width"], pr["height"], int(pr["nb_read_frames"])) == (768, 448, 49), pr
 ok("the control video is cropped to fill, resampled to the clip's fps and held to 8k+1 frames")
+
+# ── LoRAs from mux's library: a camera LoRA alone (generate) and beside the IC-LoRA (ic-lora) ──────────────────────
+cam = os.path.join(tmp, "loras", "ltx2", "ltx-camera-dolly-in.safetensors")
+open(cam, "wb").write(b"x")
+L = [{"id": "ltx-camera-dolly-in", "scale": 0.75, "sha256": "ab" * 32, "path": cam}]
+s, j = call("POST", "/v1/videos/generations", {**BASE, "loras": L})
+done = wait(j["id"])
+assert done["status"] == "succeeded" and done["loras_applied"] == [{"id": "ltx-camera-dolly-in", "scale": 0.75, "sha256": "ab" * 32}], done
+a = args()
+assert a[:2] == ["generate", "--distilled"] and a[a.index("--lora") + 1:a.index("--lora") + 3] == [cam, "0.75"], a
+s, j = call("POST", "/v1/videos/generations", {**BASE, "loras": L, "control": {"type": "edges", "video_b64": mp4_b64(640, 360, 20)}})
+assert wait(j["id"])["status"] == "succeeded"
+a = args()
+lo = [a[i + 1:i + 3] for i, x in enumerate(a) if x == "--lora"]
+assert a[0] == "ic-lora" and lo == [[os.environ["MUX_HQ_CONTROL_LORA"], "1.0"], [cam, "0.75"]], a
+for bad in ([{"id": "x", "scale": 1, "path": "/etc/passwd"}], [{"id": "x", "scale": 2.5, "path": cam}], L * 4):
+    s, j = call("POST", "/v1/videos/generations", {**BASE, "loras": bad})
+    assert s == 400 and "loras" in j["error"]["message"], (bad, s, j)
+ok("a camera LoRA rides with --lora: alone on generate, after the Union-Control IC-LoRA on ic-lora; loras_applied on the job; outside paths refused")
 
 # ── 400s ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 for change, word in [({"label": False}, "label"), ({"model": "video"}, "model"), ({"seconds": 11}, "seconds"), ({"fps": 60}, "fps"),

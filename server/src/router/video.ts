@@ -7,6 +7,8 @@ import { later, MuxError, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide } from "./select.js";
+import { loraCaller, LORA_TENANT_HEADER, parseLoraField, planLoras, type LoraPlan } from "../loras.js";
+import type { Model } from "../models.js";
 
 /**
  * Video as async jobs (routes `video`, `video-depth`, `video-camera` and `video-subject`): POST /v1/videos/generations starts one and
@@ -80,7 +82,18 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
   db.prepare("DELETE FROM video_jobs WHERE created_at < ?").run(now() - ROW_KEEP_MS);
   let last = "";
   let retry: number | undefined;
-  for (const [i, m] of (ctx.noFallback ? d.candidates.slice(0, 1) : d.candidates).entries()) {
+  // LoRAs (loras.ts): only a model of their family (video-hq's LTX-2.3) takes them; the field is rewritten per upstream
+  const uses = parseLoraField(body.loras);
+  let plan: LoraPlan<Model> | null = null;
+  let candidates = d.candidates;
+  if (uses?.length) {
+    plan = await planLoras(loraCaller(ctx.tenant, ctx.loraOnBehalf), uses, candidates, d.route?.name ?? requested);
+    candidates = plan.candidates;
+    ctx.reason = `${ctx.reason}; loras ${uses.map((u) => u.id).join(", ")}`;
+  }
+  let mismatch = "";
+  try {
+  for (const [i, m] of (ctx.noFallback ? candidates.slice(0, 1) : candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
     let up;
     try { up = await acquire(m); } catch (e) {
@@ -95,9 +108,11 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
     try {
       // The route the caller named goes on as the model's own name; video-depth's control and video-camera's camera
       // are checked above
+      const headers: Record<string, string> = { ...up.headers, "content-type": "application/json" };
+      if (plan && m.backend === "node") headers[LORA_TENANT_HEADER] = ctx.tenant.id;
       const res = await fetch(`${up.baseUrl}/videos/generations`, {
-        method: "POST", headers: { ...up.headers, "content-type": "application/json" },
-        body: JSON.stringify({ ...body, model: up.model }), signal,
+        method: "POST", headers,
+        body: JSON.stringify({ ...body, model: up.model, ...(plan ? { loras: plan.forUpstream(m) } : {}) }), signal,
       });
       ctx.upstreamMs = (ctx.upstreamMs ?? 0) + (performance.now() - tu);
       if (res.ok) {
@@ -109,6 +124,8 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
         return { ...job, id, model: job.model ?? m.id };
       }
       const err = await upstreamError(res);
+      // A family mismatch on one of the gateway's nodes tries the next model; any other LoRA error is the caller's
+      if (plan?.gateway && err.type === "lora_family_mismatch") { mismatch = err.message; last = `${m.id}: ${err.message}`; continue; }
       // The request itself is wrong (or the queue is full there): another model would say the same
       if (res.status < 500 && res.status !== 429) throw new MuxError(res.status, err.type ?? "invalid_request", err.message);
       if (res.status !== 429 && err.type !== "memory_busy") recordFailure(m.id);   // busy or short of memory is not failing
@@ -122,6 +139,8 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
       release(m.id);
     }
   }
+  } finally { plan?.release(); }
+  if (mismatch) throw new MuxError(400, "lora_family_mismatch", mismatch);
   throw new MuxError(503, "all_models_failed", last || "no video model could take the request", retry);
 }
 

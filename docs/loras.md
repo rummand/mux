@@ -1,0 +1,164 @@
+# LoRAs on mux (2026-12-23)
+
+The owner said "Go" on 2026-12-23 to phases 1 and 2 of Thread's proposal (`docs/proposals/2026-12-23-loras.html` in
+Thread): a LoRA library on mux, LoRAs on FLUX.2 klein images (phase 1) and LTX-2.3 camera LoRAs on `video-hq` (phase 2).
+Phases 3–5 are not built. **Everything here is tested with stand-ins only; nothing has run on the Mac yet** — the
+owner runs `./deploy/loras.sh` for the first real image and clip.
+
+## The library
+
+- Files: `~/.mux/loras/<family>/<id>.safetensors`; rows in mux's database (`loras`, `server/src/loras.ts`).
+- **Safetensors only, header only.** mux reads the 8-byte length and the JSON header (≤ 100 MB, every tensor's dtype,
+  shape and offsets checked against the file) and nothing else: no pickle, no code, nothing executed. At most **2 GB**.
+  The **SHA-256** is computed while the file is written, stored, and checked again before a request uses the file (once
+  per size and mtime: a file changed on disk is hashed again and refused, `lora_corrupt`).
+- Sources: **huggingface.co** and **civitai.com**, https only, or an upload. Downloads redirect to the sites' own storage,
+  so each hop is checked: Hugging Face's hops stay on `*.huggingface.co` / `*.hf.co` (CDN, Xet bridge); Civitai's on
+  `*.civitai.com` and its delivery bucket (`*.r2.cloudflarestorage.com`). A token goes only to its own site:
+  `HF_TOKEN` (already in mux's env, for gated repos) to huggingface.co, `CIVITAI_TOKEN` (optional, put it in
+  `~/.mux/mux.env`; never in the repo) to civitai.com. Hugging Face fetches are pinned to the commit the revision named
+  at the time (`revision` is the commit sha) and checked against the file's LFS SHA-256 when the Hub gives one.
+- Ownership: a LoRA a tenant added is that tenant's; others neither see, use nor delete it (404, never "exists").
+  Built-ins and the admin's are shared (`owner_tenant: null`), optionally to some tenants only (`tenants`). The Railway
+  gateway is one tenant on the Mac (`gateway-railway`); it names its caller in `x-mux-lora-tenant`, and the Mac keeps
+  each of its tenants apart (`gateway-railway:thread`). The header counts only from a `gateway-…` tenant (made by
+  joining a node) and the gateway always writes it itself.
+- A tenant sees a LoRA only on routes its `allowed` list opens (as for everything else on mux): a camera LoRA needs
+  `+video-hq`.
+
+### Which model a LoRA is for
+
+From the header's tensor names and shapes and its metadata, checked against published LoRAs through the Hugging Face API
+on 2026-12-23 (headers only, by range request):
+
+| Family | Tell | Checked on |
+|---|---|---|
+| `flux2` — FLUX.2 [klein] 4B → routes `image`, `image-edit` | double blocks (`double_blocks` / `transformer_blocks`) ≤ 5, single blocks ≤ 20, q/k/v input 3072 wide, and something only FLUX.2 has: `to_qkv_mlp_proj`, `double_stream_modulation_*`, an MLP 18432 wide, a 7680-wide text input, or metadata naming flux2/klein | `Limbicnation/pixel-art-lora` (diffusers and ComfyUI files), `kphil01/flux.2-klein-4b-sim-to-real` (ai-toolkit, BFL names, `ss_base_model_version: flux2_klein_4b`), `rhinoc/xpixel-flux2` |
+| `flux3` — FLUX 3 Image Klein → route `image-edit-hq` | `mode_blocks.*` / `content_mode_blocks.*` / `txt_mode_blocks.*`, ≤ 28 single blocks, 3072 wide, or metadata naming flux3 | `liseolb9-eng/web2n-flux3-klein-lora`, `SimpleTuner/flux-3-klein-image-photo-aesthetics-distilled-assisted-1024` |
+| `ltx2` — LTX-2.3 → route `video-hq` | `transformer_blocks.N.attn1/attn2…` (48 blocks, 4096 wide); `model_version` 2.3.x when the metadata gives one, another version refused | `Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control` (`model_version: 2.3.0`) |
+
+Refused as `family_unsupported`: FLUX.1 (19/38 blocks, MLP 12288), FLUX.2 klein 9B (4096 wide, checked on
+`dx8152/Flux2-Klein-9B-Consistency`) and dev, LTX versions other than 2.3, SD/SDXL text-encoder LoRAs, anything else.
+**A limit of a header-only check:** Lightricks' LTX-2 19B LoRAs have the same names and shapes as LTX-2.3's and no
+`model_version`, so they pass as `ltx2`; nothing in the file tells them apart.
+
+### Refusals
+
+By the name, trigger words, file name, the source's tags and titles, and the file's metadata (titles, the kohya training
+tags `ss_tag_frequency`): a real person (`likeness`: "celebrity", "lookalike", "deepfake", "actress", … and Civitai's own
+`poi` flag), illegal content (`refused_content`: words about minors in sexual content, non-consent, …), and adult content
+(`adult`: "nsfw", "nude", …, Hugging Face's `not-for-all-audiences`, Civitai's `nsfw` / R and above) — there is no adult
+LoRA route. Words are matched whole ("Essex" is not "sex"). A Civitai LoRA whose model data cannot be read is refused,
+since its flags cannot be checked. Words cannot catch a LoRA that is only a person's name: that is also the tenants' rule
+(LTX's Attachment A, no impersonation without consent), and Thread's consent protections stay as they are.
+
+## The API (the contract with Thread)
+
+```
+GET    /v1/loras            → {data: Lora[]}  this key's LoRAs and the shared ones on its routes
+GET    /v1/loras/{id}       → Lora            (status "fetching" | "ready" | "failed", error when failed)
+POST   /v1/loras            JSON {url, file?, revision?, name?, licence?, credit?, trigger_words?, default_scale?, kind?}
+                            → 202 {id, status: "fetching"};  multipart with `file` (+ the same fields) → 201 Lora
+DELETE /v1/loras/{id}       → 204 (the tenant that added it; a shared one: 403)
+/api/admin/loras            GET, POST (also `id`, `sha256` to pin, `tenants`), PATCH /{id} {owner_tenant, tenants, name,
+                            licence, credit, kind, default_scale, trigger_words}, DELETE /{id}
+Lora = {id, name, family, routes, kind, licence, credit, source_url, revision?, trigger_words, default_scale, size_bytes,
+        sha256, owner_tenant, added_at, status, error?}
+```
+
+On a request — `/v1/images/generations` (JSON), `/v1/images/edits` (a multipart field `loras` holding the JSON) and
+`/v1/videos/generations`: `loras: [{id, scale}]`, at most 3, scale 0–2 (none: the LoRA's `default_scale`).
+
+- One family per request, and it must match the route's models: the route's candidates are narrowed to that family;
+  none left → 400 `lora_family_mismatch` (never dropped). Unknown or not this key's → 400 `lora_not_found`. More than 3
+  or a scale out of range → 400 `invalid_request`.
+- Image answers and the video job (on create and on every status) carry `loras_applied: [{id, scale, sha256}]`, written
+  by the model server that applied them.
+- `/v1/images/jobs` (Qwen-Image-2.1) takes no LoRAs: 400 rather than dropping them.
+- Other errors: `not_safetensors`, `too_large`, `family_unsupported`, `likeness`, `refused_content`, `adult`,
+  `source_refused` (a host or a redirect outside the two sites), `fetch_failed`, `sha256_mismatch`, `lora_corrupt`,
+  `lora_in_use` (a delete while a request holds it).
+
+### Through Railway
+
+The gateway has no library: `/v1/loras` (and `/api/admin/loras`) go to the node (`MUX_LORA_NODE`, else the first mux node
+online) as `gateway-railway` with `x-mux-lora-tenant: <caller>`, an upload is **streamed** through (never held), and the
+list is narrowed again to the caller's own routes. On a generation the gateway checks the field's shape, keeps only the
+route's node models that take LoRAs, and sends the ids on; the Mac resolves them. A node's `lora_family_mismatch`
+makes the gateway try the route's next model (so `image-edit-hq` with a FLUX.2 LoRA lands on its klein fallback).
+
+## Engines
+
+### Phase 1: mflux 0.24.0 — FLUX.2 klein 4B (`image`, `image-edit`) and FLUX 3 Image Klein (`image-edit-hq`)
+
+Read in mflux 0.24.0's source: `Flux2Klein`, `Flux2KleinEdit` and `Flux3Klein*` take `lora_paths`, `lora_scales` and
+`bake_lora=True` in their constructors (`Flux2Initializer._apply_lora` / `Flux3Initializer._apply_lora` →
+`LoRALoader.load_and_apply_lora`), with mappings for diffusers, BFL/ComfyUI, kohya and LyCORIS LoKr names. The LoRAs
+are **baked into the weights at load**, so `server/images/image_server.py` keeps one pipeline per (model, kind, LoRA
+set): another set of LoRAs, or none after some, reloads the pipeline (seconds for klein 4B; FLUX 3 more). It takes
+only files under `~/.mux/loras` (`MUX_LORA_DIR`) as mux resolved them; a path from anywhere else is refused.
+Qwen-Image-2.1 takes none. Untested on the Mac: the load time with LoRAs, and mflux's bake on the pre-quantised q4
+klein (`deploy/images.sh --q4`) and the q8 FLUX 3 weights.
+
+### Phase 2: LTX-2.3 on `video-hq` (ltx-2-mlx v0.18.0)
+
+Read in ltx-2-mlx v0.18.0 (`b82b97e3`): `--lora PATH STRENGTH` is repeatable on `generate` (all modes, `--distilled`
+included: `_pending_loras`, fused into the transformer, or streamed per block with `--low-ram`) and on `ic-lora` (the
+task LoRAs, fused or streamed together; their deltas add). So a camera LoRA and the Union-Control IC-LoRA run **at
+once**: `hq_server.py` puts the IC-LoRA first (ltx-2-mlx reads the reference downscale factor from the LoRAs' metadata;
+a camera LoRA has none) and the LoRAs after it; without control, `generate --distilled … --lora <file> <scale>`.
+Untested on the Mac: the time and memory a LoRA adds (each one is ~0.3 GB at rank 32 and streamed with the blocks).
+
+### The camera LoRAs: none for LTX-2.3 yet
+
+Looked for on Hugging Face on 2026-12-23 (`author=Lightricks`): Lightricks' **LTX-2.3** LoRAs are IC-LoRAs (Union-Control,
+Motion-Track, In/Outpainting, …) and Cinemagraph / Foley — **no camera-control LoRA**. Its camera LoRAs are for
+**LTX-2 19B**, so, as the contract says, no `ltx-camera-*` id is registered and Thread falls back to the prompt. They
+are listed here for the owner's choice:
+
+| Move | Repo @ revision | File, size | SHA-256 |
+|---|---|---|---|
+| dolly in | `Lightricks/LTX-2-19b-LoRA-Camera-Control-Dolly-In` @ `da9310669a50` | `ltx-2-19b-lora-camera-control-dolly-in.safetensors`, 327 MB | `0da937d5…51f237` |
+| dolly out | `…-Dolly-Out` @ `5e5fba47ca3c` | 327 MB | `554c30e6…8d644d` |
+| dolly left | `…-Dolly-Left` @ `9259da7cb828` | 327 MB | `fdd28ee1…d1f5f6` |
+| dolly right | `…-Dolly-Right` @ `4494707e3b7f` | 327 MB | `ee1a3a34…aa5dd` |
+| jib up | `…-Jib-Up` @ `e3d0e1565a6c` | 2.2 GB | `c4e8bd62…dce77f` |
+| jib down | `…-Jib-Down` @ `65341c5c5e37` | 2.2 GB | `5a2f72b2…bee3` |
+| static | `…-Static` @ `502972f4be62` | 2.2 GB | `6b79aad7…0d2e0d` |
+
+Their tensors have the same names and shapes as LTX-2.3's (48 blocks, 4096 wide), so ltx-2-mlx would load them, but they
+were trained on another base model and nothing says how they behave on 2.3; jib and static are also over the 2 GB cap.
+Community LTX-2.3 camera LoRAs exist (e.g. `elismasilva/LTX-2.3-LoRa-Camera-Controls`, `Muapi/camera-controls-ltx-2.3`)
+but are not Lightricks'. To add Lightricks' 2.3 ones when they appear: a line each in `deploy/loras.sh`'s `BUILTINS`
+(id, kind, repo, revision, file, SHA-256, licence, credit) and run it; the ids are fixed by the contract.
+
+## Licences and credit
+
+- **Every LoRA keeps its own licence and credit beside it** (`licence`, `credit`, `source_url`, `revision`): from the
+  Hub's card (`license` / `license_name`) or Civitai's model permissions when the caller gives none, else the safetensors'
+  own `license` metadata. Under the owner's standing rule (research, not commercial, the world) a non-commercial or
+  research licence does not keep a LoRA out; it is written down, and attribution and share-alike are kept. If a tenant
+  starts charging for output made with a non-commercial LoRA, raise it with the owner first.
+- A LoRA applied to a model is used with the base model's licence as well: FLUX.2 klein 4B (Apache-2.0), FLUX 3 Image
+  Klein (FLUX Kommunity License v1.0), LTX-2.3 (LTX-2.x Community License, Attachment A — docs/video-hq.md).
+- **Lightricks' LoRAs** (any built-in camera LoRA): LTX-2 Community License Agreement (the file's own `license` metadata),
+  credit "Lightricks". Attachment A's use rules pass on to tenants.
+- **The deploy test LoRA**: `Limbicnation/pixel-art-lora` @ `0ac8e5c3400a` (`pytorch_lora_weights.safetensors`, 310 MB,
+  SHA-256 `72ac6e652196cd9f450d4d3256d197978d3fa690e22dc21361d3bd4fb4e8250e`), **Apache-2.0**, credit Limbicnation. Added
+  for the test tenant only and deleted at the end of `deploy/loras.sh`.
+- mflux: MIT. ltx-2-mlx: MIT.
+
+## Running it
+
+```sh
+git pull --ff-only && npm ci && ./deploy/loras.sh   # library, build, restarts when idle, test image (+ clip once a camera LoRA exists)
+./deploy/loras.sh --no-test
+cd server && node --import tsx --import ./test/setup.ts --test test/loras.test.ts test/loras-gateway.test.ts
+python3 server/images/test_image_loras.py && python3 server/video/test_hq_server.py
+```
+
+Railway runs the same code (it deploys `main`); it needs no variable (`MUX_LORA_NODE` only to pick a node by name).
+
+## Measured on this Mac
+
+Not yet: the owner's first `./deploy/loras.sh` run prints the image's time and the image server's peak; record them here.

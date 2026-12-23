@@ -117,11 +117,12 @@ def validate(b):
     for unsupported in ("reference_images_b64", "camera"):
         if b.get(unsupported) is not None:
             raise vs.BadInput(f"video-hq does not take {unsupported}: use image_b64 (the first frame) and control")
+    loras, applied = lora_files(b.get("loras"))
     w, h = SIZES[size]
     n = max(1, round(seconds * fps))
     req = {"prompt": prompt.strip(), "seconds": seconds, "fps": fps, "size": size, "seed": seed, "frames": n,
            "steps": 11, "image": None, "control": None, "control_strength": 1.0, "label": read_label(b.get("label")),
-           "stats": {}}
+           "stats": {}, "loras": loras, "loras_applied": applied}
     if b.get("image_b64") is not None:
         req["image"] = vs.first_frame(vs.b64(b.get("image_b64"), "image_b64"), w, h)
     control = b.get("control")
@@ -152,6 +153,30 @@ def let_go():
     vs._pipe = None
 
 
+# LoRAs come from mux's library only (server/src/loras.ts): files mux has checked, never a path or repo from a caller.
+LORA_ROOT = os.path.realpath(os.path.expanduser(os.environ.get("MUX_LORA_DIR", "~/.mux/loras")))
+
+
+def lora_files(raw):
+    """mux's resolved `loras` ([{id, scale, sha256, path}]) → ([(path, scale)], loras_applied). At most 3, scale 0–2."""
+    if raw in (None, []):
+        return [], []
+    if not isinstance(raw, list) or len(raw) > 3:
+        raise vs.BadInput("loras: at most 3")
+    files, applied = [], []
+    for it in raw:
+        it = it if isinstance(it, dict) else {}
+        path = os.path.realpath(str(it.get("path") or ""))
+        if not path.startswith(LORA_ROOT + os.sep) or not path.endswith(".safetensors") or not os.path.isfile(path):
+            raise vs.BadInput("loras: a LoRA must be a file of mux's library (send its id to mux, not here)")
+        scale = it.get("scale", 1)
+        if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not 0 <= scale <= 2:
+            raise vs.BadInput("loras: scale from 0 to 2")
+        files.append((path, float(scale)))
+        applied.append({"id": str(it.get("id") or ""), "scale": float(scale), "sha256": str(it.get("sha256") or "")})
+    return files, applied
+
+
 def command(req, w, h, n8, image_path, control_path, out_path):
     common = ["--prompt", req["prompt"], "--output", out_path, "--model", PACK, "--gemma", GEMMA, "--seed", str(req["seed"]),
               "--height", str(h), "--width", str(w), "--frames", str(n8), "--frame-rate", str(req["fps"])]
@@ -159,9 +184,14 @@ def command(req, w, h, n8, image_path, control_path, out_path):
         common += ["--image", image_path, "0", "1.0"]
     if LOW_RAM:
         common += ["--low-ram"]
+    # A camera (or any) LoRA rides with ltx-2-mlx's repeatable --lora, on both pipelines (v0.18.0): `generate --distilled`
+    # fuses it into the distilled transformer; `ic-lora` takes it beside the Union-Control IC-LoRA, both at once (their
+    # deltas add; with --low-ram each is streamed per block). The IC-LoRA goes first: ltx-2-mlx reads the reference
+    # downscale factor from the LoRAs' metadata, and a camera LoRA has none.
+    extra = [x for path, scale in req.get("loras") or [] for x in ("--lora", path, f"{scale:g}")]
     if control_path:
-        return [CLI, "ic-lora", *common, "--lora", CONTROL_LORA, "1.0", "--video-conditioning", control_path, str(req["control_strength"])]
-    return [CLI, "generate", "--distilled", "--no-audio", *common]
+        return [CLI, "ic-lora", *common, "--lora", CONTROL_LORA, "1.0", *extra, "--video-conditioning", control_path, str(req["control_strength"])]
+    return [CLI, "generate", "--distilled", "--no-audio", *common, *extra]
 
 
 def prepare_control(data, w, h, n8, fps, tmp):

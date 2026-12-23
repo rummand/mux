@@ -56,6 +56,7 @@ function begin(req: FastifyRequest, reply: FastifyReply, endpoint: string, flavo
   ctx.agent = header(req, "x-mux-agent");
   ctx.endUser = body.user ?? body.metadata?.user_id ?? header(req, "x-mux-user");
   ctx.noFallback = header(req, "x-mux-no-fallback") === "1";
+  ctx.loraOnBehalf = header(req, "x-mux-lora-tenant");
   // Turn stats and priority (speed.ts, priority.ts): the caller's trace for this turn and its own stages, and its class
   ctx.trace = header(req, "x-mux-trace") ?? header(req, "x-mux-trace-id");
   ctx.traceId ??= header(req, "x-mux-trace");

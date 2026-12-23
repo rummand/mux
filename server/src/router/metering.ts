@@ -30,6 +30,8 @@ export interface Ctx {
   acq?: AcquireStats; prefillMs?: number | null; competing?: Competing | null;
   /** ms to the first reasoning token, when the model thought before it answered (ttftMs is the first answer token). */
   firstReasoningMs?: number | null;
+  /** Whose LoRAs this request may use (loras.ts): the tenant, or the gateway's tenant it speaks for (x-mux-lora-tenant). */
+  loraOnBehalf?: string | null;
 }
 
 export const live = new EventEmitter();

@@ -76,6 +76,7 @@ class Job:
         self.req_seconds, self.req_size, self.req_fps = req["seconds"], req["size"], req["fps"]
         self.label_asked = req.get("label") is not None
         self.label_burned = False
+        self.loras_applied = req.get("loras_applied") or None   # video-hq's LoRAs (hq_server.py): [{id, scale, sha256}]
 
     def view(self):
         out = {"id": self.id, "object": "video", "status": self.status, "progress": round(self.progress, 3), "model": MODEL,
@@ -84,6 +85,8 @@ class Job:
             out["error"] = self.error
         if self.label_asked:
             out["label_burned"] = self.status == "succeeded" and self.label_burned
+        if getattr(self, "loras_applied", None):
+            out["loras_applied"] = self.loras_applied
         return out
 
     def end(self, status, error=None):

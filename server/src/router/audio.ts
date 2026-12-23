@@ -9,6 +9,7 @@ import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide } from "./select.js";
 import { noteHeaders } from "../quota.js";
+import { loraCaller, loraErrorOf, LORA_TENANT_HEADER, parseLoraField, planLoras, type LoraPlan } from "../loras.js";
 
 /**
  * Speech in and out, OpenAI's audio API: /v1/audio/transcriptions (multipart, passed through as it came) and
@@ -160,6 +161,21 @@ async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, 
   let last = "";
   let retry: number | undefined;
   if (kind === "transcription" && !isJson) body = await asWav(body, contentType);
+  // LoRAs (images only; loras.ts): the route's models narrowed to the LoRAs' family, the field rewritten per upstream
+  let plan: LoraPlan<Model> | null = null;
+  if (kind === "image") {
+    let field: unknown;
+    if (isJson) { try { field = (JSON.parse(body.toString("utf8") || "{}") as { loras?: unknown }).loras; } catch { field = undefined; } }
+    else field = formField(body, contentType, "loras");
+    const uses = parseLoraField(field);
+    if (uses?.length) {
+      plan = await planLoras(loraCaller(ctx.tenant, ctx.loraOnBehalf), uses, candidates, d.route?.name ?? requested);
+      candidates = plan.candidates;
+      ctx.reason = `${ctx.reason ?? d.reason}; loras ${uses.map((u) => u.id).join(", ")}`;
+    }
+  }
+  try {
+  let mismatch = "";
   for (const [i, m] of (ctx.noFallback ? candidates.slice(0, 1) : candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
     let up;
@@ -173,14 +189,22 @@ async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, 
     ctx.modelId = m.id;
     const tu = performance.now();
     try {
-      const payload = isJson ? Buffer.from(JSON.stringify({ ...JSON.parse(body.toString("utf8") || "{}"), model: up.model })) : setFormField(body, contentType, "model", up.model);
+      const loras = plan ? plan.forUpstream(m) : undefined;
+      let payload = isJson ? Buffer.from(JSON.stringify({ ...JSON.parse(body.toString("utf8") || "{}"), model: up.model, ...(plan ? { loras } : {}) })) : setFormField(body, contentType, "model", up.model);
+      if (plan && !isJson) payload = setFormField(payload, contentType, "loras", JSON.stringify(loras));
+      const headers: Record<string, string> = { ...up.headers, "content-type": contentType };
+      if (plan && m.backend === "node") headers[LORA_TENANT_HEADER] = ctx.tenant.id;
       const res = await fetch(`${up.baseUrl}/${path}?model=${encodeURIComponent(up.model)}`, {
-        method: "POST", headers: { ...up.headers, "content-type": contentType }, body: new Uint8Array(payload), signal,
+        method: "POST", headers, body: new Uint8Array(payload), signal,
       });
       ctx.upstreamMs = (ctx.upstreamMs ?? 0) + (performance.now() - tu);
       noteHeaders(m.id, res.status, res.headers);
       if (res.ok) { recordSuccess(m.id, null, null); return res; }
       const text = (await res.text()).slice(0, 500);
+      // A LoRA the node cannot use: its type kept; a family mismatch on one of the gateway's nodes tries the next model
+      const le = plan ? loraErrorOf(text) : null;
+      if (le?.type === "lora_family_mismatch" && plan?.gateway) { mismatch = le.message; last = `${m.id}: ${le.message}`; continue; }
+      if (le) throw new MuxError(res.status, le.type, le.message);
       // The request itself is wrong: another model would say the same. Not a 404: that is this model (or the engine
       // behind it) missing where it was registered, and the next one on the route may well be there.
       if (res.status < 500 && res.status !== 429 && res.status !== 404) throw new MuxError(res.status, "upstream_error", text);
@@ -195,5 +219,9 @@ async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, 
       release(m.id);
     }
   }
+  if (mismatch) throw new MuxError(400, "lora_family_mismatch", mismatch);
   throw new MuxError(503, "all_models_failed", last || `no ${kind} model could take the request`, retry);
+  } finally {
+    plan?.release();
+  }
 }

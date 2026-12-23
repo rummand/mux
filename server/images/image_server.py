@@ -138,6 +138,31 @@ def available_gb():
 _model = None
 _model_kind = None  # "edit" or "txt2img": mflux 0.24's edit pipeline needs an input image, so text to image has its own
 _model_name = None  # which of SPECS is in memory
+_model_loras = ()   # the LoRAs baked into it: ((path, scale), …); another set means another load (mflux bakes them in)
+# LoRAs come from mux's library only (server/src/loras.ts), as files mux has checked: a path outside it is refused.
+LORA_ROOT = os.path.realpath(os.path.expanduser(os.environ.get("MUX_LORA_DIR", "~/.mux/loras")))
+MAX_LORAS = 3
+
+
+def lora_files(raw):
+    """mux's resolved `loras` ([{id, scale, sha256, path}], a list or its JSON) → (((path, scale), …), loras_applied).
+    Raises ValueError for anything that is not a file in mux's library: the image server never fetches a LoRA."""
+    if raw in (None, "", []):
+        return (), []
+    items = json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(items, list) or len(items) > MAX_LORAS:
+        raise ValueError(f"loras: at most {MAX_LORAS}")
+    files, applied = [], []
+    for it in items:
+        path = os.path.realpath(str((it or {}).get("path") or ""))
+        if not path.startswith(LORA_ROOT + os.sep) or not path.endswith(".safetensors") or not os.path.isfile(path):
+            raise ValueError("loras: a LoRA must be a file of mux's library (send its id to mux, not here)")
+        scale = float(it.get("scale", 1))
+        if not 0 <= scale <= 2:
+            raise ValueError("loras: scale from 0 to 2")
+        files.append((path, scale))
+        applied.append({"id": str(it.get("id") or os.path.basename(path)[:-12]), "scale": scale, "sha256": str(it.get("sha256") or "")})
+    return tuple(files), applied
 _last_used = 0.0
 _busy_since = None  # when the request now on the GPU started (None: idle); /v1/models says it, Qwen's 503 uses it
 _gpu = threading.Lock()  # one generation at a time; also guards loading and letting go
@@ -204,13 +229,17 @@ def empty_cache():
     return seen
 
 
-def model(kind="txt2img", name=None):
-    """The pipeline for this model and kind, loaded once; any other is let go first, so only one is ever in memory."""
-    global _model, _model_kind, _model_name
+def model(kind="txt2img", name=None, loras=()):
+    """The pipeline for this model, kind and LoRAs, loaded once; any other is let go first, so only one is ever in
+    memory. LoRAs go through mflux's own `lora_paths` / `lora_scales` (baked into the weights at load, mflux 0.24), so a
+    different set of LoRAs is a reload of the pipeline, and a request without LoRAs after one with them is one too."""
+    global _model, _model_kind, _model_name, _model_loras
     name = name or MODEL
     if family(SPECS[name]["base"]) == "qwen21":
         kind = "edit"   # its edit pipeline is also its text to image: one pipeline for both routes
-    if _model is not None and (_model_kind, _model_name) != (kind, name):
+        if loras:
+            raise ValueError("loras: Qwen-Image-2.1 takes no LoRAs on mux yet")
+    if _model is not None and (_model_kind, _model_name, _model_loras) != (kind, name, tuple(loras)):
         _model = None
         gc.collect()
         empty_cache()   # else the other pipeline's weights stay in MLX's cache
@@ -226,10 +255,11 @@ def model(kind="txt2img", name=None):
             from mflux.models.flux2.variants import Flux2Klein as Txt2Img, Flux2KleinEdit as Edit
         t = time.time()
         cls = Edit if kind == "edit" else Txt2Img
-        _model = cls(quantize=spec["quantize"], model_path=spec["path"], model_config=ModelConfig.from_name(spec["base"]))
-        _model_kind, _model_name = kind, name
+        extra = {"lora_paths": [p for p, _ in loras], "lora_scales": [k for _, k in loras]} if loras else {}
+        _model = cls(quantize=spec["quantize"], model_path=spec["path"], model_config=ModelConfig.from_name(spec["base"]), **extra)
+        _model_kind, _model_name, _model_loras = kind, name, tuple(loras)
         how = spec["path"] or f"q{spec['quantize'] or 'bf16'}"
-        print(f"loaded {name} {kind} ({how}) in {time.time() - t:.0f} s", file=sys.stderr, flush=True)
+        print(f"loaded {name} {kind} ({how}{f', {len(loras)} LoRAs' if loras else ''}) in {time.time() - t:.0f} s", file=sys.stderr, flush=True)
     return _model
 
 
@@ -300,11 +330,11 @@ def shrink_refs(paths, max_mp):
         small.save(p, format="PNG")
 
 
-def _generate_on_mlx(prompt, size, n, seed, steps, images, name=None):
+def _generate_on_mlx(prompt, size, n, seed, steps, images, name=None, loras=()):
     out = []
     if images and name == HQ_MODEL and HQ_REF_MP > 0:
         shrink_refs(images, HQ_REF_MP)
-    m = model("edit" if images else "txt2img", name)
+    m = model("edit" if images else "txt2img", name, loras)
     reg = getattr(m, "callbacks", None)
     if reg is not None and _counter not in getattr(reg, "in_loop", []):
         reg.register(_counter)  # counts an async job's steps (a no-op for a plain request)
@@ -328,12 +358,12 @@ def _after_request():
     return empty_cache()
 
 
-def generate(prompt, size, n, seed, steps, images=None, name=None):
+def generate(prompt, size, n, seed, steps, images=None, name=None, loras=()):
     global _last_used, _busy_since
     with _gpu:
         t = _busy_since = time.time()
         try:
-            out = on_mlx(_generate_on_mlx, prompt, size, n, seed, steps, images, name)
+            out = on_mlx(_generate_on_mlx, prompt, size, n, seed, steps, images, name, loras)
         finally:
             seen = on_mlx(_after_request)
             _last_used = time.time()
@@ -500,8 +530,14 @@ class Handler(BaseHTTPRequestHandler):
             n = max(1, min(MAX_N, int(b.get("n") or 1)))
             seed = int(b["seed"]) if str(b.get("seed", "")).strip().lstrip("-").isdigit() else None
             steps = max(1, min(50, int(b.get("steps") or SPECS[name]["steps"])))
-            data = generate(prompt, b.get("size"), n, seed, steps, images, name)
-            self._send(200, {"created": int(time.time()), "model": name, "data": data})
+            try:
+                loras, applied = lora_files(b.get("loras"))
+            except (ValueError, TypeError) as e:
+                return self._send(400, {"error": {"message": str(e)[:300], "type": "lora_invalid"}})
+            if loras and family(SPECS[name]["base"]) == "qwen21":
+                return self._send(400, {"error": {"message": f"{name} takes no LoRAs on mux", "type": "lora_family_mismatch"}})
+            data = generate(prompt, b.get("size"), n, seed, steps, images, name, loras)
+            self._send(200, {"created": int(time.time()), "model": name, "data": data, **({"loras_applied": applied} if applied else {})})
         except Exception as e:  # noqa: BLE001 – the caller gets the reason, mux falls through to the next model
             self._error(500, str(e)[:300])
         finally:
@@ -519,6 +555,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "body is not JSON")
         if not isinstance(b, dict):
             return self._error(400, "the body must be a JSON object")
+        if b.get("loras"):
+            return self._error(400, "loras are not taken on image jobs yet: use /v1/images/generations or /v1/images/edits")
         name = pick(b.get("model") or "")
         if not QWEN_MODEL or name != QWEN_MODEL:
             return self._error(400, "async image jobs are for Qwen-Image-2.1 only (model image-qwen or image-edit-qwen)")

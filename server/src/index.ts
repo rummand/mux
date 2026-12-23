@@ -7,6 +7,7 @@ import { db, event, now, settings } from "./db.js";
 import { getModel, getRoute, listModels, listRoutes, upsertModel, upsertRoute, type Kind } from "./models.js";
 import { registerGateway } from "./api/gateway.js";
 import { registerAdmin } from "./admin/routes.js";
+import { registerLoras } from "./api/loras.js";
 import { registerRealtime } from "./realtime/server.js";
 import { pruneSamples, sampleModels } from "./admin/resources.js";
 import { startHealer } from "./healer.js";
@@ -100,7 +101,7 @@ await app.register(cors, { origin: true, exposedHeaders: ["x-mux-request-id", "x
 // `features`: what this build understands that a deploy script must not assume of an older one (deploy/chroma.sh
 // checks Railway's for "opt-in" before it writes "+image-adult" into a tenant's allowed list: an older mux would read
 // that entry as "only image-adult").
-app.get("/health", async () => ({ ok: true, models: listModels().length, loaded: (await status()).filter((i) => i.state === "ready").map((i) => i.id), features: ["opt-in", "image-jobs"] }));
+app.get("/health", async () => ({ ok: true, models: listModels().length, loaded: (await status()).filter((i) => i.state === "ready").map((i) => i.id), features: ["opt-in", "image-jobs", "loras"] }));
 if (config.role === "gateway") {
   // OpenCode serves its assets and API from the root of its own origin.
   for (const path of ["/opencode", "/opencode/"]) {
@@ -108,6 +109,7 @@ if (config.role === "gateway") {
   }
 }
 registerGateway(app);
+registerLoras(app);
 registerRealtime(app);
 registerAdmin(app);
 
