@@ -1,5 +1,7 @@
 # Haru-4B on the Mac (duplex trial, `haru-4b`)
 
+**Removed 2026-12-23** (owner: "delete … haru model"): service, venv, weights and the `haru-4b` model are gone from the Mac and mux; `./deploy/haru.sh` installs it again.
+
 **What:** `higurashi-ai/Haru-4B`, a full-duplex spoken-dialogue *base* model from higurashi (Tokyo): it listens and
 speaks at once, one 133 ms frame at a time, audio and text in every frame. Qwen3.5-4B backbone (32 layers, hidden
 2560; 5B parameters in bf16), VibeVoice codec at 24 kHz, a MeanFlow one-step audio head. English is one of nine
