@@ -5,6 +5,7 @@ import { affinityKey } from "./affinity.js";
 import { intentRoute } from "./intent.js";
 import type { Model } from "../models.js";
 import { later, MuxError, retryAfterOf } from "./errors.js";
+import { noteWait } from "../activity.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide, features, resolve } from "./select.js";
@@ -56,7 +57,12 @@ async function post(url: string, headers: Record<string, string>, body: unknown,
 async function upstreamError(res: Response): Promise<Error> {
   const text = await res.text().catch(() => "");
   let msg = text;
-  try { const j = JSON.parse(text); msg = j.error?.message ?? j.error ?? j.message ?? text; } catch { /* plain text */ }
+  try {
+    const j = JSON.parse(text);
+    msg = j.error?.message ?? j.error ?? j.message ?? text;
+    // A node's reason to wait (its model coming in from its drive, another tenant on it): kept for this caller's reply
+    if (j.error?.wait?.reason) noteWait({ ...j.error.wait, ...(res.headers.get("retry-after") ? { retry_after_s: Number(res.headers.get("retry-after")) } : {}) });
+  } catch { /* plain text */ }
   msg = String(msg).slice(0, 500);
   // Out of context on this model is a reason to try a bigger one (LiteLLM's context-window fallback).
   if (res.status >= 500 || res.status === 429 || /context|too long|exceeds/i.test(msg)) return new Retryable(`upstream ${res.status}: ${msg}`);

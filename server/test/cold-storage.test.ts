@@ -1,0 +1,192 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Fastify from "fastify";
+
+// Cold storage (storage.ts, docs/cold-storage.md) and what a tenant sees while it waits (api/status.ts, activity.ts):
+// a model's folder goes out to "the drive" (a temporary folder: MUX_COLD_SAME_DISK_OK lets it sit on the same disk)
+// and comes back to the same path, unchanged, when the model is asked for.
+const dir = mkdtempSync(join(tmpdir(), "mux-cold-"));
+process.env.MUX_HOME = dir;
+process.env.MUX_DB = join(dir, "mux.db");
+process.env.MUX_PORT = "1";
+process.env.MUX_COLD_SAME_DISK_OK = "1";
+const COLD = join(dir, "drive", "mux-cold");
+mkdirSync(join(dir, "drive"));   // the "drive": its volume must be there, as /Volumes/PortableSSD is
+
+const { config } = await import("../src/config.js");
+const { db, saveSettings } = await import("../src/db.js");
+const { upsertModel, upsertRoute, getModel } = await import("../src/models.js");
+const { upsertTenant, createKey } = await import("../src/tenants.js");
+const storage = await import("../src/storage.js");
+const { acquire, release, ModelUnavailable } = await import("../src/runtime/manager.js");
+const { asTenant, enterModel, leaveModel, resetActivityForTests } = await import("../src/activity.js");
+const { registerGateway } = await import("../src/api/gateway.js");
+
+saveSettings({ coldStorageDir: COLD, coldWaitInlineS: 600, diskReserveGb: 0 });
+
+/** A model folder with a few files, a subfolder and a symlink, its files dated in the past. */
+function makeFolder(name: string, mb = 2) {
+  const p = join(config.modelsDir, name);
+  mkdirSync(join(p, "sub"), { recursive: true });
+  writeFileSync(join(p, "model.gguf"), Buffer.alloc(mb * 1024 * 1024, 7));
+  writeFileSync(join(p, "sub", "config.json"), JSON.stringify({ name }));
+  symlinkSync("model.gguf", join(p, "link.gguf"));
+  const old = new Date("2026-11-01T00:00:00Z");
+  utimesSync(join(p, "model.gguf"), old, old);
+  return p;
+}
+const until = async (fn: () => boolean, ms = 10_000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error("timed out"); await new Promise((r) => setTimeout(r, 20)); } };
+
+test("a llama.cpp model's folder is known from its path, goes out to the drive and comes back the same", async () => {
+  const p = makeFolder("org--Cold-Test-GGUF");
+  upsertModel({ id: "cold-test", backend: "llamacpp", kind: "chat", path: join(p, "model.gguf") });
+  const m = getModel("cold-test")!;
+  assert.deepEqual(storage.foldersOf(m).map((f) => f.path), [p]);
+  assert.equal(storage.topFolder(join(config.modelsDir, "hf", "x")), null, "a shared cache is never a model's folder");
+
+  const before = await storage.manifest(p);
+  await Promise.all(storage.moveModel("cold-test", "out").map((x) => x.promise));
+  assert.ok(!existsSync(p), "gone from the internal disk");
+  assert.ok(existsSync(join(COLD, "org--Cold-Test-GGUF", "model.gguf")), "on the drive");
+  assert.equal(storage.storageState(m).state, "external");
+
+  await storage.ensureInternal(m);   // short: waited for (coldWaitInlineS 600)
+  assert.ok(existsSync(join(p, "model.gguf")));
+  assert.ok(storage.sameManifest(before, await storage.manifest(p)), "the same files, sizes, times and symlink");
+  assert.equal(statSync(join(p, "model.gguf")).mtime.toISOString(), "2026-11-01T00:00:00.000Z");
+  assert.equal(JSON.parse(readFileSync(join(p, "sub", "config.json"), "utf8")).name, "org--Cold-Test-GGUF");
+  assert.equal(storage.storageState(m).state, "internal");
+
+  // The drive kept its copy: going out again is only a delete
+  await Promise.all(storage.moveModel("cold-test", "out").map((x) => x.promise));
+  assert.ok(!existsSync(p));
+  await storage.ensureInternal(m);
+});
+
+test("a long move answers at once: 503 model_moving_in with Retry-After, error.wait and a status URL; then ready", async () => {
+  const p = makeFolder("org--Slow-GGUF", 8);
+  upsertModel({ id: "cold-slow", backend: "llamacpp", kind: "chat", path: join(p, "model.gguf") });
+  upsertRoute({ name: "cold-chat", kind: "chat", strategy: "priority", candidates: ["cold-slow"] });
+  upsertTenant({ id: "cold-a", name: "cold a" });
+  const key = { authorization: `Bearer ${createKey("cold-a", "t").key}` };
+  await Promise.all(storage.moveModel("cold-slow", "out").map((x) => x.promise));
+  saveSettings({ coldWaitInlineS: 0 });
+  const app = Fastify();
+  registerGateway(app);
+  try {
+    const r = await app.inject({ method: "POST", url: "/v1/chat/completions", headers: key, payload: { model: "cold-chat", messages: [{ role: "user", content: "hi" }] } });
+    assert.equal(r.statusCode, 503, r.body);
+    const e = r.json().error;
+    assert.equal(e.wait.reason, "moving_in");
+    assert.equal(e.wait.status_url, "/v1/models/cold-chat/status", "named as the caller asked: the route");
+    assert.ok(Number(r.headers["retry-after"]) >= 1);
+
+    const st = await app.inject({ method: "GET", url: e.wait.status_url, headers: key });
+    assert.equal(st.statusCode, 200, st.body);
+    const s = st.json();
+    assert.equal(s.object, "route.status");
+    assert.ok(["moving_in", "internal"].includes(s.models[0].storage.state), JSON.stringify(s));
+    await until(() => existsSync(join(p, "model.gguf")));
+    const after = (await app.inject({ method: "GET", url: "/v1/models/cold-slow/status", headers: key })).json();
+    assert.equal(after.storage.state, "internal");
+    assert.equal(after.ready, true);
+    assert.equal(after.wait, null);
+    assert.equal((await app.inject({ method: "GET", url: "/v1/models/nope/status", headers: key })).statusCode, 404);
+    assert.equal((await app.inject({ method: "GET", url: "/v1/models/cold-slow/status" })).statusCode, 401);
+  } finally { saveSettings({ coldWaitInlineS: 600 }); await app.close(); }
+});
+
+test("the drive not connected: 503 storage_offline, and the status says unavailable", async () => {
+  const p = makeFolder("org--Offline-GGUF");
+  upsertModel({ id: "cold-offline", backend: "llamacpp", kind: "chat", path: join(p, "model.gguf") });
+  await Promise.all(storage.moveModel("cold-offline", "out").map((x) => x.promise));
+  saveSettings({ coldStorageDir: "/Volumes/mux-no-such-drive/mux-cold" });
+  try {
+    assert.equal(storage.driveOnline(), false);
+    const m = getModel("cold-offline")!;
+    await assert.rejects(acquire(m), (e: InstanceType<typeof ModelUnavailable>) => e.type === "storage_offline" && e.status === 503);
+    assert.equal(storage.storageState(m).state, "unavailable");
+    assert.ok(!existsSync("/Volumes/mux-no-such-drive"), "an unmounted drive's folder is never made on the internal disk");
+  } finally { saveSettings({ coldStorageDir: COLD }); }
+  await storage.ensureInternal(getModel("cold-offline")!);
+});
+
+test("what goes out: idle past coldAfterDays, never kept-internal, pinned or just added ones", () => {
+  const old = Date.now() - 30 * 86400_000;
+  const a = makeFolder("org--Idle-GGUF"), b = makeFolder("org--Kept-GGUF"), c = makeFolder("org--New-GGUF"), d = makeFolder("org--Pinned-GGUF");
+  upsertModel({ id: "cold-idle", backend: "llamacpp", kind: "chat", path: join(a, "model.gguf"), created_at: old });
+  upsertModel({ id: "cold-kept", backend: "llamacpp", kind: "chat", path: join(b, "model.gguf"), created_at: old });
+  upsertModel({ id: "cold-new", backend: "llamacpp", kind: "chat", path: join(c, "model.gguf") });
+  upsertModel({ id: "cold-pinned", backend: "llamacpp", kind: "chat", path: join(d, "model.gguf"), created_at: old, pinned: true });
+  db.prepare("INSERT INTO requests(id, ts, tenant_id, endpoint, model_id, status) VALUES(?, ?, 'x', 'openai.chat', 'cold-idle', 200)").run(`r_${Math.random()}`, Date.now() - 9 * 86400_000);
+  saveSettings({ coldKeepInternal: ["cold-kept"] });
+  for (const id of ["cold-idle", "cold-kept", "cold-new", "cold-pinned"]) storage.foldersOf(getModel(id)!);
+  const out = storage.plan().out.map((x) => x.path);
+  assert.ok(out.includes(a), JSON.stringify(out));
+  assert.ok(!out.includes(b) && !out.includes(c) && !out.includes(d), JSON.stringify(out));
+  saveSettings({ coldKeepInternal: [] });
+});
+
+test("a launchd server's folders are named by the admin; a folder two models share goes out only when neither is wanted", async () => {
+  const shared = makeFolder("shared-encoder"), own = makeFolder("video-own");
+  upsertModel({ id: "cold-video-a", backend: "external", kind: "video", base_url: "http://127.0.0.1:9/v1" });
+  upsertModel({ id: "cold-video-b", backend: "external", kind: "video", base_url: "http://127.0.0.1:9/v1" });
+  storage.setFolders("cold-video-a", [own, shared]);
+  storage.setFolders("cold-video-b", [shared]);
+  assert.throws(() => storage.setFolders("cold-video-b", [join(config.modelsDir, "hf")]), /shared cache/);
+  assert.deepEqual(storage.foldersOf(getModel("cold-video-a")!).map((f) => f.path).sort(), [own, shared].sort());
+  asTenant("someone");
+  enterModel("cold-video-b");
+  const mv = storage.moveModel("cold-video-a", "out");
+  await Promise.allSettled(mv.map((x) => x.promise));
+  assert.ok(existsSync(shared), "cold-video-b is in use: the shared folder stays");
+  assert.ok(!existsSync(own), "the folder only cold-video-a needs went");
+  leaveModel("cold-video-b");
+  await storage.ensureInternal(getModel("cold-video-a")!);
+  assert.ok(existsSync(own));
+});
+
+test("another tenant on a model: the status says so (how many, never who), and when it is free again", async () => {
+  resetActivityForTests();
+  // A model server running one job at a time, busy now
+  let busy = true;
+  const srv = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url?.startsWith("/v1/models")) return res.end(JSON.stringify({ data: [{ id: "cold-img", loaded: true, busy, queued: busy ? 2 : 0 }] }));
+    res.statusCode = 404; res.end("{}");
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`;
+  upsertModel({ id: "cold-img", backend: "external", kind: "image", base_url: url });
+  upsertTenant({ id: "cold-b", name: "cold b" }); upsertTenant({ id: "cold-c", name: "cold c" });
+  const b = { authorization: `Bearer ${createKey("cold-b", "t").key}` };
+  const app = Fastify();
+  registerGateway(app);
+  try {
+    asTenant("cold-c");
+    const up = await acquire(getModel("cold-img")!);   // cold-c's job is in flight
+    assert.ok(up.baseUrl);
+    const s = (await app.inject({ method: "GET", url: "/v1/models/cold-img/status", headers: b })).json();
+    assert.deepEqual(s.usage, { yours: 0, others: 1 });
+    assert.equal(s.ready, false);
+    assert.equal(s.wait.reason, "other_tenant");
+    assert.equal(s.runtime.queued, 2);
+    assert.ok(!JSON.stringify(s).includes("cold-c"), "never who");
+    const all = (await app.inject({ method: "GET", url: "/v1/status?kind=image", headers: b })).json();
+    assert.ok(all.models.some((x: { id: string }) => x.id === "cold-img"));
+    asTenant("cold-b");
+    release("cold-img");   // a release by a tenant that holds nothing (a double release) takes nothing off cold-c
+    assert.deepEqual((await app.inject({ method: "GET", url: "/v1/models/cold-img/status", headers: b })).json().usage, { yours: 0, others: 1 });
+    asTenant("cold-c");
+    release("cold-img");
+    busy = false;
+    const free = (await app.inject({ method: "GET", url: "/v1/models/cold-img/status", headers: b })).json();
+    assert.deepEqual(free.usage, { yours: 0, others: 0 });
+    assert.equal(free.ready, true);
+  } finally { await app.close(); srv.close(); }
+});

@@ -1,0 +1,111 @@
+# Cold storage and waiting: the external drive, and what a tenant sees
+
+Owner, 2026-12-23: *"Mux have now an external harddrive, use it for cold storage of models and we hotswap them in when
+a tenant is requesting them. We need to expose something for the tenant app, so it can see the status of the swap;
+also colliding tenants need to know that another tenant is currently using mux, so it needs to wait."*
+
+Code: `server/src/storage.ts` (the folders and their moves), `server/src/activity.ts` (who is using what, why a request
+waits), `server/src/api/status.ts` (what a tenant polls); `runtime/manager.ts` `acquire` calls both. Set up on the Mac
+with `./deploy/cold-storage.sh`. Tests: `server/test/cold-storage.test.ts`.
+
+## The drive
+
+`/Volumes/PortableSSD`: 1 TB APFS, USB, connected 2026-12-23. Writes about 445 MB/s measured, so a 28 GB model moves
+in about a minute. mux keeps its copies in `/Volumes/PortableSSD/mux-cold/<folder>`
+(setting `coldStorageDir`); Spotlight is told not to index the drive. mux never writes there unless the drive is
+mounted: an unmounted `/Volumes/PortableSSD` would be a folder on the internal disk, and mux checks the device.
+
+## What moves
+
+A model's weights are one or more folders directly under `~/.mux/models`. A folder moves whole, and comes back to the
+same path, so nothing that reads it changes: not a llama-server's `-m`, not a launchd model server's plist.
+
+- **Models mux runs itself** (llama.cpp, MLX): their folder is found from their `path`. Symlinked imports
+  (`~/.mux/models/imported/*` pointing into `~/.nexus`) are not under the models folder and never move.
+- **Launchd model servers** (images, video, video-hq, singularity, measure, ideogram, chroma, face, whisper): only
+  their plist knows their folders, so `deploy/cold-storage.sh` tells mux (`PUT /api/admin/storage/folders`). A
+  folder two models share (`wan2.1-vace-1.3b-diffusers`: the VACE model and the camera model's text encoder) goes out
+  only when neither is wanted, and comes in for either.
+- **Never moved:** the shared caches (`hf`, `torch`, `imported`); models in `coldKeepInternal` (the deploy sets the
+  ones used every day and the voice: Qwen3.6, bge-m3, Arch-Router, Qwen3.5-0.8B, Laya, klein 4B, Whisper, MuseTalk,
+  MiniCPM-o); pinned models; a model loaded or with a request in flight.
+
+## When
+
+Every 5 minutes (`coldStorageAuto`), one folder at a time:
+
+- a folder none of whose models was asked for in **7 days** (`coldAfterDays`) goes out, least recently used first.
+  A model added recently counts as used then;
+- below **100 GB free** on the internal disk (`coldMinFreeGb`), folders idle **24 hours** (`coldPressureIdleH`) go too;
+- a folder coming in that does not fit (above the 25 GB `diskReserveGb`) first pushes out folders that already have a
+  checked copy on the drive (a delete only), least recently used first, none used in the last hour.
+
+Going out: the folder is copied to the drive, every file's size and modification time checked against the original,
+and only then deleted from the internal disk. The drive keeps its copy when a folder comes back, so the next time it
+goes out is only a delete (after the same check). A request for a model whose folder is still being copied out stops
+the copy; the folder never left.
+
+Coming in: copied from the drive to `<folder>.partial-in`, checked the same way, renamed into place. Moves in go before
+moves out, and a copy out under way stops for one.
+
+## What a request sees
+
+`acquire` brings a model's folders in before anything else:
+
+- a move expected to take **20 s or less** (`coldWaitInlineS`) is waited for, and the request goes on;
+- a longer one answers at once **503 `model_moving_in`** with `Retry-After` and, in the body, `error.wait`:
+
+```json
+{ "error": { "message": "ltx-2.3-22b is coming in from the external drive (35.9 GB, ~90 s left); ask again then, or follow /v1/models/video-hq/status",
+  "type": "all_models_failed", "code": 503,
+  "wait": { "reason": "moving_in", "model": "ltx-2.3-22b", "retry_after_s": 90, "progress": 0.12, "status_url": "/v1/models/video-hq/status" } } }
+```
+
+- the drive not connected: **503 `storage_offline`**, `wait.reason: "storage_offline"`;
+- on a route, the router moves on to its next model while one comes in, as for any model that cannot take the request
+  now; `wait` is only there when none could;
+- refused for want of memory or a slot (`memory_busy`, `memory_budget`, `queue_timeout`) while another tenant's
+  requests run on the model: `wait.reason: "other_tenant"` with `others` (how many requests, never whose).
+
+`error.type` stays what it was (`all_models_failed` on a route) so a caller keyed on it keeps working; `error.wait` is
+the new part. The Railway gateway keeps a node's `wait` and Retry-After in its own reply.
+
+## What a tenant app polls
+
+`GET /v1/models/{route or model}/status` (the same key; the name as the app asks for it):
+
+```json
+{ "object": "route.status", "id": "video-hq", "kind": "video", "ready": false, "serves_now": null,
+  "wait": { "reason": "moving_in", "progress": 0.41, "retry_after_s": 53 },
+  "models": [ { "id": "ltx-2.3-22b", "kind": "video", "ready": false,
+    "storage": { "state": "moving_in", "bytes": 38540000000, "folders": 3, "progress": 0.41, "done_bytes": 15800000000, "eta_s": 53 },
+    "runtime": { "state": "unloaded", "busy": false, "queued": 0, "inflight": 0 },
+    "usage": { "yours": 0, "others": 0 },
+    "wait": { "reason": "moving_in", "progress": 0.41, "retry_after_s": 53 } } ] }
+```
+
+- `storage.state`: `internal` (ready to load), `moving_in` (with `progress` 0–1, `done_bytes`, `eta_s`), `external`
+  (on the drive; a request brings it in, `eta_s` how long that takes), `unavailable` (on the drive, which is not
+  connected), `moving_out` (still usable: a request stops the move).
+- `runtime.state`: `loaded`, `loading`, `unloaded` (it loads on the first request), or `remote` (a cloud API). A model
+  server also says `busy` (it runs one job at a time) and `queued` (jobs waiting behind it); a llama-server its
+  `slots` and `inflight`.
+- `usage`: requests in flight now, the caller's own (`yours`) and everyone else's (`others`). Who the others are is
+  never said.
+- `ready`: it can take a request now without waiting on the drive, a load or another tenant; else `wait.reason` is one
+  of `moving_in`, `external`, `storage_offline`, `loading`, `other_tenant`, with `retry_after_s`.
+- A route is `ready` when one of its models is (`serves_now` names it): the router falls back to it.
+
+`GET /v1/status[?kind=video]`: every route and model the key may use, each as above. On Railway, a Mac model's
+status is asked of the Mac, and `usage.others` adds the Mac's other callers to Railway's other tenants.
+
+An app waiting for a swap polls the `status_url` every few seconds (or after `retry_after_s`) and sends its request
+when `ready` is true.
+
+## The admin's view
+
+- `GET /api/admin/storage`: the drive, the internal disk's free space, every known folder (state, size, last use,
+  error), the moves under way, what the policy would send out next and why, and the requests in flight per model.
+- `PUT /api/admin/storage/folders {model, paths}`: a launchd model server's folders.
+- `POST /api/admin/storage/models/{id}/in|out`: move one now.
+- `POST /api/admin/storage/tick`: one look now (the 5-minute loop's).

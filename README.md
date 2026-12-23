@@ -85,6 +85,12 @@ own stages before the call, Server-Timing style: `prompt_build;dur=120`). Answer
 Every chat, messages and voice turn is a row of turn stats (no words kept, 30 days): the Speed page, and
 `GET /api/admin/speed`, `/speed/turns`, `/speed/turns/:id`, `/speed/trace/:trace`, `/speed/live` (admin token).
 
+Waiting (2026-12-23, `docs/cold-storage.md`): models nobody used for a week sit on the Mac's external drive and come
+back when asked for. A request that has to wait for that answers 503 with `Retry-After` and `error.wait` (`reason`:
+`moving_in`, `storage_offline` or `other_tenant`; `status_url`). `GET /v1/models/{route or model}/status` says whether
+it is `ready`, where its weights are (`storage.state`, `progress`, `eta_s`), whether it is loaded, and how many requests
+the caller and others (never who) have in flight on it; `GET /v1/status` lists every route and model the key may use.
+
 ## Web search and the page reader
 
 Every product searches and reads the web through mux with its own key, metered and limited like any call (rate,

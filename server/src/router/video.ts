@@ -9,6 +9,7 @@ import type { Ctx } from "./metering.js";
 import { decide } from "./select.js";
 import { loraCaller, LORA_TENANT_HEADER, parseLoraField, planLoras, type LoraPlan } from "../loras.js";
 import type { Model } from "../models.js";
+import { noteWait, type Wait } from "../activity.js";
 
 /**
  * Video as async jobs (routes `video`, `video-depth`, `video-camera` and `video-subject`): POST /v1/videos/generations starts one and
@@ -39,7 +40,9 @@ interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id:
 export async function upstreamError(res: Response): Promise<{ message: string; type?: string }> {
   const text = (await res.text()).slice(0, 1000);
   try {
-    const e = (JSON.parse(text) as { error?: { message?: string; type?: string } }).error;
+    const e = (JSON.parse(text) as { error?: { message?: string; type?: string; wait?: Wait } }).error;
+    // A node's reason to wait (its model coming in from its drive, another tenant on it): kept for this caller's reply
+    if (e?.wait?.reason) noteWait({ ...e.wait, ...(res.headers.get("retry-after") ? { retry_after_s: Number(res.headers.get("retry-after")) } : {}) });
     if (e?.message) return { message: e.message, type: e.type };
   } catch { /* plain text */ }
   return { message: text.slice(0, 300) || `HTTP ${res.status}` };

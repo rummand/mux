@@ -767,6 +767,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self._path()
         if path in ("", "/health", "/v1/models"):
             return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "loaded": loaded(), "busy": bool(active_jobs()) or _gpu.locked(),
+                                                                "queued": sum(1 for j in list(_jobs.values()) if j.status == "queued"),
                                                                 **mux_governed.health(_last_used, active_jobs())}]})
         parts = path.split("/")  # ["", "v1", "videos", id, ("content")]
         if len(parts) in (4, 5) and parts[1:3] == ["v1", "videos"]:

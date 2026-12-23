@@ -29,6 +29,7 @@ import { freeIdle, startRuntime, status, stopAll } from "./runtime/manager.js";
 import { liveAverages, startLive } from "./runtime/live.js";
 import { systemStats } from "./runtime/system.js";
 import { startSpeed } from "./speed.js";
+import { startStorage } from "./storage.js";
 
 /** First boot: the routes every SaaS can name, and Laya for System One. Models are added by download or import. */
 function seed() {
@@ -124,7 +125,7 @@ if (existsSync(config.webDir)) {
 
 seed();
 // A gateway holds no models of its own; everything it routes to is a provider's.
-if (config.role !== "gateway") { adoptDownloaded(); startRuntime(); startPresence(freeIdle); }
+if (config.role !== "gateway") { adoptDownloaded(); startRuntime(); startPresence(freeIdle); startStorage(); }
 startProviderSync();
 samplers();
 startSpeed();

@@ -12,6 +12,8 @@ import { evictable, evictionOrder, Governor, type Backend, type Policy } from ".
 import { admit, presence, Resting, setLoadReader } from "../presence.js";
 import type { Priority } from "../priority.js";
 import { QueueTimeout, SlotGate } from "./slots.js";
+import { currentTenant, enterModel, leaveModel, noteWait, statusUrl, usage } from "../activity.js";
+import { ensureInternal, setBusyCheck, StorageWait } from "../storage.js";
 
 const GB = 1024 ** 3;
 const RUN_DIR = join(config.home, "run");
@@ -76,15 +78,19 @@ const serviceInflight = new Map<string, number>();
  * grows well past what it holds idle). A service with several models (the measure server: depth and reconstruct) is
  * asked about this model's own entry.
  */
-async function serviceState(m: Model): Promise<{ loaded: boolean; needGb?: number }> {
+async function serviceState(m: Model): Promise<{ loaded: boolean; needGb?: number; busy?: boolean; queued?: number }> {
   try {
     const r = await fetch(`${(m.base_url ?? "").replace(/\/$/, "")}/models`, { signal: AbortSignal.timeout(1500) });
-    const d = (await r.json()) as { data?: { id?: string; loaded?: boolean; need_gb?: number }[] };
+    const d = (await r.json()) as { data?: { id?: string; loaded?: boolean; need_gb?: number; busy?: boolean; queued?: number }[] };
     const own = (d.data ?? []).filter((x) => x.id === (m.upstream_model || m.id));
     const entries = own.length ? own : d.data ?? [];
     const flags = entries.map((x) => x.loaded).filter((x) => typeof x === "boolean");
     const needs = entries.map((x) => x.need_gb).filter((x): x is number => typeof x === "number" && Number.isFinite(x));
-    return { loaded: flags.length ? flags.some(Boolean) : true, ...(needs.length ? { needGb: Math.max(...needs) } : {}) };
+    // busy and queued are the whole server's (one GPU job at a time), not this model's alone
+    const all = d.data ?? [];
+    const busy = all.some((x) => x.busy === true);
+    const queued = Math.max(0, ...all.map((x) => (typeof x.queued === "number" ? x.queued : 0)));
+    return { loaded: flags.length ? flags.some(Boolean) : true, ...(needs.length ? { needGb: Math.max(...needs) } : {}), busy, queued };
   } catch { return { loaded: false }; }
 }
 
@@ -300,8 +306,31 @@ export interface AcquireStats { admitMs: number; loadMs: number; slotWaitMs: num
 export const newAcquireStats = (): AcquireStats => ({ admitMs: 0, loadMs: 0, slotWaitMs: 0, reasons: [], concurrent: 0, ahead: 0 });
 export interface AcquireOptions { priority?: Priority; signal?: AbortSignal; stats?: AcquireStats; noSlot?: boolean }
 
-/** Load a model if it is not, and say where to reach it. Pair every call with `release`. */
+/**
+ * Load a model if it is not, and say where to reach it. Pair every call with `release`. Its weights are brought in from
+ * the external drive first when they are there (storage.ts), and the request is counted against its tenant while it
+ * runs (activity.ts), so another tenant can be told it has to wait.
+ */
 export async function acquire(m: Model, opts: AcquireOptions = {}): Promise<Upstream> {
+  if (m.enabled && (isLocal(m) || isLocalService(m))) {
+    try { await ensureInternal(m); }
+    catch (e) { if (e instanceof StorageWait) throw new ModelUnavailable(e.message, 503, e.type, e.retryAfterS); throw e; }
+  }
+  try {
+    const up = await acquireModel(m, opts);
+    enterModel(m.id);
+    return up;
+  } catch (e) {
+    const u = usage(m.id, currentTenant());
+    // Refused for want of memory or a slot while others run on it: they are why this caller waits
+    if (u.others > 0 && e instanceof ModelUnavailable && ["memory_busy", "memory_budget", "queue_timeout"].includes(e.type)) {
+      noteWait({ reason: "other_tenant", model: m.id, status_url: statusUrl(m.id), others: u.others, ...(e.retryAfterS ? { retry_after_s: e.retryAfterS } : {}) });
+    }
+    throw e;
+  }
+}
+
+async function acquireModel(m: Model, opts: AcquireOptions): Promise<Upstream> {
   if (!m.enabled) throw new ModelUnavailable(`${m.id} is disabled`, 403, "model_disabled");
   if (m.backend === "external" || m.backend === "jev" || m.backend === "node") {
     const p = m.provider_id ? getProvider(m.provider_id) : undefined;
@@ -359,6 +388,7 @@ export async function acquire(m: Model, opts: AcquireOptions = {}): Promise<Upst
 
 /** A request done: its slot back to the gate (its own class, else the newest), unless it never took one (`slot` false: warm). */
 export function release(id: string, priority?: Priority | null, slot = true) {
+  leaveModel(id);
   const list = slot ? granted.get(id) : undefined;
   if (list?.length) {
     const i = priority ? list.lastIndexOf(priority) : -1;
@@ -455,6 +485,23 @@ export function hotness() {
 }
 
 export const isLoaded = (id: string) => instances.get(id)?.state === "ready";
+
+/** A model's runtime, for its status: loaded or not (a model server says so itself), and whether its server is busy. */
+export async function runtimeOf(m: Model): Promise<{ state: "loaded" | "loading" | "unloaded" | "remote"; busy?: boolean; queued?: number; slots?: number; inflight?: number }> {
+  if (isLocal(m)) {
+    const i = instances.get(m.id);
+    return { state: !i || i.state === "failed" || i.state === "unloading" ? "unloaded" : i.state === "ready" ? "loaded" : "loading", slots: slotsOf(m), inflight: i?.inflight ?? 0 };
+  }
+  if (isLocalService(m)) {
+    const st = await serviceState(m);
+    return { state: st.loaded ? "loaded" : "unloaded", busy: !!st.busy || (serviceInflight.get(m.id) ?? 0) > 0, queued: st.queued ?? 0, inflight: serviceInflight.get(m.id) ?? 0 };
+  }
+  return { state: "remote" };
+}
+
+// Cold storage asks before a folder leaves the internal disk: a model loaded or in use keeps it
+setBusyCheck(async (m) => isLocal(m) ? instances.has(m.id) || pending.has(m.id)
+  : isLocalService(m) ? (serviceInflight.get(m.id) ?? 0) > 0 || (await serviceState(m)).loaded : false);
 export const instanceState = (id: string) => instances.get(id)?.state ?? null;
 export const loadedIds = () => [...instances.keys()];
 

@@ -15,6 +15,8 @@ import { snapshot } from "../router/health.js";
 import { addCloudModel, addFreeTier, getProvider, joinNode, listProviders, PRESETS, remoteModels, removeProvider, saveProvider, syncNode, type Provider } from "../providers.js";
 import { decide, features } from "../router/select.js";
 import { inflightNow } from "../router/limits.js";
+import { coldRoot, driveOnline, folders, freeGb, moveModel, moving, plan, setFolders, tick as storageTick } from "../storage.js";
+import { inUseNow } from "../activity.js";
 import { live } from "../router/metering.js";
 import { estimateGb, failures, governorUnloadNow, isLoaded, memoryReport, status, unload, warm } from "../runtime/manager.js";
 import { live as liveSystem } from "../runtime/live.js";
@@ -139,6 +141,24 @@ export function registerAdmin(app: FastifyInstance) {
       try { await warm(id); return { ok: true }; } catch (e) { return reply.code(503).send({ error: (e as Error).message }); }
     });
     api.post("/models/:id/unload", async (req) => ({ ok: await unload((req.params as { id: string }).id, "unloaded from the admin API") }));
+    // Cold storage (storage.ts, docs/cold-storage.md): the folders, the moves under way, what would go out now
+    api.get("/storage", async () => ({
+      drive: { dir: coldRoot(), online: driveOnline(), free_gb: driveOnline() ? Math.round(freeGb(coldRoot())) : null },
+      internal_free_gb: Math.round(freeGb()), folders: folders(), moving: moving(), plan: plan(), in_use: inUseNow(),
+    }));
+    api.put("/storage/folders", async (req, reply) => {
+      const b = (req.body ?? {}) as { model?: string; paths?: string[] };
+      if (!b.model || !Array.isArray(b.paths)) return reply.code(400).send({ error: { message: "model and paths are required" } });
+      try { setFolders(b.model, b.paths); } catch (e) { return reply.code(400).send({ error: { message: (e as Error).message } }); }
+      return { ok: true, folders: folders().filter((f) => f.models.includes(b.model!)) };
+    });
+    api.post("/storage/models/:id/:dir", async (req, reply) => {
+      const { id, dir } = req.params as { id: string; dir: string };
+      if (dir !== "in" && dir !== "out") return reply.code(400).send({ error: { message: "in or out" } });
+      try { return { ok: true, moves: moveModel(id, dir).map((m) => ({ path: m.path, dir: m.dir, phase: m.phase })) }; }
+      catch (e) { return reply.code(400).send({ error: { message: (e as Error).message } }); }
+    });
+    api.post("/storage/tick", async () => { await storageTick(); return { ok: true, moving: moving() }; });
     api.get("/models/:id/log", async (req) => {
       const p = join(config.logsDir, "models", `${(req.params as { id: string }).id}.log`);
       if (!existsSync(p)) return { log: "" };

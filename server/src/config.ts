@@ -65,6 +65,20 @@ export const defaultSettings = {
    * unloaded for idleness and for room in every mode, as before, under the same rules.
    */
   governorMode: "idle" as "observe" | "idle" | "swap",
+  /**
+   * Cold storage (storage.ts, docs/cold-storage.md): model folders nobody has asked for in `coldAfterDays` go to this
+   * folder on the external drive and come back when a model of theirs is asked for. Below `coldMinFreeGb` free on the
+   * internal disk, folders idle `coldPressureIdleH` hours go too. A move in expected to take `coldWaitInlineS` or less is
+   * waited for; a longer one answers 503 model_moving_in with Retry-After and a status URL. `coldKeepInternal`: model
+   * ids never sent out (pinned models never are either).
+   */
+  coldStorageDir: env.MUX_COLD_DIR ?? "/Volumes/PortableSSD/mux-cold",
+  coldStorageAuto: true,
+  coldAfterDays: 7,
+  coldMinFreeGb: 100,
+  coldPressureIdleH: 24,
+  coldWaitInlineS: 20,
+  coldKeepInternal: [] as string[],
   /** A model hot for less than this is never unloaded to make room (no thrash). */
   governorMinHotSec: 120,
   /** A model loaded this often in the last hour is kept hot rather than unloaded again (0: no limit). */

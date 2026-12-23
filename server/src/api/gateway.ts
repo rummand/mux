@@ -17,6 +17,8 @@ import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
 import { cancelScene, createScene, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
 import { authenticate, mayUse } from "../tenants.js";
+import { asTenant, currentWait } from "../activity.js";
+import { registerStatus } from "./status.js";
 import { classify, parseStages } from "../priority.js";
 import { anthropicErrorType, fromOpenAI, StreamTranslator, toOpenAI, type MessagesBody } from "./anthropic.js";
 
@@ -30,14 +32,18 @@ function bearer(req: FastifyRequest): string {
 
 const header = (req: FastifyRequest, name: string) => (typeof req.headers[name] === "string" ? (req.headers[name] as string) : null);
 
+/** `wait`: why the caller has to wait and where to follow it (a model coming in from the external drive, another
+ *  tenant on it: activity.ts), when that is why it was refused. */
 function errorBody(flavour: Flavour, e: MuxError) {
+  const wait = e.status >= 500 || e.status === 429 ? currentWait() : undefined;
   return flavour === "anthropic"
-    ? { type: "error", error: { type: anthropicErrorType(e.status), message: e.message } }
-    : { error: { message: e.message, type: e.type, code: e.status } };
+    ? { type: "error", error: { type: anthropicErrorType(e.status), message: e.message, ...(wait ? { wait } : {}) } }
+    : { error: { message: e.message, type: e.type, code: e.status, ...(wait ? { wait } : {}) } };
 }
 
 function sendError(reply: FastifyReply, flavour: Flavour, e: MuxError) {
-  if (e.retryAfterS) reply.header("retry-after", String(e.retryAfterS));
+  const retry = e.retryAfterS ?? (e.status >= 500 || e.status === 429 ? currentWait()?.retry_after_s : undefined);
+  if (retry) reply.header("retry-after", String(retry));
   return reply.code(e.status === 499 ? 400 : e.status).send(errorBody(flavour, e));
 }
 
@@ -63,6 +69,7 @@ function begin(req: FastifyRequest, reply: FastifyReply, endpoint: string, flavo
   ctx.stageHeader = header(req, "x-mux-stage");
   ctx.stages = parseStages(ctx.stageHeader);
   const requestedModel = typeof (body as { model?: unknown }).model === "string" ? (body as { model: string }).model : null;
+  asTenant(who.tenant.id, requestedModel);
   const cls = classify({ header: header(req, "x-mux-priority"), tenant: who.tenant.id, endpoint, agent: ctx.agent, tags, model: requestedModel });
   ctx.priority = cls.priority; ctx.priorityWhy = cls.why;
   ctx.bodyReq = logBody ? req.body : null;
@@ -493,6 +500,8 @@ export function registerGateway(app: FastifyInstance) {
     if (!authenticate(bearer(req))) return sendError(reply, "anthropic", new MuxError(401, "invalid_api_key", "a mux API key is required"));
     return { input_tokens: features(toOpenAI({ ...(req.body as MessagesBody), max_tokens: (req.body as MessagesBody).max_tokens ?? 1 })).inputTokens };
   });
+
+  registerStatus(app);
 
   // What this key can ask for: the routes first (what most callers should use), then the models by name.
   app.get("/v1/models", async (req, reply) => {
