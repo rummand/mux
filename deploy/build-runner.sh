@@ -63,6 +63,10 @@ for kv in "KeepAlive bool true" "ProcessType string Background" "Nice integer 10
   /usr/libexec/PlistBuddy -c "Delete :$1" "$PLIST" 2>/dev/null || true
   /usr/libexec/PlistBuddy -c "Add :$1 $2 $3" "$PLIST"
 done
+# svc.sh's SessionCreate gives the runner a security session of its own, where the login keychain is locked even while
+# the owner is logged in, so codesign fails with errSecInternalComponent (Still's iPhone build, 2026-12-24). Without it
+# the runner shares the login session and signs with the keychain the owner unlocked.
+/usr/libexec/PlistBuddy -c "Delete :SessionCreate" "$PLIST" 2>/dev/null || true
 ./svc.sh start >/dev/null
 echo "✓ $NAME serves $REPO (labels self-hosted,$LABELS), Node $(PATH="$PATH_FOR_RUNNER" node -v 2>/dev/null || echo none)"
 echo "  mux shows it on Services → Build server within a minute; GitHub: https://github.com/$REPO/settings/actions/runners"
