@@ -491,6 +491,9 @@ export function registerBuild(api: FastifyInstance) {
   api.post("/build/runners/:name/restart", async (req, reply) => {
     const l = (await localRunners()).find((x) => x.name === (req.params as { name: string }).name);
     if (!l) return reply.code(404).send({ error: "no such runner on this Mac" });
+    // A restart kills the job it is running (Still's iPhone builds, 2026-12-24: the keeper restarted a busy runner for
+    // the jobs queued behind it, nine times in a morning). Only with ?force=1, from the owner.
+    if (remote.get(l.name)?.busy && (req.query as { force?: string }).force !== "1") return reply.code(409).send({ error: `${l.name} is running a job: a restart would kill it. Jobs queued behind it are waiting their turn; force=1 restarts anyway.` });
     restarted.set(l.name, now());
     await restartRunner(l, "restarted from the dashboard");
     return { ok: true };

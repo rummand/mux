@@ -118,6 +118,9 @@ async function look() {
   const waiting = db.prepare("SELECT * FROM build_jobs WHERE status IN ('queued', 'waiting', 'pending') AND created_at < ?").all(t - 20 * 60_000) as JobRow[];
   for (const repo of new Set(locals.map((l) => l.repo))) {
     const w = waiting.filter((j) => j.repo === repo);
+    // Behind a job on every one of the repository's runners they are waiting their turn, not for a broken runner.
+    const mine = locals.filter((l) => l.repo === repo);
+    if (w.length && mine.every((l) => remote.get(l.name)?.status === "online" && remote.get(l.name)?.busy)) continue;
     if (w.length) open("queue", repo, repo, `${w.length} job(s) in ${repo} waiting over 20 minutes for a runner`, w.map((j) => `job ${j.id} ${key(j)} (${j.branch}) asks for ${parse<string>(j.labels).join(",")}, waiting ${Math.round((t - j.created_at) / 60_000)} min: ${j.url}`).join("\n"), w[0].id);
     else close("queue", repo, "nothing waits over 20 minutes");
   }
@@ -186,7 +189,7 @@ const BRIEF = `You are mux's build keeper: you run the build server, the GitHub 
 Your operations (call them with mux_api; they run at once):
 - GET /build?range=24h — runners, jobs, failures, queue, timeline, load. GET /build/resources?fresh=1 — disk, memory, Xcode, each runner's work folder, Node and launchd settings.
 - GET /build/jobs/{id}/log?grep=<regex>&lines=<n> — a job's log from GitHub (grep keeps matching lines and 2 around; else the last n lines). Read it before you say anything about a failure. Logs run to thousands of lines and passing tests often have \"error\" in their names: grep for what fails, e.g. grep=##\\[error\\]|✖|not ok|FAIL|Error:|error TS|exit code [1-9] first, then read around what you find.
-- POST /build/runners/{name}/restart · /clean (empties an idle runner's work folder; the tool cache stays) · /harden (KeepAlive and background priority, idle only).
+- POST /build/runners/{name}/restart (never while it runs a job: that kills the job, and mux refuses with 409; jobs queued behind a busy runner are waiting their turn, not a fault) · /clean (empties an idle runner's work folder; the tool cache stays) · /harden (KeepAlive and background priority, idle only).
 - POST /build/jobs/{id}/rerun — once per job, and only when the failure was the build server's (the runner died, the disk filled, a network fetch failed, a tool on the Mac was missing or wrong) or plainly flaky (it passed on the same commit before). Never re-run a real test or build failure.
 - POST /build/say {repo, body, job?, comment?} — write to a repository: with job, on that job's pull request (or its commit if it has none); without, in the repository's "${THREAD}" issue, where it writes to you. With comment (the API url of a comment you wrote, listed in the case), edit that comment instead of writing a new one. Plain, short, specific: what failed, the error lines (quoted from the log), the cause, and what you did or what the repository should change. Sign nothing: mux adds its signature.
 Anything else (models, routes, settings, the Mac) is recorded as a proposal for the owner; call it with a clear "why" if it is the right fix.
