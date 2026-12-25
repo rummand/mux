@@ -170,7 +170,7 @@ ok("a camera LoRA rides with --lora: alone on generate, after the Union-Control 
 
 # ── 400s ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 for change, word in [({"label": False}, "label"), ({"model": "video"}, "model"), ({"seconds": 11}, "seconds"), ({"fps": 60}, "fps"),
-                     ({"size": "832x480"}, "size"), ({"prompt": " "}, "prompt"), ({"seed": -1}, "seed"),
+                     ({"size": "832x480"}, "size"), ({"size": "1920x1088"}, "size"), ({"prompt": " "}, "prompt"), ({"seed": -1}, "seed"),
                      ({"control": {"type": "normal", "video_b64": "AA=="}}, "control.type"), ({"control": {"type": "pose"}}, "control.video_b64"),
                      ({"control": {"type": "depth", "video_b64": "AA==", "format": "png16-zip"}}, "control.format"),
                      ({"reference_images_b64": ["AA=="]}, "reference_images_b64"), ({"image_b64": "bm90IGFuIGltYWdl"}, "image_b64"),
@@ -233,4 +233,63 @@ ok("progress follows the two denoising bars; a cancel kills ltx-2-mlx at once")
 
 assert hq.frames_for(96) == 97 and hq.frames_for(97) == 97 and hq.frames_for(1) == 1 and hq.frames_for(120) == 121
 ok("frames_for: 8k+1")
+
+# ── LTX-2.5: the same server as a second agent (video-hq-25), detected from the pack ─────────────────────────────────
+pack25 = os.path.join(tmp, "pack25")
+os.makedirs(pack25)
+open(os.path.join(pack25, "text_encoder_config.json"), "w").write("{}")   # what makes a pack 2.5 (its own Gemma 4)
+l2r = os.path.join(tmp, "layout-to-render.safetensors")
+os.environ.update({"MUX_HQ_PACK": pack25, "MUX_HQ_MODEL": "ltx-2.5-22b", "MUX_HQ_ROUTE": "video-hq-25",
+                   "MUX_HQ_GEMMA": os.path.join(tmp, "no-gemma-3-here"), "MUX_HQ_CONTROL_LORA": l2r})
+spec25 = importlib.util.spec_from_file_location("hq_server_25", os.path.join(here, "hq_server.py"))
+hq25 = importlib.util.module_from_spec(spec25)
+spec25.loader.exec_module(hq25)
+assert hq25.IS25 and hq25.LTX == "2.5" and hq25.CONTROL_TYPES == ("layout",) and "1088x1920" in hq25.SIZES and "1088x1920" not in hq.SIZES
+server25 = hq25.start(0)
+port25 = server25.server_address[1]
+threading.Thread(target=server25.serve_forever, daemon=True).start()
+port23, port = port, port25   # call() and wait() now speak to the 2.5 server
+s, j = call("GET", "/health")
+assert s == 200 and j["data"][0]["id"] == "ltx-2.5-22b", j
+B25 = {"model": "video-hq-25", "prompt": "A woman walks along a glass wall at golden hour", "seconds": 1, "size": "768x1344", "seed": 9}
+s, j = call("POST", "/v1/videos/generations", {**B25, "image_b64": png_b64((720, 1280))})
+assert s == 202 and j["model"] == "ltx-2.5-22b", (s, j)
+done = wait(j["id"])
+assert done["status"] == "succeeded" and done["label_burned"] is True, done
+a = args()
+i = a.index("--image")
+assert a[:2] == ["generate", "--distilled"] and "--gemma" not in a and g("--model") == pack25 and a[i + 2:i + 4] == ["0", "1.0"], a
+assert (g("--width"), g("--height"), g("--frames")) == ("768", "1344", "25"), a
+s, data = call("GET", f"/v1/videos/{j['id']}/content")
+st = frames_of(data)["streams"][0]
+assert (st["width"], st["height"], int(st["nb_read_frames"])) == (768, 1344, 24), st
+ok("LTX-2.5: detected from the pack, its own text encoder (no --gemma), portrait 768x1344 from a first frame, the AI label burned in")
+
+s, j = call("POST", "/v1/videos/generations", {**B25, "size": "1088x1920", "seconds": 2})
+assert wait(j["id"])["status"] == "succeeded"
+a = args()
+assert (g("--width"), g("--height"), g("--frames")) == ("1088", "1920", "49"), a
+ok("LTX-2.5: 1088x1920 (and 1920x1088), the 1080p sizes 2.3 refuses")
+
+for change, word in [({"label": False}, "label"), ({"model": "video-hq"}, "video-hq-25"), ({"size": "1088x1920", "seconds": 6}, "seconds"),
+                     ({"control": {"type": "depth", "video_b64": "AA=="}}, "video-hq"),
+                     ({"loras": [{"id": "x", "scale": 1, "path": cam}]}, "loras"),
+                     ({"control": {"type": "layout", "video_b64": mp4_b64(640, 360, 20)}, "image_b64": png_b64((768, 1344))}, "not installed")]:
+    s, j = call("POST", "/v1/videos/generations", {**B25, **change})
+    assert s == 400 and word in j["error"]["message"], (change, s, j)
+open(l2r, "wb").write(b"x")
+s, j = call("POST", "/v1/videos/generations", {**B25, "control": {"type": "layout", "video_b64": mp4_b64(640, 360, 20)}})
+assert s == 400 and "image_b64" in j["error"]["message"], (s, j)
+ok("LTX-2.5 400s: the label stays on, depth/pose/edges and LoRAs point to video-hq, 1080p is capped, layout needs its IC-LoRA and a look")
+
+s, j = call("POST", "/v1/videos/generations", {**B25, "size": "1088x1920", "seconds": 2, "image_b64": png_b64((1080, 1920)),
+                                               "control": {"type": "layout", "video_b64": mp4_b64(360, 640, 30)}})
+done = wait(j["id"])
+assert done["status"] == "succeeded" and done["label_burned"] is True, done
+a = args()
+i = a.index("--image")
+assert a[0] == "ic-lora" and "--gemma" not in a and "--stage-2-ic-lora" in a and a[i + 2:i + 4] == ["-1", "1.0"], a
+assert g("--lora") == l2r and a[a.index("--lora") + 2] == "1.0" and a[a.index("--video-conditioning") + 2] == "1.0", a
+ok("LTX-2.5 layout: Layout-To-Render at 1.0 in both stages (--stage-2-ic-lora), the look one frame before the clip (-1), as its card")
+port = port23
 print("all hq_server tests passed")

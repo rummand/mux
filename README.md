@@ -475,7 +475,15 @@ launchd agent com.mux.video-hq (:8330, one `ltx-2-mlx` process per job, nothing 
 It becomes `ltx-2.3-22b` on the route `video-hq` (kind `video`, **opt-in**: a tenant needs `+video-hq`). Same job API,
 with `model: "video-hq"`, `seconds` 1–8, `fps` 24, `size` up to `"1344x768"`, `image_b64` (the first frame),
 `control?: {type: "depth" | "pose" | "edges", video_b64}`; the AI label is burned into every frame and cannot be turned
-off. LTX-2.5 and Layout-To-Render are gated on Hugging Face (the owner's click): the same server takes their pack.
+off.
+
+LTX-2.5 (2026-12-25, `docs/video-hq-25.md`): `./deploy/video-hq-25.sh` runs the same `hq_server.py` a second time
+(MUX_HQ_LTX=2.5, launchd com.mux.video-hq-25, :8340) on **LTX-2.5 22B** distilled int8 (`dgrauet/ltx-2.5-mlx-q8`, its own
+Gemma 4 text encoder, 45 GB) through **ltx-2-mlx v0.19.1** in its own venv, as `ltx-2.5-22b` on the opt-in route
+`video-hq-25`: 768x448 to 1344x768 and portrait, plus 1920x1088 / 1088x1920 (≤ 5 s), a first frame, and
+`control: {type: "layout"}` (Lightricks' Layout-To-Render IC-LoRA). The 2.5 repos are gated: the script checks the
+Mac's token first and names the URL to accept; `--mirror REPO@REV` takes a byte-identical community copy instead.
+Its weights are downloaded to the external drive and come in when used. `--railway` opens it to Thread.
 
 LoRAs (2026-12-23, `docs/loras.md`; phases 1 and 2 of Thread's proposal): a library in `~/.mux/loras/<family>/` —
 safetensors only, the header read and never run, ≤ 2.5 GB, SHA-256 kept and checked — fed from huggingface.co, civitai.com

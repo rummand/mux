@@ -46,6 +46,8 @@ Mac, then fetch the 2.5 pack's distilled parts (~45 GB of the 75 GB pack: skip `
 and point `MUX_HQ_PACK` at it; the port detects 2.5 from the pack, and Layout-To-Render goes where the Union-Control LoRA
 is. The server's API does not change.
 
+> **2026-12-25:** LTX-2.5 is now its own route, `video-hq-25` (the same server as a second agent): `docs/video-hq-25.md`.
+
 ## Licences (read 2026-12-18)
 
 - **LTX-2.3 weights and the IC-LoRA: LTX-2.x Community License Agreement** (dated 2026-08-11, amended 2026-11-11;
@@ -68,6 +70,19 @@ is. The server's API does not change.
 - **ltx-2-mlx: MIT** (keep its copyright notice). **MLX: MIT.**
 - Under the owner's standing rule (research, not commercial, the world as our location) all of this may be served. If a
   tenant starts charging for output from it, raise the USD 10 M threshold and Attachment A item 20 with the owner first.
+- **Adult LoRAs on LTX-2.3 (2026-12-25).** Lightricks' Acceptable Use Policy (referenced by Attachment A) **bars
+  sexually explicit output**. Told so, the owner decided on 2026-12-25: *"We don't care we are in development mode."* So
+  family `ltx2` takes adult LoRAs behind mux's one adult gate (docs/loras.md: admin-added only, seen and used only by
+  tenants with `+adult-loras`, the Mac naming each Railway tenant), and the built-in set `ltx-adult` holds
+  **DR34ML4Y v3 for LTX-2.3** (`ltx-dr34ml4y`; Civitai model 1811313, version 3082662 "DR34ML4Y_LT3X_v3", base model
+  LTXV 2.3, 1.85 GB, SHA-256 `79aa47aafc9079dfac59bf1ddef722bc1878f775e19887e67c534d7615347efc`; by c0ur4ge and ERA5ER
+  (DR34MSC4PE); Civitai licence: derivatives not allowed (we publish none), credit not required, commercial use: rent on
+  Civitai only; poi false, minor false; tags wan, nsfw, pov, oral, concept, sex and act names; trigger words
+  `m15510n4ry`, `bl0wj0b`, `d0ubl3_bj`, `d0gg1e`, `c0wg1rl`, `r3v3rs3_c0wg1rl`). Fetched with the owner's Civitai key
+  (`~/.mux/civitai.env`): `POST /api/admin/loras/builtins?set=ltx-adult`. **Not verified:** its tensor names were not
+  read here (Civitai's download needs the key); mux checks them on fetch and refuses the file (`family_unsupported`) if
+  they are not LTX-2.3's. Refusals for illegal content, minors, real people and non-consent, and the burned-in AI label,
+  are unchanged. **Raise the AUP with the owner again before any public or paid use.**
 
 ## The API
 

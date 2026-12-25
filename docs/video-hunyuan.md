@@ -83,8 +83,10 @@ and illegal-content checks (unchanged).
 **Search (2026-12-25):** Hugging Face has no adult LoRA for HunyuanVideo **1.5**; every "Hunyuan NSFW" LoRA there is for
 HunyuanVideo 1.0, a different architecture (3072 wide, single blocks) that 1.5 cannot load. On Civitai the credible
 set is **MrReclusive666's "HyV 1.5"** LoRAs, trained on 1.5 720p T2V FP16. Civitai answers 401 to a download without an
-account key, so **owner: put `CIVITAI_TOKEN=<your Civitai API key>` in `~/.mux/civitai.env` (chmod 600)**; the deploy
-hands it to the Mac's mux in memory (stdin, never printed, never committed) and mux sends it only to civitai.com.
+account key, so **owner: put `CIVITAI_TOKEN=<your Civitai API key>` in `~/.mux/civitai.env` (chmod 600)**; mux reads it
+there on each use (never logged, never in the repo) and sends it only to civitai.com. They are the built-in set
+`hunyuan-adult`: `POST /api/admin/loras/builtins?set=hunyuan-adult` (one gate and one selector for every family:
+docs/loras.md).
 
 | id | Civitai | SHA-256 (Civitai's, read 2026-12-25) | Size |
 |---|---|---|---|
@@ -109,7 +111,8 @@ v0.5 ("work in progress").
 
 **Who may use them:** nobody by default. A tenant needs `+adult-loras` (and `+video-hunyuan`); a Railway tenant needs
 `+adult-loras` on Railway **and** `+adult-loras:<tenant>` on this Mac's `gateway-railway` (the Mac decides; a header
-alone never opens them). `./deploy/video-hunyuan.sh --railway` opens them for **thread only** and says so in its log.
+alone never opens them; the older blanket `+adult-loras` on gateway-railway still passes every Railway tenant Railway
+opted in). Only the admin adds an adult LoRA. `./deploy/video-hunyuan.sh --railway` opens them for **thread only** and says so in its log.
 A tenant not opted in neither sees nor uses them (`lora_not_found`), and cannot add an adult LoRA of its own (`adult`).
 
 ## API

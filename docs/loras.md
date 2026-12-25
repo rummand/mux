@@ -37,6 +37,7 @@ on 2026-12-23 (headers only, by range request):
 | `flux3` — FLUX 3 Image Klein → route `image-edit-hq` | `mode_blocks.*` / `content_mode_blocks.*` / `txt_mode_blocks.*`, ≤ 28 single blocks, 3072 wide, or metadata naming flux3 | `liseolb9-eng/web2n-flux3-klein-lora`, `SimpleTuner/flux-3-klein-image-photo-aesthetics-distilled-assisted-1024` |
 | `ltx2` — LTX-2.3 → route `video-hq` | `transformer_blocks.N.attn1/attn2…` (48 blocks, 4096 wide); `model_version` 2.3.x when the metadata gives one, another version refused | `Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control` (`model_version: 2.3.0`) |
 | `hunyuan15` — HunyuanVideo 1.5 → route `video-hunyuan` (2026-12-25) | Tencent's / ComfyUI's / musubi's `double_blocks.N.img_attn_q` … `txt_mlp.fc2` (or kohya's `lora_unet_double_blocks_N_…`), or diffusers' `transformer_blocks.N.attn.add_q_proj` … with no single blocks; ≤ 54 blocks, 2048 wide | shaped after MrReclusive666's HyV 1.5 LoRAs (Civitai; stand-ins only, docs/video-hunyuan.md) |
+| `wan22` — Wan 2.2 A14B → route `video-wan` (2026-12-25) | `blocks.N.self_attn\|cross_attn.q\|k\|v\|o`, `blocks.N.ffn.0\|2`, 5120 wide, ≤ 40 blocks; kohya names refused (mlx-video would not apply them). A file per expert, `<id>-high` / `<id>-low`, the partner added by mux | `lightx2v/Wan2.2-Lightning`, `lopi999/Wan2.2-I2V_General-NSFW-LoRA` (docs/video-wan.md) |
 
 Refused as `family_unsupported`: FLUX.1 (19/38 blocks, MLP 12288), FLUX.2 klein 9B (4096 wide, checked on
 `dx8152/Flux2-Klein-9B-Consistency`) and dev, LTX versions other than 2.3, SD/SDXL text-encoder LoRAs, anything else.
@@ -48,15 +49,39 @@ Refused as `family_unsupported`: FLUX.1 (19/38 blocks, MLP 12288), FLUX.2 klein 
 By the name, trigger words, file name, the source's tags and titles, and the file's metadata (titles, the kohya training
 tags `ss_tag_frequency`): a real person (`likeness`: "celebrity", "lookalike", "deepfake", "actress", … and Civitai's own
 `poi` flag), illegal content (`refused_content`: words about minors in sexual content, non-consent, …), and adult content
-(`adult`: "nsfw", "nude", …, Hugging Face's `not-for-all-audiences`, Civitai's `nsfw` / R and above). **Adult LoRAs
-(2026-12-25, owner: "ADD these Wan and Hunyuan have community adult add-ons")** are taken only for a family that takes
-them (`hunyuan15` today), when the caller names that `family` and is opted in: a tenant with `+adult-loras` (default
-off), a Railway tenant with `+adult-loras:<tenant>` on this Mac's `gateway-railway` (the header alone never opens it),
-or the admin. Such a LoRA is marked `adult: true` and is seen and used only by opted-in callers. Minors, non-consent and
-a real person are refused exactly as before, opted in or not. The built-in adult set: `POST /api/admin/loras/builtins
-{"set": "hunyuan-adult", "civitai_token"}` (docs/video-hunyuan.md). Words are matched whole ("Essex" is not "sex"). A Civitai LoRA whose model data cannot be read is refused,
+(`adult`: "nsfw", "nude", …, Hugging Face's `not-for-all-audiences`, Civitai's `nsfw` / R and above). Words are matched whole ("Essex" is not "sex"). A Civitai LoRA whose model data cannot be read is refused,
 since its flags cannot be checked. Words cannot catch a LoRA that is only a person's name: that is also the tenants' rule
 (LTX's Attachment A, no impersonation without consent), and Thread's consent protections stay as they are.
+
+### Adult LoRAs (2026-12-25; one gate for every family that takes them)
+
+Owner, 2026-12-25: *"ADD these Wan and Hunyuan have community adult add-ons"*; and for LTX: *"We don't care we are in
+development mode."*
+
+- **Families that take them** (`LORA_FAMILIES[…].adult`): `wan22` (video-wan, docs/video-wan.md), `hunyuan15`
+  (video-hunyuan, docs/video-hunyuan.md) and `ltx2` (video-hq, docs/video-hq.md). For any other family an adult LoRA is
+  refused as `adult`, as before.
+- **Only the admin adds one** (`adult: true`); a tenant's own adult LoRA is refused (`adult`). Illegal content, minors,
+  a real person and non-consent are refused exactly as before, adult or not; with an adult LoRA on a request, a prompt
+  about minors or non-consent is refused too (`refused_content`). The AI label stays burned in on every video route.
+- **Who sees and uses them — the Mac decides:** a tenant with `+adult-loras` (default off). A Railway tenant needs
+  `+adult-loras` on Railway (the gateway then sends `x-mux-lora-adult: 1`) **and** this Mac's `gateway-railway` must name
+  it, `+adult-loras:<tenant>` (or the older blanket `+adult-loras`, which passes on every Railway tenant Railway opted
+  in). The header alone never opens them. Not opted in: the LoRA is not seen and not usable (`lora_not_found`).
+- **Built-in sets**, one selector: `POST /api/admin/loras/builtins?set=<set>` or a JSON body `{"set": "<set>"}`:
+  `ltx-camera` (default; `camera` too), `wan-adult`, `hunyuan-adult`, `ltx-adult`. Each pinned by SHA-256. Civitai's
+  downloads need a key: owner, put `CIVITAI_TOKEN=<key>` in `~/.mux/civitai.env` (chmod 600); mux reads it on each use,
+  never logs it, sends it only to civitai.com; without it a Civitai built-in answers `needs_civitai_token`.
+
+| Set | LoRAs | Source |
+|---|---|---|
+| `wan-adult` | `wan-general-nsfw-high/-low`, `wan-dr34ml4y-high/-low` | docs/video-wan.md |
+| `hunyuan-adult` | `hv15-nsfw-core`, `hv15-nsfw-refiner`, `hv15-male-anatomy` (MrReclusive666, Civitai) | docs/video-hunyuan.md |
+| `ltx-adult` | `ltx-dr34ml4y` (DR34ML4Y v3 for LTX-2.3, Civitai version 3082662, SHA-256 `79aa47aa…347efc`) | docs/video-hq.md |
+
+**LTX's licence:** Lightricks' Acceptable Use Policy (part of the LTX-2 Community License) bars sexually explicit
+output. The owner decided on 2026-12-25 to allow adult LoRAs on LTX-2.3 anyway — *"We don't care we are in development
+mode."* Recorded here and in docs/video-hq.md: **raise it with the owner again before any public or paid use.**
 
 ## The API (the contract with Thread)
 

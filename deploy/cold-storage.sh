@@ -57,6 +57,7 @@ depth-pro depth-pro
 wan2.1-vace-1.3b wan2.1-vace-1.3b-diffusers
 lingbot-world-v2-1.3b lingbot-world-v2-1.3b-causal-fast wan2.1-assets wan2.1-vace-1.3b-diffusers
 ltx-2.3-22b ltx-2.3-mlx-q8 gemma-3-12b-it-4bit-mlx ltx-2.3-ic-lora-union-control
+ltx-2.5-22b ltx-2.5-mlx-q8 ltx-2.5-ic-lora-layout-to-render
 minimax-h3-singularity-v2 minimax-h3-singularity-v2-ref2va-mlx-8bit
 fasth3-omni-8step fasth3-omni-8step-v1-mlx-4bit-lowmem
 minimax-h3-base-ref2va minimax-h3-ref2va-mlx-8bit

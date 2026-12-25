@@ -18,7 +18,7 @@
 #   ./deploy/video-hunyuan.sh --railway       also on Railway: route video-hunyuan for the tenants in H3_TENANTS (default
 #                                             thread), and the adult LoRAs opened to thread (+adult-loras)
 # Adult LoRAs (Civitai needs an account key to download): owner, put CIVITAI_TOKEN=<your key> in ~/.mux/civitai.env
-# (chmod 600) and run this again. The key is read here and sent only to this Mac's mux; it is never printed or committed.
+# (chmod 600) and run this again. mux reads it there on each use and sends it only to civitai.com; never printed or committed.
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
@@ -114,20 +114,10 @@ h3_register "$MODEL_ID" "$PORT" "$ROUTE" "HunyuanVideo 1.5 (video-hunyuan; opt-i
 h3_folders "$MODEL_ID" $FOLDERS
 
 echo "→ adult LoRAs for HunyuanVideo 1.5 (Civitai, MrReclusive666; pinned by SHA-256; docs/video-hunyuan.md)"
-CIVITAI_TOKEN=
-# shellcheck disable=SC1091
-[ -f "$MUX_HOME/civitai.env" ] && . "$MUX_HOME/civitai.env"
-if [ -n "${CIVITAI_TOKEN:-}" ]; then
-  # the key goes on stdin (never on a command line, never printed); mux keeps it in memory for these downloads
-  T="$CIVITAI_TOKEN" node -e 'console.log(JSON.stringify({set:"hunyuan-adult",civitai_token:process.env.T}))' \
-    | curl -sf -X POST -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" --data-binary @- "$MUX/loras/builtins" \
-    | js 'for (const l of j.data||[]) console.log("  "+l.id+": "+l.status+(l.error?" ("+l.error+")":""))' || echo "  (mux refused: see its log)"
-  echo "  they download into the LoRA library (1.7 GB): GET /api/admin/loras shows them ready; adult LoRAs are visible only to tenants with +adult-loras"
-else
-  echo "  skipped: Civitai needs an account key to download them."
-  echo "  owner: put CIVITAI_TOKEN=<your Civitai API key> in ~/.mux/civitai.env (chmod 600), then run ./deploy/video-hunyuan.sh --no-test again"
-fi
-unset CIVITAI_TOKEN
+# mux reads CIVITAI_TOKEN from ~/.mux/civitai.env (else mux.env) on each use; it is never printed or sent here
+grep -qs '^CIVITAI_TOKEN=.' "$MUX_HOME/civitai.env" "$MUX_HOME/mux.env" || echo "  (no CIVITAI_TOKEN: they wait; owner: put CIVITAI_TOKEN=<your Civitai API key> in ~/.mux/civitai.env (chmod 600), then run ./deploy/video-hunyuan.sh --no-test again)"
+api POST "/loras/builtins?set=hunyuan-adult" | js 'for (const x of j.data||[]) console.log("  "+x.id+": "+x.status)' || echo "  (mux refused: see its log)"
+echo "  they download into the LoRA library (1.6 GB); adult LoRAs are seen only by tenants with +adult-loras"
 
 if [ -n "$RAILWAY" ]; then
   echo "→ Railway mux"
