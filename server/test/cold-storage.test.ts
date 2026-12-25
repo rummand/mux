@@ -116,7 +116,7 @@ test("the drive not connected: 503 storage_offline, and the status says unavaila
   await storage.ensureInternal(getModel("cold-offline")!);
 });
 
-test("what goes out: idle past coldAfterDays, never kept-internal, pinned or just added ones", () => {
+test("what goes out: idle past coldAfterH, never kept-internal, pinned or just added ones", () => {
   const old = Date.now() - 30 * 86400_000;
   const a = makeFolder("org--Idle-GGUF"), b = makeFolder("org--Kept-GGUF"), c = makeFolder("org--New-GGUF"), d = makeFolder("org--Pinned-GGUF");
   upsertModel({ id: "cold-idle", backend: "llamacpp", kind: "chat", path: join(a, "model.gguf"), created_at: old });
@@ -129,6 +129,13 @@ test("what goes out: idle past coldAfterDays, never kept-internal, pinned or jus
   const out = storage.plan().out.map((x) => x.path);
   assert.ok(out.includes(a), JSON.stringify(out));
   assert.ok(!out.includes(b) && !out.includes(c) && !out.includes(d), JSON.stringify(out));
+  // an hour unused is enough (owner, 2026-12-25); half an hour is not
+  const e = makeFolder("org--Hour-GGUF"), g = makeFolder("org--HalfHour-GGUF");
+  upsertModel({ id: "cold-hour", backend: "llamacpp", kind: "chat", path: join(e, "model.gguf"), created_at: Date.now() - 2 * 3600_000 });
+  upsertModel({ id: "cold-half", backend: "llamacpp", kind: "chat", path: join(g, "model.gguf"), created_at: Date.now() - 30 * 60_000 });
+  for (const id of ["cold-hour", "cold-half"]) storage.foldersOf(getModel(id)!);
+  const out2 = storage.plan().out.map((x) => x.path);
+  assert.ok(out2.includes(e) && !out2.includes(g), JSON.stringify(out2));
   saveSettings({ coldKeepInternal: [] });
 });
 

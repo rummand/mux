@@ -66,7 +66,7 @@ export const defaultSettings = {
    */
   governorMode: "idle" as "observe" | "idle" | "swap",
   /**
-   * Cold storage (storage.ts, docs/cold-storage.md): model folders nobody has asked for in `coldAfterDays` go to this
+   * Cold storage (storage.ts, docs/cold-storage.md): model folders nobody has asked for in `coldAfterH` hours go to this
    * folder on the external drive and come back when a model of theirs is asked for. Below `coldMinFreeGb` free on the
    * internal disk, folders idle `coldPressureIdleH` hours go too. A move in expected to take `coldWaitInlineS` or less is
    * waited for; a longer one answers 503 model_moving_in with Retry-After and a status URL. `coldKeepInternal`: model
@@ -74,7 +74,8 @@ export const defaultSettings = {
    */
   coldStorageDir: env.MUX_COLD_DIR ?? "/Volumes/PortableSSD/mux-cold",
   coldStorageAuto: true,
-  coldAfterDays: 7,
+  /** Owner, 2026-12-25: "All models that are not in use reside on the external drive": out after an hour unused. */
+  coldAfterH: 1,
   coldMinFreeGb: 100,
   coldPressureIdleH: 24,
   coldWaitInlineS: 20,

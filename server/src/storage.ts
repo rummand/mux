@@ -437,13 +437,13 @@ export function plan() {
   const last = lastUse();
   const free = freeGb();
   const pressure = free < s.coldMinFreeGb;
-  const idleMs = s.coldAfterDays * 86400_000;
+  const idleMs = s.coldAfterH * 3600_000;
   const out: { path: string; why: string; idleDays: number; gb: number }[] = [];
   for (const f of folders().filter((x) => x.state === "internal" && !moves.has(x.path)).sort((a, b) => usedAt(a, last) - usedAt(b, last))) {
     if (!existsSync(f.path) || keptInternal(f)) continue;
     const idle = now() - usedAt(f, last);
     const gb = f.bytes / GB;
-    if (idle >= idleMs) out.push({ path: f.path, why: `not used for ${(idle / 86400_000).toFixed(1)} days`, idleDays: idle / 86400_000, gb });
+    if (idle >= idleMs) out.push({ path: f.path, why: `not used for ${idle >= 86400_000 ? `${(idle / 86400_000).toFixed(1)} days` : `${(idle / 3600_000).toFixed(1)} h`}`, idleDays: idle / 86400_000, gb });
     else if (pressure && idle >= s.coldPressureIdleH * 3600_000) out.push({ path: f.path, why: `the internal disk has ${free.toFixed(0)} GB free, under ${s.coldMinFreeGb} GB; not used for ${(idle / 3600_000).toFixed(0)} h`, idleDays: idle / 86400_000, gb });
   }
   return { free_gb: Math.round(free), pressure, drive: driveOnline(), out };
