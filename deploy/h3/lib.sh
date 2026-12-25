@@ -53,6 +53,31 @@ h3_room() {
 }
 
 # h3_hf_fetch REPO REV DIR [hf download args…]: the pinned revision into DIR (resumes; files already there are kept)
+# h3_fetch REPO REV DIR [hf args…]: owner, 2026-12-25: "we download to the external drive always". A model's folder
+# DIR (on the internal disk, where its server reads it) is downloaded to the drive's cold folder of the same name
+# instead; mux then knows it as "external" (h3_folders) and copies it in on its first request (or h3_in). A DIR that is
+# already on the internal disk (an earlier, unfinished download) is finished in place. Sets FETCHED to where it went.
+h3_fetch() {
+  repo=$1 rev=$2 dir=$3; shift 3
+  if [ -d "$dir" ]; then
+    FETCHED="$dir"; echo "  already on the internal disk, finished in place: $dir"
+  else
+    drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+    FETCHED="$COLD/$(basename "$dir")"
+    echo "  downloading to the external drive: $FETCHED ($(free_gb "$DRIVE") GB free there)"
+  fi
+  hf download "$repo" --revision "$rev" --local-dir "$FETCHED" "$@" >/dev/null
+}
+
+# h3_in MODEL DIR: bring a model's folders in from the drive (for a test) and wait until DIR is on the internal disk
+h3_in() {
+  [ -d "$2" ] && return 0
+  echo "  bringing $1 in from the external drive for the test"
+  api POST "/storage/models/$1/in" '{}' >/dev/null || { echo "✗ cold storage refused to bring $1 in"; exit 1; }
+  n=0; until [ -d "$2" ]; do n=$((n + 1)); [ $n -lt 360 ] || { echo "✗ $1 did not come in within an hour"; exit 1; }; sleep 10; done
+  echo "  in: $2"
+}
+
 h3_hf_fetch() {
   repo=$1 rev=$2 dir=$3; shift 3
   hf download "$repo" --revision "$rev" --local-dir "$dir" "$@" >/dev/null

@@ -30,11 +30,19 @@ same path, so nothing that reads it changes: not a llama-server's `-m`, not a la
   ones used every day and the voice: Qwen3.6, bge-m3, Arch-Router, Qwen3.5-0.8B, Laya, klein 4B, Whisper, MuseTalk,
   MiniCPM-o); pinned models; a model loaded or with a request in flight.
 
+## Downloads go to the drive
+
+Owner, 2026-12-25: *"And we download to the external drive always"*. A deploy script downloads a model's folder into
+the drive's cold folder of the same name (`h3_fetch` in `deploy/h3/lib.sh`), registers it, and mux knows it as external:
+it comes in on the model's first request (or `h3_in` for a deploy's own test) and goes out again an hour after its last
+use, which is then only a delete, as the drive keeps its checked copy.
+
 ## When
 
 Every 5 minutes (`coldStorageAuto`), one folder at a time:
 
-- a folder none of whose models was asked for in **7 days** (`coldAfterDays`) goes out, least recently used first.
+- a folder none of whose models was asked for in **1 hour** (`coldAfterH`; owner, 2026-12-25: *"All models that are
+  not in use reside on the external drive"*; it was 7 days) goes out, least recently used first.
   A model added recently counts as used then;
 - below **100 GB free** on the internal disk (`coldMinFreeGb`), folders idle **24 hours** (`coldPressureIdleH`) go too;
 - a folder coming in that does not fit (above the 25 GB `diskReserveGb`) first pushes out folders that already have a

@@ -5,6 +5,7 @@
 # Why, its licence, the comparison plan and expected times: docs/video-h3-base.md.
 # server/video/h3_base_server.py on 127.0.0.1:8333 (launchd com.mux.video-h3-base) runs one `mere.run video generate`
 # per job; no AI mark unless a request asks (`label`). Opt-in: a tenant needs "+video-h3-base". No fallback route.
+# The weights are downloaded to the external drive (owner's rule); mux copies them in when the model is asked for.
 #   ./deploy/video-h3-base.sh             build mere.run (pinned; Xcode needed, ~15-30 min the first time), make room with
 #                                         cold storage if the internal disk is short, fetch the weights (pinned, 70.9 GB,
 #                                         every file's SHA-256 checked), (re)load the agent, register model, route and
@@ -42,12 +43,10 @@ if [ -z "$DOWNLOAD_ONLY" ]; then
 fi
 
 echo "→ weights (pinned, 70.9 GB): $WEIGHTS_REPO"
-HAVE_GB=$(du -sg "$WEIGHTS" 2>/dev/null | awk '{ print $1 }')
-h3_room $((71 - ${HAVE_GB:-0} + 25))
-h3_hf_fetch "$WEIGHTS_REPO" "$WEIGHTS_REV" "$WEIGHTS"
-h3_sha_check "$WEIGHTS" "$WEIGHTS/SHA256SUMS"
-echo "  $(du -sh "$WEIGHTS" | awk '{print $1}') on disk"
-[ -z "$DOWNLOAD_ONLY" ] || { echo "✓ H3 base weights downloaded and checked in $WEIGHTS (--download-only: nothing built, loaded or registered)"; exit 0; }
+h3_fetch "$WEIGHTS_REPO" "$WEIGHTS_REV" "$WEIGHTS"
+h3_sha_check "$FETCHED" "$FETCHED/SHA256SUMS"
+echo "  $(du -sh "$FETCHED" | awk '{print $1}') in $FETCHED"
+[ -z "$DOWNLOAD_ONLY" ] || { echo "✓ H3 base weights downloaded and checked in $FETCHED (--download-only: nothing built, loaded or registered)"; exit 0; }
 
 PYBIN="$MUX_HOME/singularity-venv/bin/python"   # numpy and Pillow; any Python with both does
 [ -x "$PYBIN" ] || { PYBIN=/opt/homebrew/bin/python3.11; "$PYBIN" -c 'import numpy, PIL' 2>/dev/null || { echo "✗ numpy and Pillow are needed: run deploy/video-singularity.sh or deploy/video-h3.sh first"; exit 1; }; }
@@ -86,6 +85,7 @@ fi
 
 [ -n "$TEST" ] || { echo "✓ video-h3-base: $MODEL_ID on :$PORT (no test)"; exit 0; }
 h3_reference
+[ -d "$WEIGHTS" ] || { h3_room $((71 + 25)); h3_in "$MODEL_ID" "$WEIGHTS"; }
 echo "→ smoke: 22 frames at 256x160 straight from mere.run (proves the engine reads the folder; a few minutes)"
 T0=$(date +%s)
 MERERUN_MODELS_DIR="$MERE_MODELS" HF_HUB_OFFLINE=1 "$MERE" video generate --model-root "$WEIGHTS" --reference "image:$REF" \

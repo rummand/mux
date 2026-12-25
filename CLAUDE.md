@@ -15,6 +15,10 @@ to them. Read `docs/handover.md` first (state of play), then `README.md` and `do
 - **Every model the owner's products use is hosted here** (owner, 2026-11-17: *"we need everything hosted on mux"*).
 - **Every commit writes to `docs/handover.md`** (owner, 2026-11-17): one line at the top of its Log, newest first, with
   what the owner must run on the Mac. `tools/githooks/pre-commit` enforces it (`git config core.hooksPath tools/githooks`).
+- **Models not in use live on the external drive, and every download goes there** (owner, 2026-12-25: *"All models
+  that are not in use reside on the external drive"*, *"And we download to the external drive always"*). Cold storage
+  sends a model out after an hour unused (`coldAfterH`); deploy scripts download with `h3_fetch` (`deploy/h3/lib.sh`)
+  and bring a model in for their own test with `h3_in`. The everyday models in `coldKeepInternal` stay in.
 - The repo is public: never commit a token or key. Secrets live in `~/.mux/*.env` and Railway variables.
 - `main` moves by fast-forward only, never forced.
 - **Use Peekaboo for what only the Mac's screen can do** (owner, 2026-11-20: *"Remember you can use peekaboo"*). Peekaboo
