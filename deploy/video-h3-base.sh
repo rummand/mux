@@ -74,7 +74,8 @@ if [ -n "$ORIGINAL" ]; then
   HAVE_GB=$(du -sg "$ARCHIVE" 2>/dev/null | awk '{ print $1 }')
   [ "$(free_gb "$DRIVE")" -ge $((145 - ${HAVE_GB:-0} + 20)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; ~$((145 - ${HAVE_GB:-0})) GB to fetch and 20 GB kept free"; exit 1; }
   # gated on the Hub: accept the licence on huggingface.co/MiniMaxAI/MiniMax-H3 and `hf auth login` once if it refuses
-  hf download "$ORIGINAL_REPO" --revision "$ORIGINAL_REV" --include "Ref2VA/*" LICENSE README.md --local-dir "$ARCHIVE" >/dev/null
+  hf download "$ORIGINAL_REPO" --revision "$ORIGINAL_REV" --include "Ref2VA/*" --local-dir "$ARCHIVE" >/dev/null
+  hf download "$ORIGINAL_REPO" LICENSE README.md --revision "$ORIGINAL_REV" --local-dir "$ARCHIVE" >/dev/null
   echo "  $(du -sh "$ARCHIVE" | awk '{print $1}') in $ARCHIVE (not registered with mux: an archive; cold storage never moves it)"
 fi
 

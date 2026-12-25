@@ -14,8 +14,8 @@ family table and the shared prompt format are in [video-h3.md](video-h3.md).
   (Singularity V2, V3) and FastVideo's Omni start from it; this is the reference the others are judged against.
 - **The build:** `Sawfwair/MiniMax-H3-Ref2VA-MLX-8bit` @ `61dc387…` (70.9 GB, 14 files, `SHA256SUMS` in the repo): the
   transformer converted by mere.run's `convert_minimax_h3_convrot.py` from `Comfy-Org/MiniMax-H3@fd70b39`'s
-  `minimax_h3_ref2va_int8_convrot.safetensors` (each matrix's ConvRot rotation undone — group 256 for 200 transformer
-  matrices, 64 for 50 AdaLN ones — then MLX affine int8/group-64; 36.0 GB, SHA-256 `234f22f6…`), the Qwen3-VL text
+  `minimax_h3_ref2va_int8_convrot.safetensors` (each of the 250 int8 matrices' ConvRot rotation undone, then MLX affine
+  int8/group-64, 285 tensors kept dense; 36.0 GB, SHA-256 `234f22f6…`), the Qwen3-VL text
   encoder in MLX int8, the video VAE fp16, the audio VAE fp32, and a 31-point **AdaLN cache** (873.8 MB) bound to the
   transformer's SHA-256. Eight-bit is the lowest Ref2VA precision its maker publishes ("lower precision did not meet the
   visual quality bar").

@@ -60,6 +60,7 @@ ltx-2.3-22b ltx-2.3-mlx-q8 gemma-3-12b-it-4bit-mlx ltx-2.3-ic-lora-union-control
 minimax-h3-singularity-v2 minimax-h3-singularity-v2-ref2va-mlx-8bit
 fasth3-omni-8step fasth3-omni-8step-v1-mlx-4bit-lowmem
 minimax-h3-base-ref2va minimax-h3-ref2va-mlx-8bit
+minimax-h3-singularity-v3 minimax-h3-singularity-v3-mlx-8bit minimax-h3-ref2va-mlx-8bit
 musetalk-1.5-mlx musetalk-1.5-mlx-q8
 whisper whisper
 EOF
