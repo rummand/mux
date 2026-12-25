@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { config } from "./config.js";
 import { db, event, settings } from "./db.js";
 import { listProviders } from "./providers.js";
+import { coldRoot, driveOnline, folders, freeGb, makeRoomFor, moveModel, moving, plan } from "./storage.js";
 
 /**
  * Operations for a coding session (owner, 2026-12-25: "Make the mcp so a coding session can do this"): a session that
@@ -217,6 +218,18 @@ export async function macState() {
   };
 }
 
+// ── Cold storage, for a session making room ─────────────────────────────────────────────────────────────────────────
+/** The internal disk, the drive, every known folder (compact), the moves under way and what the policy would send. */
+export function storageView() {
+  const GB = 1024 ** 3;
+  return {
+    internal_free_gb: Math.round(freeGb()), drive: { online: driveOnline(), free_gb: driveOnline() ? Math.round(freeGb(coldRoot())) : null },
+    moving: moving().map((m) => ({ folder: m.path.split("/").pop(), dir: m.dir === "out" ? "to the drive" : "to the internal disk", phase: m.phase, gb: Math.round(m.total / GB * 10) / 10, done: m.total ? Math.round((m.done / m.total) * 100) / 100 : 0, eta_s: m.eta_s })),
+    folders: folders().map((f) => ({ folder: f.path.split("/").pop(), models: f.models, where: f.state, gb: Math.round(f.bytes / GB * 10) / 10, last_used: f.last_used ? new Date(f.last_used).toISOString() : null, ...(f.error ? { error: f.error } : {}) })),
+    policy_would_send: plan().out.map((p) => ({ folder: p.path.split("/").pop(), gb: Math.round(p.gb * 10) / 10, why: p.why })),
+  };
+}
+
 // ── Admin API (the MCP server calls these; on Railway they go to the Mac) ───────────────────────────────────────────
 const fail = (reply: { code: (n: number) => { send: (b: unknown) => unknown } }, e: unknown) => reply.code(e instanceof OpsError ? e.status : 500).send({ error: (e as Error).message });
 
@@ -239,6 +252,26 @@ export function registerOps(api: FastifyInstance) {
     const q = req.query as { offset?: string; lines?: string };
     try { return readLog((req.params as { id: string }).id, { offset: q.offset != null ? Number(q.offset) : undefined, lines: q.lines != null ? Number(q.lines) : undefined }); } catch (e) { return fail(reply, e); }
   });
+  api.get("/ops/storage", async () => storageView());
+  api.post("/ops/storage/make-room", async (req, reply) => {
+    const b = (req.body ?? {}) as { free_gb?: number; min_idle_h?: number; dry_run?: boolean; by?: string };
+    const gb = Number(b.free_gb);
+    if (!Number.isFinite(gb) || gb <= 0 || gb > 2000) return reply.code(400).send({ error: "free_gb: how many GB should be free on the internal disk (above the reserve)" });
+    try {
+      const r = await makeRoomFor(gb, { minIdleH: b.min_idle_h != null ? Number(b.min_idle_h) : undefined, dryRun: !!b.dry_run });
+      if (!r.dry_run && r.queued.length) event("warn", "ops", `${String(b.by ?? "admin").slice(0, 80)} made room for ${gb} GB: ${r.queued.map((q) => q.folder).join(", ")} going to the drive`);
+      return r;
+    } catch (e) { return reply.code(409).send({ error: (e as Error).message }); }
+  });
+  api.post("/ops/storage/models/:id/:dir", async (req, reply) => {
+    const { id, dir } = req.params as { id: string; dir: string };
+    if (dir !== "in" && dir !== "out") return reply.code(400).send({ error: "dir: in or out" });
+    try {
+      const moved = moveModel(id, dir);
+      event("warn", "ops", `${String(((req.body ?? {}) as { by?: string }).by ?? "admin").slice(0, 80)} moved ${id} ${dir === "out" ? "to the drive" : "to the internal disk"}`);
+      return { model: id, queued: moved.map((m) => ({ folder: m.path.split("/").pop(), phase: m.phase, gb: Math.round(m.total / 1024 ** 3 * 10) / 10 })), note: moved.length ? "follow it with storage_status" : `nothing to move: ${id} is already ${dir === "out" ? "on the drive" : "internal"}` };
+    } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+  });
   api.post("/ops/jobs/:id/cancel", async (req, reply) => { try { return cancelJob((req.params as { id: string }).id, String(((req.body ?? {}) as { by?: string }).by ?? "admin").slice(0, 80)); } catch (e) { return fail(reply, e); } });
 }
 
@@ -258,5 +291,5 @@ export function registerOpsGateway(api: FastifyInstance) {
       return reply.code(r.status).header("content-type", r.headers.get("content-type") ?? "application/json").send(Buffer.from(await r.arrayBuffer()));
     } catch (e) { return reply.code(502).send({ error: `${node.name}: ${(e as Error).message}` }); }
   };
-  for (const p of ["/ops/mac", "/ops/scripts", "/ops/jobs", "/ops/jobs/*"]) api.all(p, forward as never);
+  for (const p of ["/ops/mac", "/ops/scripts", "/ops/jobs", "/ops/jobs/*", "/ops/storage", "/ops/storage/*"]) api.all(p, forward as never);
 }

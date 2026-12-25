@@ -53,7 +53,7 @@ test("only an operations key opens it, never a tenant's", async () => {
   const note = await app.inject({ method: "POST", url: "/mcp", headers: { authorization: `Bearer ${key}` }, payload: { jsonrpc: "2.0", method: "notifications/initialized" } });
   assert.equal(note.statusCode, 202);
   const names = (await rpc("tools/list")).body.result.tools.map((t: { name: string }) => t.name);
-  assert.deepEqual(names.sort(), ["cancel_job", "job_log", "job_status", "list_deploy_scripts", "list_jobs", "mac_status", "run_deploy"]);
+  assert.deepEqual(names.sort(), ["cancel_job", "job_log", "job_status", "list_deploy_scripts", "list_jobs", "mac_status", "make_room", "move_model", "run_deploy", "storage_status"]);
 });
 
 test("a script pushed to main runs after a pull, with its args and env, and secrets never leave", async () => {
@@ -102,6 +102,16 @@ test("a main that does not fast-forward runs nothing", async () => {
   const r = await tool("run_deploy", { script: "hello.sh" });
   assert.equal(r.isError, true);
   assert.match(r.data.error, /fast-forward|nothing was run/i);
+});
+
+test("the storage tools answer through the MCP: the view, a dry run, a refused input", async () => {
+  const view = await tool("storage_status");
+  assert.equal(view.isError, false, JSON.stringify(view.data));
+  assert.equal(typeof view.data.internal_free_gb, "number");
+  assert.ok(Array.isArray(view.data.folders));
+  assert.equal((await tool("make_room", { free_gb: -1 })).isError, true);
+  assert.match((await tool("move_model", { model: "x", to: "elsewhere" })).data.error, /drive or internal/);
+  assert.match((await tool("move_model", { model: "no-such-model", to: "drive" })).data.error, /no model/);
 });
 
 test("a revoked key is refused", async () => {

@@ -19,6 +19,16 @@ no sessions, with an operations key in `Authorization: Bearer mux-ops-…`. Its 
 | `job_status {id?, lines?}` | state (`running`, `succeeded`, `failed`, `cancelled`, `lost`), exit code, last lines of the log |
 | `job_log {id, offset?}` | the log in order, 64 kB at a time |
 | `list_jobs`, `cancel_job {id}` | recent jobs; stop one (its whole process group) |
+| `storage_status` | free GB on the internal disk and the drive, every model folder (where, size, last use), moves under way, what the policy would send next |
+| `make_room {free_gb, min_idle_h?, dry_run?}` | idle folders to the drive, least recently used first, until `free_gb` would be free above the disk reserve |
+| `move_model {model, to: drive\|internal}` | one model's folders out or in, now |
+
+Making room (owner, 2026-12-25, after FastH3 Omni left about 28 GB free and the H3 base needs 71 GB): `make_room
+{free_gb: 80}` sends idle folders to the external drive with the cold storage's own rules (`docs/cold-storage.md`):
+never a model kept internal (`coldKeepInternal`), pinned, loaded or with a request in flight, nor one used in the last
+`min_idle_h` hours (default 1); each copy is checked before the internal one is deleted, at about 400 MB/s. A model
+on the drive comes back by itself when a request asks for it. It answers what it queued and whether that is enough
+(`short_gb` when it is not); `storage_status` follows the moves.
 
 So the flow is: commit the script, push to main, `run_deploy`, `job_status` until it ends, read the log if it failed,
 fix, push, run again. Nothing to paste.

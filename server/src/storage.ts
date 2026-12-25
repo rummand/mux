@@ -470,6 +470,38 @@ export async function tick() {
   }
 }
 
+/**
+ * Room on the internal disk now (a coding session before a big install, through the operations MCP): idle folders go
+ * out, least recently used first, until `targetGb` would be free above the disk reserve. The same rules as the policy's:
+ * none kept internal, none in use, none used in the last `minIdleH` hours (at least 1). Counts what is already going out.
+ * With `dryRun` it only says what it would send.
+ */
+export async function makeRoomFor(targetGb: number, opts: { minIdleH?: number; dryRun?: boolean } = {}) {
+  if (config.role === "gateway") throw new Error("cold storage is the Mac's");
+  if (!driveOnline()) throw new Error("the external drive is not connected");
+  for (const m of listModels()) foldersOf(m);
+  // Sizes come from the 5-minute look: one not measured yet is measured now
+  for (const f of folders()) if (f.state === "internal" && !f.bytes && existsSync(f.path)) { const t = totals(await manifest(f.path)); f.bytes = t.bytes; f.files = t.files; save(f); }
+  const reserve = settings().diskReserveGb;
+  const need = targetGb + reserve;
+  const free = freeGb();
+  let coming = [...moves.values()].filter((m) => m.dir === "out").reduce((a, m) => a + (folder(m.path)?.bytes ?? m.total), 0) / GB;
+  const minIdle = Math.max(1, opts.minIdleH ?? 1) * 3600_000;
+  const last = lastUse();
+  const queued: { folder: string; models: string[]; gb: number; idle_h: number }[] = [];
+  for (const f of folders().filter((x) => x.state === "internal" && !moves.has(x.path) && x.bytes > 0).sort((a, b) => usedAt(a, last) - usedAt(b, last))) {
+    if (free + coming >= need) break;
+    const idle = now() - usedAt(f, last);
+    if (!existsSync(f.path) || keptInternal(f) || idle < minIdle || (await anyBusy(f))) continue;
+    if (!opts.dryRun) { enqueue(f.path, "out", f.bytes); event("info", "storage", `${basename(f.path)} (${(f.bytes / GB).toFixed(1)} GB) going to the external drive to make ${targetGb} GB free`); }
+    coming += f.bytes / GB;
+    queued.push({ folder: basename(f.path), models: f.models, gb: Math.round(f.bytes / GB * 10) / 10, idle_h: Math.round(idle / 3600_000) });
+  }
+  const after = free + coming;
+  return { free_gb: Math.round(free), target_gb: targetGb, reserve_gb: reserve, free_after_gb: Math.round(after), enough: after >= need, dry_run: !!opts.dryRun, queued,
+    ...(after < need ? { short_gb: Math.ceil(need - after), note: "not enough idle folders: the rest is kept internal, in use, or used within the idle limit" } : {}) };
+}
+
 /** The admin's hand: send a model's folders out now, or bring them in now. */
 export function moveModel(id: string, dir: "in" | "out"): Move[] {
   const m = getModel(id);

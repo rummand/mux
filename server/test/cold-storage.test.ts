@@ -190,3 +190,32 @@ test("another tenant on a model: the status says so (how many, never who), and w
     assert.equal(free.ready, true);
   } finally { await app.close(); srv.close(); }
 });
+
+test("making room for an install: idle folders go out least recently used first, never kept, recent or just added ones", async () => {
+  const day = 86400_000, old = Date.now() - 60 * day;
+  const a = makeFolder("org--Room-A-GGUF"), b = makeFolder("org--Room-B-GGUF"), k = makeFolder("org--Room-Keep-GGUF"), r = makeFolder("org--Room-Recent-GGUF");
+  for (const [id, p] of [["room-a", a], ["room-b", b], ["room-keep", k], ["room-recent", r]] as const) upsertModel({ id, backend: "llamacpp", kind: "chat", path: join(p, "model.gguf"), created_at: old });
+  const used = (id: string, ago: number) => db.prepare("INSERT INTO requests(id, ts, tenant_id, endpoint, model_id, status) VALUES(?, ?, 'x', 'openai.chat', ?, 200)").run(`r_${Math.random()}`, Date.now() - ago, id);
+  used("room-a", 3 * day); used("room-b", 1 * day); used("room-keep", 5 * day); used("room-recent", 10 * 60_000);
+  saveSettings({ coldKeepInternal: ["room-keep"] });
+  try {
+    // More than the disk has: every idle folder would go, in order of last use, and it says it is not enough
+    const all = await storage.makeRoomFor(Math.ceil(storage.freeGb()) + 100, { dryRun: true });
+    const names = all.queued.map((q) => q.folder);
+    assert.equal(all.enough, false);
+    assert.ok(all.short_gb! > 0);
+    assert.ok(names.indexOf("org--Room-A-GGUF") >= 0 && names.indexOf("org--Room-A-GGUF") < names.indexOf("org--Room-B-GGUF"), JSON.stringify(names));
+    assert.ok(!names.includes("org--Room-Keep-GGUF") && !names.includes("org--Room-Recent-GGUF"), JSON.stringify(names));
+    assert.equal(storage.moving().length, 0, "a dry run moves nothing");
+    // Only a day's idle allowed: A (3 days) but not B (1 day)
+    const strict = await storage.makeRoomFor(Math.ceil(storage.freeGb()) + 100, { dryRun: true, minIdleH: 30 });
+    assert.ok(strict.queued.some((q) => q.folder === "org--Room-A-GGUF") && !strict.queued.some((q) => q.folder === "org--Room-B-GGUF"));
+    // A little more than is free: the least recently used idle folder goes out, for real
+    const first = all.queued[0].folder;
+    const real = await storage.makeRoomFor(storage.freeGb() + 0.001);
+    assert.equal(real.enough, true);
+    assert.equal(real.queued[0].folder, first);
+    await until(() => storage.moving().length === 0);
+    assert.equal(storage.folders().find((f) => f.path.endsWith(first))!.state, "external");
+  } finally { saveSettings({ coldKeepInternal: [] }); }
+});

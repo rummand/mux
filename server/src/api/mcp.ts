@@ -27,11 +27,20 @@ const TOOLS = [
   { name: "job_log", description: "A job's log from a byte offset, up to 64 kB at a time; returns the next offset. For reading a whole log in order.",
     inputSchema: { type: "object", required: ["id"], properties: { id: { type: "string" }, offset: { type: "number", description: "Byte offset (default 0)" } } } },
   { name: "list_jobs", description: "Recent jobs, newest first.", inputSchema: { type: "object", properties: { limit: { type: "number" } } } },
+  { name: "storage_status", description: "Cold storage on the Mac: free GB on the internal disk and the external drive, every model folder mux knows (where it is, its size, last use), moves under way (progress, ETA), and what the automatic policy would send to the drive next.",
+    inputSchema: { type: "object", properties: {} } },
+  { name: "make_room", description: "Make room on the internal disk before a big install: idle model folders go to the external drive, least recently used first, until free_gb would be free (above the disk reserve). Never models kept internal, in use, or used within min_idle_h. Copies are checked before the internal copy is deleted, and a model on the drive comes back by itself when a request asks for it. Returns what was queued; follow it with storage_status (about 400 MB/s). dry_run: only say what would go.",
+    inputSchema: { type: "object", required: ["free_gb"], properties: {
+      free_gb: { type: "number", description: "GB that should be free on the internal disk, e.g. 80 for a 71 GB download" },
+      min_idle_h: { type: "number", description: "Only folders unused for at least this many hours (default 1)" },
+      dry_run: { type: "boolean" } } } },
+  { name: "move_model", description: "Move one model's folders to the external drive (to: drive) or back to the internal disk (to: internal), now. Follow it with storage_status.",
+    inputSchema: { type: "object", required: ["model", "to"], properties: { model: { type: "string", description: "mux model id, e.g. ltx-2.3-22b" }, to: { type: "string", enum: ["drive", "internal"] } } } },
   { name: "cancel_job", description: "Stop a running job (its whole process group: SIGTERM, then SIGKILL after 10 s).",
     inputSchema: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
 ];
 
-const INSTRUCTIONS = `mux operations on the owner's Mac Studio. To install or change something there: commit the deploy script to mux's main (fast-forward only) and push, then mac_status, run_deploy, and job_status until it ends (poll every minute or so; a model download takes long). Read a failure's log before you change anything. One job at a time; do not cancel someone else's job unless it is plainly stuck.`;
+const INSTRUCTIONS = `mux operations on the owner's Mac Studio. To install or change something there: commit the deploy script to mux's main (fast-forward only) and push, then mac_status, run_deploy, and job_status until it ends. Short of disk for a download: make_room first (storage_status shows the moves) (poll every minute or so; a model download takes long). Read a failure's log before you change anything. One job at a time; do not cancel someone else's job unless it is plainly stuck.`;
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 
@@ -58,6 +67,13 @@ export function registerMcp(app: FastifyInstance) {
       }
       case "job_log": return admin("GET", `/ops/jobs/${enc(String(a.id ?? ""))}/log?offset=${Number(a.offset ?? 0) || 0}`);
       case "list_jobs": return admin("GET", `/ops/jobs?limit=${Number(a.limit ?? 20) || 20}`);
+      case "storage_status": return admin("GET", "/ops/storage");
+      case "make_room": return admin("POST", "/ops/storage/make-room", { free_gb: a.free_gb, min_idle_h: a.min_idle_h, dry_run: a.dry_run, by });
+      case "move_model": {
+        const dir = a.to === "drive" ? "out" : a.to === "internal" ? "in" : null;
+        if (!dir) return { ok: false, json: { error: "to: drive or internal" } };
+        return admin("POST", `/ops/storage/models/${enc(String(a.model ?? ""))}/${dir}`, { by });
+      }
       case "cancel_job": return admin("POST", `/ops/jobs/${enc(String(a.id ?? ""))}/cancel`, { by });
       default: return null;
     }
