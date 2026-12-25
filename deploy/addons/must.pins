@@ -1,0 +1,62 @@
+# deploy/must-haves.sh: the must-have LoRAs and encoders (docs/research/2026-12-25-loras-encoders.html, docs/must-haves.md).
+# One file a line: MODEL FOLDER KIND REPO REV PATH CHECK
+#   MODEL   the mux model that uses the folder: cold storage brings it in with that model and sends it out with it.
+#           MODEL+later: downloaded for later, not used by the model yet, so registered under its own name and kept on
+#           the drive (it would otherwise come in with every request to MODEL and take room on the internal disk)
+#   FOLDER  under ~/.mux/models (downloaded to the external drive's mux-cold/FOLDER: h3_fetch)
+#   KIND    hf (REPO@REV, a commit) or civitai (REPO = the model version id, REV = the file id)
+#   CHECK   sha256 hex (read from the Hub's LFS records / Civitai's API on 2026-12-25), git:<blob id> for small files,
+#           or hub: a gated repo whose SHA-256 the Hub shows only to an account that accepted it; read on the Mac with
+#           its token at REV, before the download, and checked the same way (deploy/h3/addons.sh)
+# Every revision below was read on 2026-12-25.
+
+# 1. LTX-2.5 DFR detailing IC-LoRA (Lightricks, LTX-2.x Community License; gated: "Agree and Access")
+ltx-2.5-22b ltx-2.5-ic-lora-pixel-spatial-upscaler hf Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler 0d85601add8298d431507144d370c9aa00ac7863 ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors hub
+# 1b. LTX-2.5's temporal x2 latent upsampler for DFR's fps_x2 (not in video-hq-25.sh's 45 GB; mlx-community's ungated
+#     MLX pack, the same config blob as dgrauet's; LTX-2.x Community License)
+ltx-2.5-22b ltx-2.5-temporal-upscaler hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 temporal_upscaler_x2_v1_0.safetensors 982bc28b455ed22de1e39a9fcf5213299de4e15f948ae3bd2cee65550e019628
+ltx-2.5-22b ltx-2.5-temporal-upscaler hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 temporal_upscaler_x2_v1_0_config.json git:0412cb37d391e613ac44897ce35c562745481ae0
+
+# 3. Wan 2.2 LightX2V 4-step distill LoRAs (Apache-2.0): speed "distill" on video-wan
+wan2.2-a14b wan2.2-distill-loras hf lightx2v/Wan2.2-Distill-Loras 57adea585d1d21085e2dfc91ce3c7b646cdd9345 wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors 887c3bdeb74e83859c920438e16ca31f39ab18ce189abc5f0e36f8348c5bbb19
+wan2.2-a14b wan2.2-distill-loras hf lightx2v/Wan2.2-Distill-Loras 57adea585d1d21085e2dfc91ce3c7b646cdd9345 wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors 8833bd4fd7c8eabebf0bc8ee5cfaf47f4f310ce116928a02c1adf8941dd4b0f1
+wan2.2-a14b wan2.2-distill-loras hf lightx2v/Wan2.2-Distill-Loras 57adea585d1d21085e2dfc91ce3c7b646cdd9345 wan2.2_t2v_A14b_high_noise_lora_rank64_lightx2v_4step_1217.safetensors 89003385f8a9d53ba58fd6ede647fdc90292e8568a54683fcfe6db5556a31769
+wan2.2-a14b wan2.2-distill-loras hf lightx2v/Wan2.2-Distill-Loras 57adea585d1d21085e2dfc91ce3c7b646cdd9345 wan2.2_t2v_A14b_low_noise_lora_rank64_lightx2v_4step_1217.safetensors 4df7c206f3189472da2f92c0a42dcf308f04433d9c14302d08d56e99a3f51322
+
+# 4. MiniMax H3 Ref2V 4-step adapter v0.1 (MiniMax H3 Community License): download only (docs/video-h3-base.md)
+minimax-h3-base-ref2va+later minimax-h3-turbo hf lightx2v/Minimax-h3-Turbo ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors 9e642fc8749c74f8da5e2382877ab5c7aa37b9a73b7fd0d6d457bd1b3cb1ae99
+minimax-h3-base-ref2va+later minimax-h3-turbo hf lightx2v/Minimax-h3-Turbo ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e LICENSE git:c389b45855337ccec8ddeb389f4fe902abcd0b19
+minimax-h3-base-ref2va+later minimax-h3-turbo hf lightx2v/Minimax-h3-Turbo ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e NOTICE git:3b971270b4d9c22113e285a8704860ebe342b620
+
+# 5. Qwen-Image 2.1 Lightning v2-RL 4-step LoRA (Qwen Research License): fast: true on image-qwen
+qwen-image-2.1-q8 qwen-image-2.1-lightning-v2-rl hf lightx2v/Qwen-Image-2.1-Lightning-v2-RL 682b2529ffb5ae9ba39ceb81a31ce99e602da2ee qwen_image_21_lightning_v2_rl_4steps_lora_rank64.safetensors 02363ec990ef2c908be8be3fc5e757d169830efe09bc03490af8c5ead3b09c6d
+
+# 6. Gemma 3 12B QAT 4-bit in MLX for LTX-2.3 (Gemma Terms of Use): video-hq's text encoder (--gemma), with a switch back
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 model-00001-of-00002.safetensors 4716bf31a789e3502fc021cb78a12bd8daea87e5d05534e5a01a00780ae05d2d
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 model-00002-of-00002.safetensors 37301980c27d8c49e87bb323633343b1222ec8131a71c0f41ff9d6a2d77ebee9
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 tokenizer.json 4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 tokenizer.model 1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 added_tokens.json git:e17bde03d42feda32d1abfca6d3b598b9a020df7
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 chat_template.json git:719b0cd0d7a373a400b0c119ee0e051f41ea88d9
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 config.json git:ea61e31c891b25bf7ff7cef8e4a8030070c5de8f
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 generation_config.json git:3d589876faad712a9bfb6d3a98073e0f4ab5f75c
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 model.safetensors.index.json git:c5eb054c21efb5496f4623aeb619a750c9ed9357
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 preprocessor_config.json git:b1e00fc184f61b698181821169c6374cd5813e5c
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 processor_config.json git:453c7966d4b5d0b4a317c585989f64c58c2a6bf0
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 special_tokens_map.json git:1a6193244714d3d78be48666cb02cdbfac62ad86
+ltx-2.3-22b gemma-3-12b-it-qat-4bit-mlx hf mlx-community/gemma-3-12b-it-qat-4bit 66fc51ef25778c03d33c4c8bc446973d062e73f4 tokenizer_config.json git:7bdd14f0eaec30c8d2c56bc9d543587676e19c0f
+
+# 7. LTX-2.3 temporal x2 and spatial x1.5 latent upscalers (LTX-2 Community License; Lightricks/LTX-2.3 is not gated):
+#    download only, ltx-2-mlx v0.18.0 has no CLI flag for either on 2.3 (docs/video-hq.md)
+ltx-2.3-22b+later ltx-2.3-upscalers-extra hf Lightricks/LTX-2.3 c1521179de480464f366a98a9d9b2acc4cc097b9 ltx-2.3-temporal-upscaler-x2-1.0.safetensors 2bc3300f2b3c3c1834d72164fbf13a3b9fd73e5a741e8a2c3f4035f89a75c3fe
+ltx-2.3-22b+later ltx-2.3-upscalers-extra hf Lightricks/LTX-2.3 c1521179de480464f366a98a9d9b2acc4cc097b9 ltx-2.3-spatial-upscaler-x1.5-1.0.safetensors b2b3193e68cb04b4701e1d59bec4ed5d5e3e84506d9a42d5a129d37d39823df7
+
+# 8. RIFE 4.25 in MLX (MIT): route video-interpolate
+rife-4.25 rife-4.25 hf mlx-community/RIFE-4.25 6b650eaa5664aab280119511fe944861491aa15e model.safetensors 40bd5bdc9b41d22ad2fad79da325dcd68988a90d8b8e8fb7b67ed5eedebccf5f
+rife-4.25 rife-4.25 hf mlx-community/RIFE-4.25 6b650eaa5664aab280119511fe944861491aa15e config.json git:97f21fbde740d3fee244cb378893a4ec4602f929
+
+# 9. SeedVR2 3B and 7B (ByteDance-Seed, Apache-2.0) in the fp16 safetensors mflux 0.24 loads (numz/SeedVR2_comfyUI,
+#    Apache-2.0): download only, for stills (docs/must-haves.md)
+seedvr2 seedvr2-mflux hf numz/SeedVR2_comfyUI 09ced71023636e9bc8cdf9cdecfb2625d1e691e8 seedvr2_ema_3b_fp16.safetensors 2fd0e03a3dad24e07086750360727ca437de4ecd456f769856e960ae93e2b304
+seedvr2 seedvr2-mflux hf numz/SeedVR2_comfyUI 09ced71023636e9bc8cdf9cdecfb2625d1e691e8 seedvr2_ema_7b_fp16.safetensors 7b8241aa957606ab6cfb66edabc96d43234f9819c5392b44d2492d9f0b0bbe4a
+seedvr2 seedvr2-mflux hf numz/SeedVR2_comfyUI 09ced71023636e9bc8cdf9cdecfb2625d1e691e8 ema_vae_fp16.safetensors 20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1

@@ -194,3 +194,13 @@ cd ~/_code/mux/mux && git pull --ff-only
 
 Remove: `launchctl bootout gui/$(id -u)/com.mux.chroma`, delete model `chroma1-hd` and route `image-adult` (here and on
 Railway), `rm -rf ~/.mux/models/chroma1-hd-sdcpp ~/.mux/sdcpp`.
+
+## Lenovo UltraReal for Chroma: downloaded for later (nice-to-haves, 2026-12-25)
+
+`./deploy/nice-to-haves.sh` fetches Danrisi's realism LoRA from Civitai: `lenovo_chroma.safetensors`, version 2299345,
+SHA-256 df934b1a…
+
+- It is a realism LoRA, not an adult one.
+- Licence (Civitai's permissions): Rent/Sell, credit required, no derivatives.
+- It is kept as `chroma1-hd+later` and not applied.
+- To wire it, put it beside the Flash LoRA for stable-diffusion.cpp (`--lora-model-dir`) as an opt-in field.

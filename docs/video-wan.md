@@ -175,3 +175,22 @@ The download is 252 GB (both models) and the conversion tens of minutes per mode
 - That Lightning on int8 experts (dequantized per layer to bf16 by mlx-video) looks right at 4 steps with euler / shift 5.
 - That the two adult LoRA pairs (I2V-trained) do what they say on T2V; DR34ML4Y's tensor names.
 - 1280×720 vs mlx-video's 1280×704 (Wan's official size is 1280×720, divisible by 16: it should be fine).
+
+## Speed "distill": LightX2V's newest 4-step LoRAs (must-haves, 2026-12-25)
+
+`speed: "distill"` uses `lightx2v/Wan2.2-Distill-Loras` @57adea58 (Apache-2.0, 2.6 GB). That is the
+`wan2.2_i2v_A14b_{high,low}_noise_lora_rank64_lightx2v_4step_1022` pair for I2V and the `…t2v…_1217` pair for T2V.
+
+- They run as `speed: "lightning"` does: 4 steps, guide 1, shift 5, euler, `--lora-high` / `--lora-low`.
+- They are installed by `./deploy/must-haves.sh` into `~/.mux/models/wan2.2-distill-loras` and registered under
+  `wan2.2-a14b`. `MUX_WAN_DISTILL` overrides the folder.
+- Without them, the request is refused in words that suggest `lightning`. `lightning` (Seko) stays the default.
+- Not yet compared on the Mac. The research's reason for adding them is that they are LightX2V's newest.
+
+On the drive for later (`wan2.2-a14b+later`; Apache-2.0):
+
+- rzgar's I2V slow-motion fix.
+- alibaba-pai's Wan2.2-Fun reward LoRAs (MPS). They were trained on Fun-InP and are unverified on the base model.
+- ostris' orbit-shot camera LoRA.
+
+They would go into the LoRA library as `wan22` pairs (`docs/must-haves.md`).

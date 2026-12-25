@@ -91,3 +91,26 @@ What to look for and the per-route times: [video-h3.md § Comparing the H3 route
 ## Measured
 
 On this Mac: not yet run.
+
+## The LightX2V Ref2V 4-step adapter: downloaded, not wired (must-haves, 2026-12-25)
+
+`./deploy/must-haves.sh` puts `lightx2v/Minimax-h3-Turbo` @ff0edf44 on the drive as `minimax-h3-turbo`:
+
+- `minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors` (1.38 GB, SHA-256 9e642fc8…), with its LICENSE and NOTICE
+- MiniMax H3 Community License
+- kept as `minimax-h3-base-ref2va+later`, so it does not come in with the base
+
+**How to wire it later.** mere.run pins this adapter as `minimax-h3-lightx2v-ref2v-4step-v0.1`.
+
+1. Run `mere.run adapter pull minimax-h3-lightx2v-ref2v-4step-v0.1`, or point it at this file.
+2. Run `mere.run video generate … --h3-adapter minimax-h3-lightx2v-ref2v-4step-v0.1` with 4 steps.
+
+In `h3_base_server.py` that would be an opt-in `speed: "turbo"` adding those two arguments. Test it against the full
+schedule's clip first; on V3 it is untested.
+
+For later, also on the drive:
+
+- `lightx2v/Minimax-H3-Turbo-Fusion` @660ce29d: the 4-step lite r32 adapter. mere.run does not pin it yet.
+- `lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA` @4b602d00 (19.3 GB). It rewrites short prompts into H3's
+  structured format. The card states no licence; the repo's LICENSE file is fetched beside it and should be read before
+  serving. It needs `mlx_lm.convert` before mux's LLM side can run it, as a route such as `h3-prompt`.

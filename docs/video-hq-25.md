@@ -116,3 +116,41 @@ python3 server/video/test_hq_server.py   # both servers (2.3 and 2.5) with a sta
 ## Measured on this Mac
 
 Nothing yet: the first run (the 2 s 768x1344 test clip) goes here — time, peak, and how it looks.
+
+## Detail (DFR), 48 fps and the diffusion decoder (must-haves, 2026-12-25)
+
+These are opt-in fields that `./deploy/must-haves.sh` makes available (`docs/must-haves.md`). Requests without them run
+as before.
+
+- `detail: true` runs ltx-2-mlx's `generate --dfr` with Lightricks' Pixel-Spatial-Upscaler x2 IC-LoRA as the detailing
+  LoRA (`--detailing-lora`): keyframes, then a full-resolution detailing pass.
+  - The file is `ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors` from
+    Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler @0d85601a, gated. Its SHA-256 is read from the Hub with the
+    Mac's token. It lives in `~/.mux/models/ltx-2.5-ic-lora-pixel-spatial-upscaler`.
+  - Sizes 2560x1408, 1408x2560, 3840x2176 and 2176x3840 are open only with `detail`. They use `--spatial-upscalings 2`,
+    which ltx-2-mlx v0.19.1 supports with sides that divide by 128. Clips at these sizes are at most 3 s.
+  - A detail job may take up to 4 hours.
+- `fps_x2: true` (with `detail`) adds `--temporal-upscalings 1` and the temporal x2 latent upsampler. The output is 48
+  fps from a 24 fps clip, and at most 5 s long.
+  - The upsampler is `temporal_upscaler_x2_v1_0.safetensors` with its config, from mlx-community/ltx-2.5-mlx @891eef81
+    (ungated). It is the same config blob as dgrauet's pack, which video-hq-25.sh does not fetch. It lives in
+    `~/.mux/models/ltx-2.5-temporal-upscaler`.
+- `decoder: "diffusion"` uses the pack's `vae_decoder_av` (`--video-decoder diffusion`). It is sharper and slower, and
+  already in the pinned pack.
+- `detail` and `decoder` cannot be combined with `control` (Layout-To-Render). If a file is missing, the request is
+  refused in words that name `deploy/must-haves.sh`.
+- Licence: LTX-2.x Community License, with Lightricks' Acceptable Use Policy (no sexually explicit output). It is passed
+  on to tenants as for the base model.
+- **Memory and time are not measured.** Upstream says DFR is Lightricks' production path to 1080p–4K. Whether 3840x2176
+  fits in 96 GB is first seen on the Mac.
+- `MUX_HQ_DETAIL_LORA` and `MUX_HQ_TEMPORAL_UPSAMPLER` override the paths.
+
+Downloaded for later by `./deploy/nice-to-haves.sh` (kept on the drive as `ltx-2.5-22b+later`):
+
+- The IC-LoRAs Refine-Details, Ingredients, Restore, SDR-To-HDR (with its scene embedding), Deblur, Decompression and
+  Alpha-Gen, and the LoRA Slow-Motion-Control. All are gated and under the LTX-2.x Community License.
+- Civitai's Better Human Motion and Natural Face & Speech (AdaptiveVision: Image/RentCivit/Rent, no derivatives).
+- The Gemma 4 text tower in bf16.
+
+How they would be wired is in `docs/must-haves.md`: more `control.type` values and `--lora`. The bf16 encoder would
+need a second pack folder whose `gemma4-12b-ltx-v1/` is the bf16 one.

@@ -71,6 +71,7 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
   const requested = typeof body.model === "string" ? body.model : undefined;
   if (requested && asksForUpscale(ctx.tenant, requested)) throw new MuxError(400, "invalid_request", `${UPSCALE_ROUTE} makes a clip bigger: POST /v1/videos/upscale with video_b64, video_url or source_video_id, and factor`);
+  if (requested && asksForInterpolate(ctx.tenant, requested)) throw new MuxError(400, "invalid_request", `${INTERPOLATE_ROUTE} adds frames to a clip: POST /v1/videos/interpolate with video_b64, video_url or source_video_id, and fps or factor`);
   if (requested === "video-depth" && !body.control) throw new MuxError(400, "invalid_request", "video-depth needs control: {type: \"depth\", video_b64, format}");
   // video-hunyuan (HunyuanVideo 1.5 on the Mac, docs/video-hunyuan.md): the AI label is always burned in; said here too so
   // a request that can never run does not wake the Mac
@@ -110,7 +111,7 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
  * The job starts on the first candidate that takes it (POST {upstream}/videos/{path}); mux's id for it is kept per
  * tenant in video_jobs, so GET /v1/videos/{id}, /content and /cancel work the same for every video route.
  */
-async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "upscale",
+async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "upscale" | "interpolate",
   bodyFor: (m: Model, up: { model: string }) => Promise<Record<string, unknown>>, signal: AbortSignal, plan: LoraPlan<Model> | null = null): Promise<Record<string, unknown>> {
   db.prepare("DELETE FROM video_jobs WHERE created_at < ?").run(now() - ROW_KEEP_MS);
   let last = "";
@@ -220,9 +221,22 @@ const MAX_HOPS = 5;
 
 /** Whether the caller named the upscale route or one of its models (as listed, or by its name upstream). */
 export function asksForUpscale(tenant: Tenant, requested: string): boolean {
+  return asksForRoute(tenant, requested, UPSCALE_ROUTE);
+}
+
+/** The route of frame interpolation (RIFE 4.25 on the Mac, server/video/interpolate_server.py, docs/video-interpolate.md):
+ * a clip in, the same clip at a higher frame rate out. Its model is kind "video" and opt-in, as the upscaler's. */
+export const INTERPOLATE_ROUTE = "video-interpolate";
+
+/** Whether the caller named the interpolation route or one of its models. */
+export function asksForInterpolate(tenant: Tenant, requested: string): boolean {
+  return asksForRoute(tenant, requested, INTERPOLATE_ROUTE);
+}
+
+function asksForRoute(tenant: Tenant, requested: string, route: string): boolean {
   const named = (tenant.aliases[requested.trim()] ?? requested.trim()).replace(/^mux\//, "");
-  if (named === UPSCALE_ROUTE) return true;
-  const r = getRoute(UPSCALE_ROUTE);
+  if (named === route) return true;
+  const r = getRoute(route);
   return !!r && r.candidates.some((id) => id === named || getModel(id)?.upstream_model === named);
 }
 
@@ -284,11 +298,33 @@ export async function createUpscale(ctx: Ctx, body: Record<string, unknown>, sig
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
   const requested = typeof body.model === "string" ? body.model : UPSCALE_ROUTE;
   if (!asksForUpscale(ctx.tenant, requested)) throw new MuxError(400, "invalid_request", `POST /v1/videos/upscale takes model ${UPSCALE_ROUTE} (got ${requested.slice(0, 40)}); other video routes use /v1/videos/generations`);
+  if (body.factor !== undefined && !["2", "4"].includes(String(body.factor).toLowerCase().replace(/x/g, "").trim())) throw new MuxError(400, "invalid_request", "factor must be 2 or 4");
+  return clipJob(ctx, body, signal, opts, requested, "upscale");
+}
+
+/**
+ * POST /v1/videos/interpolate {model: "video-interpolate", video_b64 | video_url | source_video_id, fps? | factor?, scale?, label?}:
+ * the same clip at a higher frame rate (RIFE 4.25 on the Mac), its sound kept and the AI label burned in. The clip is
+ * found as for an upscale (a video of the tenant's own, e.g. a Wan clip, by its id); the answer is a video job.
+ */
+export async function createInterpolate(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal, opts: UpscaleOptions = {}): Promise<Record<string, unknown>> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
+  const requested = typeof body.model === "string" ? body.model : INTERPOLATE_ROUTE;
+  if (!asksForInterpolate(ctx.tenant, requested)) throw new MuxError(400, "invalid_request", `POST /v1/videos/interpolate takes model ${INTERPOLATE_ROUTE} (got ${requested.slice(0, 40)}); other video routes use /v1/videos/generations`);
+  if (body.label === false) throw new MuxError(400, "invalid_request", "label cannot be turned off: every interpolated clip carries the AI label");
+  if (body.factor !== undefined && ![2, 2.5, 3, 4].includes(Number(body.factor))) throw new MuxError(400, "invalid_request", "factor must be 2, 2.5, 3 or 4");
+  if (body.fps !== undefined && !(typeof body.fps === "number" && body.fps >= 24 && body.fps <= 120)) throw new MuxError(400, "invalid_request", "fps must be a number from 24 to 120");
+  return clipJob(ctx, body, signal, opts, requested, "interpolate");
+}
+
+/** A job on a clip (upscale, interpolate): the clip from video_b64, video_url or source_video_id, sent on as video_b64
+ * (or, on the node that made it, as that node's id for it). */
+async function clipJob(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal, opts: UpscaleOptions, requested: string,
+  path: "upscale" | "interpolate"): Promise<Record<string, unknown>> {
   const given = (["video_b64", "video_url", "source_video_id"] as const).filter((k) => body[k] !== undefined && body[k] !== null);
   if (given.length !== 1) throw new MuxError(400, "invalid_request", "send one of video_b64, video_url or source_video_id (a video of yours that mux made, e.g. an H3 clip)");
   const src = body[given[0]];
   if (typeof src !== "string" || !src.trim()) throw new MuxError(400, "invalid_request", `${given[0]} must be text`);
-  if (body.factor !== undefined && !["2", "4"].includes(String(body.factor).toLowerCase().replace(/x/g, "").trim())) throw new MuxError(400, "invalid_request", "factor must be 2 or 4");
   const d = decide(ctx.tenant, requested, "video", null);
   ctx.experiment = d.experiment ?? null;
   ctx.route = d.route?.name ?? null;
@@ -315,7 +351,7 @@ export async function createUpscale(ctx: Ctx, body: Record<string, unknown>, sig
       source = null;
     }
   }
-  return startJob(ctx, d.candidates, "upscale", async (_m, up) => ({
+  return startJob(ctx, d.candidates, path, async (_m, up) => ({
     ...rest, model: up.model, ...(videoB64 ? { video_b64: videoB64 } : {}), ...(source ? { source_video_id: source.upstream_id } : {}),
   }), signal);
 }

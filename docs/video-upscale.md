@@ -126,3 +126,9 @@ a 4 s clip fits beside the chat models without a wait.
 - `server/test/video-upscale.test.ts`: the gateway: `video_b64`, `source_video_id` (own clips only), opt-in, the
   wrong path, `video_url` netGuard (redirects, private addresses, size), and Railway → the Mac with the source passed
   by its id.
+
+## FlashVSR v1.1: downloaded for later (nice-to-haves, 2026-12-25)
+
+`mlx-community/FlashVSR-v1.1-bf16` @1466bf43 (Apache-2.0, 3.5 GB) is on the drive as `flashvsr-v1.1-bf16`, kept as
+`kandinsky-vsr-2+later`. It is a one-step streaming video SR built on Wan 1.3B, which could be a faster companion to
+Kandinsky VSR. Which MLX runner loads these files is unverified, so it is not wired.

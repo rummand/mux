@@ -25,6 +25,12 @@ the look; there is no Union-Control for 2.5), and no LoRAs from mux's library (t
        size ("768x448" draft | "1280x704" | "1344x768" | "704x1280" | "768x1344"), image_b64? (the first frame, cropped
        to fill), control?: {type: "depth" | "pose" | "edges", video_b64: mp4, strength? 0–1}, label?}
                                                         → 202 {id, status: "queued", model}
+       LTX-2.5 also takes (deploy/must-haves.sh, docs/video-hq-25.md "Detail"): detail? (true: Lightricks' DFR path,
+       `ltx-2-mlx generate --dfr` with the Pixel-Spatial-Upscaler IC-LoRA; and the sizes "2560x1408" | "1408x2560" |
+       "3840x2176" | "2176x3840" through its spatial epilogue), fps_x2? (with detail: one temporal x2 round, twice the
+       frames at twice the fps), decoder? ("conv" | "diffusion": the pack's sharper, slower diffusion VAE decoder)
+       LTX-2.3's text encoder is the folder named in MUX_HQ_GEMMA_CHOICE's file (deploy/must-haves.sh --gemma), else
+       MUX_HQ_GEMMA: read per job, so switching back needs no restart
   GET  /v1/videos/{id}  → as video_server.py, plus stats {seconds, peak_gb} once it is done
   GET  /v1/videos/{id}/content, POST /v1/videos/{id}/cancel → as video_server.py
 """
@@ -45,6 +51,14 @@ IS25 = LTX == "2.5"
 GEMMA = os.path.expanduser(os.environ.get("MUX_HQ_GEMMA", "~/.mux/models/gemma-3-12b-it-4bit-mlx"))
 CONTROL_LORA = os.path.expanduser(os.environ.get(
     "MUX_HQ_CONTROL_LORA", "~/.mux/models/ltx-2.3-ic-lora-union-control/ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors"))
+# deploy/must-haves.sh writes the path of the chosen LTX-2.3 text encoder here (QAT 4-bit, plain 4-bit, 8-bit); a
+# missing file or folder means MUX_HQ_GEMMA, the one video-hq.sh installed
+GEMMA_CHOICE = os.path.expanduser(os.environ.get("MUX_HQ_GEMMA_CHOICE", "~/.mux/video-hq-gemma"))
+# LTX-2.5's DFR detailing IC-LoRA and the temporal x2 upsampler (deploy/must-haves.sh, on the drive until first use)
+DETAIL_LORA = os.path.expanduser(os.environ.get(
+    "MUX_HQ_DETAIL_LORA", "~/.mux/models/ltx-2.5-ic-lora-pixel-spatial-upscaler/ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"))
+TEMPORAL = os.path.expanduser(os.environ.get(
+    "MUX_HQ_TEMPORAL_UPSAMPLER", "~/.mux/models/ltx-2.5-temporal-upscaler/temporal_upscaler_x2_v1_0.safetensors"))
 CLI = os.path.expanduser(os.environ.get("MUX_HQ_CLI", os.path.join(os.path.dirname(sys.executable), "ltx-2-mlx")))
 # Memory: macOS must be able to hand out this much before a job starts (mux's budget does not count this server); a
 # clip that pushes swap over MAX_SWAP_GB and MAX_SWAP_GROWTH_GB past where it started is stopped
@@ -60,14 +74,36 @@ CONTROL_TYPES = ("layout",) if IS25 else ("depth", "pose", "edges")
 # Width and height divide by 64: the distilled pipeline works at half size first (÷32), then upscales ×2
 SIZES = {"768x448": (768, 448), "1280x704": (1280, 704), "1344x768": (1344, 768), "704x1280": (704, 1280), "768x1344": (768, 1344)}
 FULL_HD = {"1920x1088": (1920, 1088), "1088x1920": (1088, 1920)}   # 2.5 only: Layout-To-Render's "known good size"
+# 2.5 with detail only: DFR's spatial epilogue (stage 1 at H/4, stage 2 at H/2, full-res detailing); sides divide by 128
+DETAIL_SIZES = {"2560x1408": (2560, 1408), "1408x2560": (1408, 2560), "3840x2176": (3840, 2176), "2176x3840": (2176, 3840)}
 if IS25:
     SIZES.update(FULL_HD)
+    SIZES.update(DETAIL_SIZES)
 # 1088x1920x121 is what upstream measured (53 GB without --low-ram on a 64 GB Mac); longer at that size is unmeasured
 MAX_SECONDS_1080 = float(os.environ.get("MUX_HQ_MAX_SECONDS_1080", "5"))
+# Unmeasured on this Mac (upstream: 1536x1024x49 with the epilogue took 19 min on an M2 Pro): kept short until measured
+MAX_SECONDS_DETAIL_BIG = float(os.environ.get("MUX_HQ_MAX_SECONDS_DETAIL_BIG", "3"))
+MAX_SECONDS_FPS_X2 = float(os.environ.get("MUX_HQ_MAX_SECONDS_FPS_X2", "5"))
+DETAIL_TIMEOUT_S = float(os.environ.get("MUX_HQ_DETAIL_TIMEOUT_S", "14400"))
 NAMES = {ROUTE, MODEL}
 
 vs.MODEL, vs.NAMES, vs.SIZES = MODEL, NAMES, SIZES
 vs.DEVICE = "mlx"  # video_server's PyTorch housekeeping (MPS cache) does not apply: the work is in a child process
+
+
+def gemma_path():
+    """LTX-2.3's text encoder for this job: the folder MUX_HQ_GEMMA_CHOICE names when it is there (a config.json in
+    it), else MUX_HQ_GEMMA. Read per job: deploy/must-haves.sh --gemma plain switches back without a restart."""
+    try:
+        with open(GEMMA_CHOICE) as f:
+            chosen = os.path.expanduser(f.read().strip())
+    except OSError:
+        return GEMMA
+    if chosen and os.path.isfile(os.path.join(chosen, "config.json")):
+        return chosen
+    if chosen and os.path.realpath(chosen) != os.path.realpath(GEMMA):
+        print(f"text encoder {os.path.basename(chosen)} is not on the internal disk: {os.path.basename(GEMMA)} instead", file=sys.stderr, flush=True)
+    return GEMMA
 
 
 def frames_for(n):
@@ -122,10 +158,17 @@ def validate(b):
     seconds = vs.number(b, "seconds", 1, MAX_SECONDS)
     fps = vs.number({"fps": b.get("fps", 24)}, "fps", 12, 30, integer=True)
     size = b.get("size", "1280x704")
-    if size not in SIZES:
-        raise vs.BadInput("size must be one of " + ", ".join(f'"{s}"' for s in SIZES))
+    detail, fps_x2, decoder = read_detail(b)
+    if size not in SIZES or (size in DETAIL_SIZES and not detail):
+        allowed = [s for s in SIZES if s not in DETAIL_SIZES]
+        more = (" (and with detail: true " + ", ".join(f'"{s}"' for s in DETAIL_SIZES) + ")") if IS25 else ""
+        raise vs.BadInput("size must be one of " + ", ".join(f'"{s}"' for s in allowed) + more)
     if size in FULL_HD and seconds > MAX_SECONDS_1080:
         raise vs.BadInput(f"seconds: at most {MAX_SECONDS_1080:g} at {size}")
+    if size in DETAIL_SIZES and seconds > MAX_SECONDS_DETAIL_BIG:
+        raise vs.BadInput(f"seconds: at most {MAX_SECONDS_DETAIL_BIG:g} at {size} (not measured on this Mac yet)")
+    if fps_x2 and seconds > MAX_SECONDS_FPS_X2:
+        raise vs.BadInput(f"seconds: at most {MAX_SECONDS_FPS_X2:g} with fps_x2")
     seed = b.get("seed")
     if seed is None:
         seed = vs.secrets.randbelow(2**31)
@@ -141,7 +184,10 @@ def validate(b):
     n = max(1, round(seconds * fps))
     req = {"prompt": prompt.strip(), "seconds": seconds, "fps": fps, "size": size, "seed": seed, "frames": n,
            "steps": 11, "image": None, "control": None, "control_strength": 1.0, "label": read_label(b.get("label")),
-           "stats": {}, "loras": loras, "loras_applied": applied}
+           "stats": {}, "loras": loras, "loras_applied": applied, "detail": detail, "fps_x2": fps_x2, "decoder": decoder,
+           "base_fps": fps}
+    if fps_x2:
+        req["fps"] = fps * 2   # the clip comes out at twice the frames and twice the fps (one temporal round)
     if b.get("image_b64") is not None:
         req["image"] = vs.first_frame(vs.b64(b.get("image_b64"), "image_b64"), w, h)
     control = b.get("control")
@@ -161,14 +207,37 @@ def validate(b):
             raise vs.BadInput("control.type layout needs image_b64: the finished look of the layout's first frame (not the grey frame)")
         if control.get("strength") is not None:
             req["control_strength"] = vs.number(control, "strength", 0, 1)
+        if detail or decoder != "conv":
+            raise vs.BadInput("detail and decoder are for clips without control (ltx-2-mlx's ic-lora pipeline takes neither)")
     return req
+
+
+def read_detail(b):
+    """detail, fps_x2 and decoder: LTX-2.5 only, each opt-in; refused in words when its file is not on this Mac."""
+    detail, fps_x2, decoder = b.get("detail"), b.get("fps_x2"), b.get("decoder", "conv")
+    for key, v in (("detail", detail), ("fps_x2", fps_x2)):
+        if v is not None and not isinstance(v, bool):
+            raise vs.BadInput(f"{key} must be true or false")
+    if decoder not in ("conv", "diffusion"):
+        raise vs.BadInput('decoder must be "conv" or "diffusion"')
+    detail, fps_x2 = bool(detail), bool(fps_x2)
+    if not IS25 and (detail or fps_x2 or decoder != "conv"):
+        raise vs.BadInput(f"detail, fps_x2 and decoder are LTX-2.5's (video-hq-25); {ROUTE} takes none of them")
+    if fps_x2 and not detail:
+        raise vs.BadInput("fps_x2 needs detail: true (it is a round of the DFR path)")
+    if detail and not os.path.isfile(DETAIL_LORA):
+        raise vs.BadInput(f"detail: its IC-LoRA ({os.path.basename(DETAIL_LORA)}) is not on the internal disk: run deploy/must-haves.sh, "
+                          "or try again in a few minutes if cold storage is bringing it in")
+    if fps_x2 and not os.path.isfile(TEMPORAL):
+        raise vs.BadInput(f"fps_x2: the temporal upsampler ({os.path.basename(TEMPORAL)}) is not on the internal disk: run deploy/must-haves.sh")
+    return detail, fps_x2, decoder
 
 
 # ── The model: one ltx-2-mlx process per job ─────────────────────────────────────────────────────────────────────
 
 def load_pipeline():
     """Nothing stays loaded between jobs; this only checks that the weights are where they should be."""
-    need = ((PACK, "the LTX pack"), (CLI, "ltx-2-mlx")) if IS25 else ((PACK, "the LTX pack"), (GEMMA, "the Gemma text encoder"), (CLI, "ltx-2-mlx"))
+    need = ((PACK, "the LTX pack"), (CLI, "ltx-2-mlx")) if IS25 else ((PACK, "the LTX pack"), (gemma_path(), "the Gemma text encoder"), (CLI, "ltx-2-mlx"))
     for path, what in need:
         if not os.path.exists(path):
             raise RuntimeError(f"{what} is missing ({os.path.basename(path)}): run deploy/{'video-hq-25' if IS25 else 'video-hq'}.sh")
@@ -206,8 +275,9 @@ def lora_files(raw):
 def command(req, w, h, n8, image_path, control_path, out_path):
     # 2.5 packs carry their own Gemma 4 text encoder (ltx-2-mlx ignores --gemma there; it is left out). --frames is
     # always given: on 2.5 it would otherwise be predicted from the prompt (DurationHead)
-    common = ["--prompt", req["prompt"], "--output", out_path, "--model", PACK, *([] if IS25 else ["--gemma", GEMMA]),
-              "--seed", str(req["seed"]), "--height", str(h), "--width", str(w), "--frames", str(n8), "--frame-rate", str(req["fps"])]
+    common = ["--prompt", req["prompt"], "--output", out_path, "--model", PACK, *([] if IS25 else ["--gemma", gemma_path()]),
+              "--seed", str(req["seed"]), "--height", str(h), "--width", str(w), "--frames", str(n8),
+              "--frame-rate", str(req.get("base_fps") or req["fps"])]
     layout = bool(control_path) and IS25
     if image_path:
         # Layout-To-Render's recipe puts the look one frame before the clip (a guide, -1), as its card's command does
@@ -224,7 +294,16 @@ def command(req, w, h, n8, image_path, control_path, out_path):
         return [CLI, "ic-lora", *common, "--lora", CONTROL_LORA, "1.0", "--stage-2-ic-lora", "--video-conditioning", control_path, str(req["control_strength"])]
     if control_path:
         return [CLI, "ic-lora", *common, "--lora", CONTROL_LORA, "1.0", *extra, "--video-conditioning", control_path, str(req["control_strength"])]
-    return [CLI, "generate", "--distilled", "--no-audio", *common, *extra]
+    tail = ["--video-decoder", "diffusion"] if req.get("decoder") == "diffusion" else []
+    if req.get("detail"):
+        # Lightricks' DFR (ltx-2-mlx v0.19 `generate --dfr`): the detailing IC-LoRA from this Mac, never a Hub download;
+        # the big sizes through the spatial epilogue, fps_x2 as one temporal round with the upsampler from this Mac
+        big = req["size"] in DETAIL_SIZES
+        tail += ["--detailing-lora", DETAIL_LORA, *(["--spatial-upscalings", "2"] if big else [])]
+        if req.get("fps_x2"):
+            tail += ["--temporal-upscalings", "1", "--temporal-upsampler-path", TEMPORAL]
+        return [CLI, "generate", "--dfr", "--no-audio", *common, *extra, *tail]
+    return [CLI, "generate", "--distilled", "--no-audio", *common, *extra, *tail]
 
 
 def prepare_control(data, w, h, n8, fps, tmp):
@@ -262,6 +341,7 @@ def render(_pipe, req, on_step):
     w, h = SIZES[req["size"]]
     n = req["frames"]
     n8 = frames_for(n)
+    timeout_s = DETAIL_TIMEOUT_S if req.get("detail") else TIMEOUT_S
     # Another video server lets its model go 10 idle minutes after its job, and the image server after its own: wait for
     # the memory (cancel still works) rather than fail a clip that would fit a few minutes later. Swap is not a reason to
     # wait: macOS keeps pages in swap long after RAM is free again; what matters is that this clip does not add to it
@@ -329,11 +409,15 @@ def render(_pipe, req, on_step):
                 # models and other agents' work come first
                 if MAX_SWAP_GB and swap is not None and swap0 is not None and swap > MAX_SWAP_GB and swap - swap0 > MAX_SWAP_GROWTH_GB:
                     raise MemoryError(f"stopped: this clip pushed the Mac {swap - swap0:.0f} GB further into swap ({swap:.0f} GB, over {MAX_SWAP_GB:g})")
-            if time.time() - t0 > TIMEOUT_S:
-                raise RuntimeError(f"the clip took over {TIMEOUT_S / 60:g} minutes and was stopped")
+            if time.time() - t0 > timeout_s:
+                raise RuntimeError(f"the clip took over {timeout_s / 60:g} minutes and was stopped")
             time.sleep(0.5)
         reader.join(timeout=5)
         req["stats"].update({"seconds": round(time.time() - t0, 1), "peak_gb": round(peak, 1)})
+        if req.get("detail"):
+            req["stats"].update({"detail": True, "fps_x2": bool(req.get("fps_x2")), "decoder": req.get("decoder", "conv")})
+        if not IS25:
+            req["stats"]["text_encoder"] = os.path.basename(gemma_path())
         print(f"clip {w}x{h} {n8} frames{' control' if control_path else ''}{' first-frame' if image_path else ''}: "
               f"{time.time() - t0:.0f} s, peak {peak:.1f} GB, exit {proc.returncode}", file=sys.stderr, flush=True)
         if proc.returncode or not os.path.exists(out_path):
@@ -342,7 +426,8 @@ def render(_pipe, req, on_step):
                 raise MemoryError("the Mac ran out of memory for this clip: " + tail)
             raise RuntimeError(f"ltx-2-mlx stopped (exit {proc.returncode}): {tail}")
         on_step(950, 1000)
-        return read_frames(out_path, w, h, n)
+        # fps_x2: one temporal round makes (n8 - 1) * 2 + 1 frames at twice the fps
+        return read_frames(out_path, w, h, (n - 1) * 2 + 1 if req.get("fps_x2") else n)
     finally:
         if proc is not None and proc.poll() is None:
             try:

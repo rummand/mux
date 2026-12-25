@@ -182,3 +182,30 @@ Seen frame by frame (Thread `app/scripts/homepage-journey/CREDITS.md` for the so
 
 To let a tenant use it, add `"+video-hq"` to its `allowed` (opt-in: "all routes" does not include it). It is not on
 Railway; Thread does not have it yet — the owner sees the first clip first.
+
+## The text encoder: Gemma 3 QAT 4-bit, with a switch back (must-haves, 2026-12-25)
+
+`./deploy/must-haves.sh` downloads `mlx-community/gemma-3-12b-it-qat-4bit` @66fc51ef (8.1 GB; Gemma Terms of Use) to
+the drive, registers it under `ltx-2.3-22b`, and makes one 2 s 768x448 test clip with it. The QAT checkpoint is the
+one Lightricks' reference pipeline is quantised from.
+
+- When the clip succeeds with that encoder (its stats name it as `text_encoder`), LTX-2.3 keeps it.
+- When the clip fails, LTX-2.3 goes back to the old encoder at once.
+
+The choice is the folder named in `~/.mux/video-hq-gemma` (`MUX_HQ_GEMMA_CHOICE`). `hq_server.py` reads it for every
+job, so a switch needs no restart:
+
+- `./deploy/must-haves.sh --gemma plain` switches back to `gemma-3-12b-it-4bit-mlx`, video-hq.sh's own. That one stays
+  installed and registered.
+- `--gemma 8bit` (mlx-community/gemma-3-12b-it-8bit @e7a87a6f, 14.5 GB) and `--gemma bf16` (Lightricks/
+  gemma-3-12b-it-qat-q4_0-unquantized @d62fe4f1, 24.4 GB) choose the nice-to-have encoders. Each is tested the same
+  way. Whether ltx-2-mlx loads an HF bf16 Gemma folder is unverified.
+- When the chosen folder is not on the internal disk, the job uses the old one and says so in the log.
+
+LTX-2.3's temporal x2 and spatial x1.5 latent upscalers are downloaded but not wired. They are from Lightricks/LTX-2.3
+@c1521179, not gated, under the LTX-2 Community License, and kept as `ltx-2.3-22b+later`. ltx-2-mlx v0.18.0 has no
+flag to choose them on 2.3; DFR's `--temporal-upscalings` is 2.5's. They become a flag when the 2.3 checkout moves to
+a release that takes them.
+
+The nice-to-have IC-LoRAs (Pixel-Spatial-Upscaler x2/x4, In-Outpainting, Relight, HDR, Motion-Track-Control) and
+Civitai's Crisp Enhance (vrgamedevgirl; no derivatives) are on the drive for later: `docs/must-haves.md`.
