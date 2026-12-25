@@ -9,13 +9,13 @@
 #
 # The LTX-2.5 repos on Hugging Face are gated (Lightricks' "Agree and Access", which shares the account's contact
 # details): this script checks first that the Mac's token can read them and stops with the URL to accept if not.
-#   ./deploy/video-hq-25.sh                  gate check; ltx-2-mlx v0.19.1 in its own venv; room on the internal disk
-#                                            (cold storage); the pack's distilled parts (45 GB) and Layout-To-Render
-#                                            (1.3 GB), every file checked against the official SHA-256 / git blob ids;
-#                                            the agent; model, route and cold-storage folders; a 2 s 768x1344 portrait
-#                                            test clip; then the model's folders go out to the external drive until used
-#   ./deploy/video-hq-25.sh --no-test        the same without the clip (the folders stay internal)
-#   ./deploy/video-hq-25.sh --keep-internal  do not send the folders out after the clip
+#   ./deploy/video-hq-25.sh                  gate check; ltx-2-mlx v0.19.1 in its own venv (internal, small); the
+#                                            pack's distilled parts (45 GB) and Layout-To-Render (1.3 GB) downloaded to
+#                                            the external drive (h3_fetch), every file checked against the official
+#                                            SHA-256 / git blob ids; the agent; model, route and cold-storage folders;
+#                                            then room on the internal disk, the folders brought in (h3_in) and a 2 s
+#                                            768x1344 portrait test clip (cold storage sends them out after 1 h unused)
+#   ./deploy/video-hq-25.sh --no-test        the same without the clip (the weights stay on the drive)
 #   ./deploy/video-hq-25.sh --railway        also on Railway's mux: route video-hq-25 → mac-studio/ltx-2.5-22b, for the
 #                                            tenants in H3_TENANTS (default: thread)
 #   ./deploy/video-hq-25.sh --mirror REPO@REV  only when the gate is not accepted: take the pack from a named community
@@ -45,12 +45,11 @@ L2R_REV=892901ee494ccc0b19b0928c68c12c230fa3a06b
 L2R_DIR="$M/ltx-2.5-ic-lora-layout-to-render"
 L2R_FILE=ltx-2.5-22b-ic-lora-layout-to-render-1.0.safetensors
 L2R_SHA=77567d81d71b4df558d622dffc0ec218ba1e22c69b2932f6fa12f34772697eae
-TEST=1 RAILWAY= KEEP= MIRROR=
+TEST=1 RAILWAY= MIRROR=
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-test) TEST= ;;
     --railway) RAILWAY=1 ;;
-    --keep-internal) KEEP=1 ;;
     --mirror) [ $# -ge 2 ] || { echo "--mirror needs REPO@REV"; exit 2; }; MIRROR=$2; shift ;;
     *) echo "unknown flag $1"; exit 2 ;;
   esac
@@ -130,34 +129,29 @@ if [ "$(git -C "$CODE" rev-parse HEAD)" != "$LTX_MLX_REV" ]; then git -C "$CODE"
 (cd "$CODE" && UV_PROJECT_ENVIRONMENT="$VENV" uv sync --frozen --python 3.12 -q)
 "$VENV/bin/python" -c "import mlx.core as mx, ltx_pipelines_mlx, numpy, PIL; print('  mlx', mx.__version__)"
 
-echo "→ weights (pinned): $SRC_REPO (distilled parts, $PACK_GB GB)${L2R:+ and $L2R_REPO (1.3 GB)}"
-if api GET /storage | js 'process.exit(j.folders.some(f=>f.models.includes("'"$MODEL_ID"'")&&f.state==="external")?0:1)' 2>/dev/null; then
-  echo "  the model is on the external drive: bringing it in"
-  api POST "/storage/models/$MODEL_ID/in" '{}' >/dev/null
-  T0=$(date +%s); until [ -f "$PACK/transformer-distilled.safetensors" ] && ! api GET /storage | js 'process.exit(j.moving.length?0:1)'; do
-    [ $(( $(date +%s) - T0 )) -lt 3600 ] || { echo "✗ not in after an hour"; exit 1; }; sleep 15; done
-fi
-HAVE_GB=$(du -sg "$PACK" "$L2R_DIR" 2>/dev/null | awk '{ s += $1 } END { print s + 0 }')
-NEED=$((PACK_GB + 2 - HAVE_GB)); [ $NEED -gt 0 ] || NEED=0
-h3_room $((NEED + 25))   # 25 GB kept free beside it (mux's diskReserveGb)
+echo "→ weights (pinned): $SRC_REPO (distilled parts, $PACK_GB GB)${L2R:+ and $L2R_REPO (1.3 GB)}, to the external drive"
+# Owner, 2026-12-25: every download goes to the external drive (h3_fetch: the cold folder of the pack's name); cold
+# storage copies it in on the first request, or h3_in before the test clip below
 FILES=$(printf '%s\n' "$PINS" | awk '{ print $3 }' | tr '\n' ' ')
 # shellcheck disable=SC2086
-h3_hf_fetch "$SRC_REPO" "$SRC_REV" "$PACK" $FILES
+h3_fetch "$SRC_REPO" "$SRC_REV" "$PACK" $FILES
+P=$FETCHED
 printf '%s\n' "$PINS" | awk '$1 == "sha256" { print $2 "  " $3 }' > "$MUX_HOME/logs/ltx-2.5-pack.sha256"
-h3_sha_check "$PACK" "$MUX_HOME/logs/ltx-2.5-pack.sha256"
+h3_sha_check "$P" "$MUX_HOME/logs/ltx-2.5-pack.sha256"
 printf '%s\n' "$PINS" | awk '$1 == "git"' | while read -r _ id f; do
-  [ "$(git hash-object "$PACK/$f")" = "$id" ] || { echo "✗ $f is not the official file (git blob id): delete $PACK and run again"; exit 1; }
+  [ "$(git hash-object "$P/$f")" = "$id" ] || { echo "✗ $f is not the official file (git blob id): delete $P and run again"; exit 1; }
 done
-[ "$SRC_REPO" = "$PACK_REPO" ] || echo "$SRC_REPO@$SRC_REV (unofficial re-upload, byte-identical to $PACK_REPO@$PACK_REV)" > "$PACK/SOURCE-MIRROR.txt"
-echo "  ✓ the pack is $PACK_REPO @ ${PACK_REV%"${PACK_REV#????????}"}, file for file (LTX-2.x Community License in $PACK/LICENSE)"
-"$VENV/bin/python" -c "from ltx_pipelines_mlx.utils.generation import is_ltx25_pack as f; import sys; sys.exit(0 if f('$PACK') else 1)" \
-  || { echo "✗ ltx-2-mlx does not read $PACK as an LTX-2.5 pack"; exit 1; }
+[ "$SRC_REPO" = "$PACK_REPO" ] || echo "$SRC_REPO@$SRC_REV (unofficial re-upload, byte-identical to $PACK_REPO@$PACK_REV)" > "$P/SOURCE-MIRROR.txt"
+echo "  ✓ the pack is $PACK_REPO @ ${PACK_REV%"${PACK_REV#????????}"}, file for file (LTX-2.x Community License in $P/LICENSE)"
+"$VENV/bin/python" -c "from ltx_pipelines_mlx.utils.generation import is_ltx25_pack as f; import sys; sys.exit(0 if f('$P') else 1)" \
+  || { echo "✗ ltx-2-mlx does not read $P as an LTX-2.5 pack"; exit 1; }
+echo "  $(du -sh "$P" | awk '{print $1}') pack in $P"
 if [ -n "$L2R" ]; then
-  h3_hf_fetch "$L2R_REPO" "$L2R_REV" "$L2R_DIR" "$L2R_FILE" README.md
+  h3_fetch "$L2R_REPO" "$L2R_REV" "$L2R_DIR" "$L2R_FILE" README.md
   echo "$L2R_SHA  $L2R_FILE" > "$MUX_HOME/logs/ltx-2.5-l2r.sha256"
-  h3_sha_check "$L2R_DIR" "$MUX_HOME/logs/ltx-2.5-l2r.sha256"
+  h3_sha_check "$FETCHED" "$MUX_HOME/logs/ltx-2.5-l2r.sha256"
+  echo "  $(du -sh "$FETCHED" | awk '{print $1}') Layout-To-Render in $FETCHED"
 fi
-echo "  $(du -sh "$PACK" | awk '{print $1}') pack${L2R:+, $(du -sh "$L2R_DIR" | awk '{print $1}') Layout-To-Render} on disk"
 
 echo "→ tests (stand-in ltx-2-mlx, no weights)"
 "$VENV/bin/python" "$ROOT/server/video/test_hq_server.py" 2>/dev/null | tail -1
@@ -180,7 +174,9 @@ if [ -n "$RAILWAY" ]; then
   h3_railway "$MODEL_ID" "$ROUTE" "High-quality video (LTX-2.5 22B on the Mac, MLX): a prompt and a first frame, up to 1920x1088 / 1088x1920 portrait, or a 3D layout clip with a look (control.type layout); the AI label burned in. Opt-in (+video-hq-25); no fallback. docs/video-hq-25.md"
 fi
 
-[ -n "$TEST" ] || { echo "✓ video-hq-25: $MODEL_ID on :$PORT (no test clip; its folders stay on the internal disk)"; exit 0; }
+[ -n "$TEST" ] || { echo "✓ video-hq-25: $MODEL_ID on :$PORT (no test clip; the weights stay on the external drive)"; exit 0; }
+h3_room $((PACK_GB + 2 + 25))   # 25 GB kept free beside it (mux's diskReserveGb)
+h3_in "$MODEL_ID" "$PACK"
 echo "→ a 2 s portrait test clip, straight from the server (768x1344, 24 fps; loads the model for the job: minutes)"
 OUT="$MUX_HOME/logs/video-hq-25-test-portrait.mp4"
 rm -f "$OUT"
@@ -201,18 +197,4 @@ done
 curl -sf -o "$OUT" "http://127.0.0.1:$PORT/v1/videos/$ID/content"
 echo "  wrote $OUT ($(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$OUT" | tr , x)) in $(( $(date +%s) - T0 )) s — record it in docs/video-hq-25.md"
 
-if [ -n "$KEEP" ]; then
-  echo "✓ video-hq-25: $MODEL_ID on :$PORT (folders kept internal: --keep-internal)"; exit 0
-fi
-echo "→ to the external drive until it is used (cold storage brings it back on the first request: 503 model_moving_in meanwhile)"
-if drive_online; then
-  api POST "/storage/models/$MODEL_ID/out" '{}' >/dev/null || { echo "  (cold storage refused: it stays internal)"; exit 0; }
-  T0=$(date +%s)
-  until api GET /storage | js 'process.exit(j.folders.filter(f=>f.models.includes("'"$MODEL_ID"'")).every(f=>f.state==="external")?0:1)' 2>/dev/null; do
-    [ $(( $(date +%s) - T0 )) -lt 3600 ] || { echo "  still moving after an hour: follow GET /api/admin/storage"; break; }; sleep 20
-  done
-  echo "  internal disk: $(free_gb "$M") GB free"
-else
-  echo "  the cold storage drive ($DRIVE) is not connected: the folders stay internal"
-fi
-echo "✓ video-hq-25: $MODEL_ID on :$PORT — POST /v1/videos/generations with model video-hq-25 (opt-in tenants only)"
+echo "✓ video-hq-25: $MODEL_ID on :$PORT — POST /v1/videos/generations with model video-hq-25 (opt-in tenants only); cold storage sends it out after 1 h unused"

@@ -11,9 +11,9 @@ is burned into every frame of every clip; it cannot be turned off** (`label: fal
 | Control | [`Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render`](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render) @ `892901ee494ccc0b19b0928c68c12c230fa3a06b` (1.3 GB): a grey 3D viewport clip (clay render or blocking playblast from Blender/Unreal/Sets) gives camera, motion and placement; a picture gives the look. **There is no Union-Control (depth/pose/edges) for 2.5** — Lightricks' 2.5 IC-LoRAs are Layout-To-Render, Ingredients, Refine-Details, Pixel-Spatial-Upscaler, Restore, Deblur, Decompression, Colorization, Day-To-Night, Clean-Plate, Alpha-Gen, SDR-To-HDR, Water-Simulation; depth/pose/edges stay on `video-hq` |
 | Runtime | [dgrauet/ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx) **v0.19.1** (`2676343f`, 2026-12-24, MIT), its `uv.lock` (MLX 0.32.2), `~/.mux/video-hq-25-venv`, source `~/.mux/src/ltx-2-mlx-0.19.1`. v0.19 is needed for 2.5's IC-LoRA path (`--stage-2-ic-lora`, the 2.5 upsampler in ic-lora stage 2, the `--low-ram` stage-2 fix) |
 | Pipelines | `generate --distilled --no-audio` (8 steps at half size, ×2 latent upscale, 3 at full size; euler-ancestral on 2.5, no CFG); with layout: `ic-lora --lora L2R 1.0 --stage-2-ic-lora --image look.png -1 1.0 --video-conditioning layout.mp4 1.0` (its card's recipe). `--frames` is always given (2.5 would otherwise guess a length from the prompt). `--low-ram` on |
-| Service | the same `server/video/hq_server.py` as `video-hq`, a second launchd agent `com.mux.video-hq-25` on 127.0.0.1:**8340** with `MUX_HQ_LTX=2.5` |
+| Service | the same `server/video/hq_server.py` as `video-hq`, a second launchd agent `com.mux.video-hq-25` on 127.0.0.1:**8340** with `MUX_HQ_LTX=2.5` (port 8340: not used on main or `video-wan` (8338) on 2026-12-25; check the Hunyuan branch at merge) |
 | mux | model `ltx-2.5-22b` (kind `video`, **opt-in**), route `video-hq-25` lists only it (no fallback). `--railway`: Railway's route → `mac-studio/ltx-2.5-22b`, tenant `thread` gets `+video-hq-25` (`H3_TENANTS` for more) |
-| Disk | 45.0 GB pack + 1.3 GB Layout-To-Render + ~2 GB venv. Cold storage knows `ltx-2.5-22b` as `ltx-2.5-mlx-q8` + `ltx-2.5-ic-lora-layout-to-render`; after the test clip both go to the external drive and come back on the first request (503 `model_moving_in` with a status URL meanwhile, a few minutes for 46 GB) |
+| Disk | 45.0 GB pack + 1.3 GB Layout-To-Render + ~2 GB venv. Downloaded **to the external drive** (owner's rule, `h3_fetch`: `mux-cold/ltx-2.5-mlx-q8`, `mux-cold/ltx-2.5-ic-lora-layout-to-render`) and checked there; cold storage knows `ltx-2.5-22b` by those two folders, copies them in on the first request (503 `model_moving_in` with a status URL meanwhile, a few minutes for 46 GB) or for the test clip (`h3_room`, `h3_in`), and sends them out again after 1 h unused. The venv stays internal |
 
 ## Why a second agent and not a second model in the running server
 
@@ -106,10 +106,10 @@ layout control (the rest works).
 ## Running it
 
 ```sh
-./deploy/video-hq-25.sh --railway   # gate check, v0.19.1 venv, room (cold storage), 46 GB pinned and checked, agent,
-                                    # model + route (opt-in), Railway for thread, a 2 s 768x1344 test clip, then out
-                                    # to the external drive
-./deploy/video-hq-25.sh --no-test   # no clip (the folders stay internal)
+./deploy/video-hq-25.sh --railway   # gate check, v0.19.1 venv, 46 GB pinned to the external drive and checked there,
+                                    # agent, model + route (opt-in), Railway for thread, then room, the folders in and
+                                    # a 2 s 768x1344 test clip (out again after 1 h unused)
+./deploy/video-hq-25.sh --no-test   # no clip (the weights stay on the drive)
 python3 server/video/test_hq_server.py   # both servers (2.3 and 2.5) with a stand-in ltx-2-mlx
 ```
 

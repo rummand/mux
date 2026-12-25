@@ -483,7 +483,7 @@ Gemma 4 text encoder, 45 GB) through **ltx-2-mlx v0.19.1** in its own venv, as `
 `video-hq-25`: 768x448 to 1344x768 and portrait, plus 1920x1088 / 1088x1920 (≤ 5 s), a first frame, and
 `control: {type: "layout"}` (Lightricks' Layout-To-Render IC-LoRA). The 2.5 repos are gated: the script checks the
 Mac's token first and names the URL to accept; `--mirror REPO@REV` takes a byte-identical community copy instead.
-After the test clip its folders go to the external drive until used. `--railway` opens it to Thread.
+Its weights are downloaded to the external drive and come in when used. `--railway` opens it to Thread.
 
 LoRAs (2026-12-23, `docs/loras.md`; phases 1 and 2 of Thread's proposal): a library in `~/.mux/loras/<family>/` —
 safetensors only, the header read and never run, ≤ 2.5 GB, SHA-256 kept and checked — fed from huggingface.co, civitai.com
