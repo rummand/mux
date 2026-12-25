@@ -21,13 +21,22 @@ import { mayUse, type Tenant } from "./tenants.js";
  * `gateway-railway:thread`; from anyone else the header is ignored.
  */
 
-export type LoraFamily = "flux2" | "flux3" | "ltx2";
+export type LoraFamily = "flux2" | "flux3" | "ltx2" | "hunyuan15";
 export type LoraKind = "style" | "character" | "camera" | "speed" | "other";
-export const LORA_FAMILIES: Record<LoraFamily, { name: string; routes: string[] }> = {
+/**
+ * `adult`: the family takes adult LoRAs (owner, 2026-12-25: "Wan and Hunyuan have community adult add-ons"; docs/video-hunyuan.md).
+ * An adult LoRA is still refused for a real person's likeness or anything about minors or non-consent, and is seen and
+ * used only by a caller opted in to `adult-loras` (adultAllowed below); every other family refuses adult LoRAs as before.
+ */
+export const LORA_FAMILIES: Record<LoraFamily, { name: string; routes: string[]; adult?: boolean }> = {
   flux2: { name: "FLUX.2 [klein] 4B", routes: ["image", "image-edit"] },
   flux3: { name: "FLUX 3 Image Klein", routes: ["image-edit-hq"] },
   ltx2: { name: "LTX-2.3", routes: ["video-hq"] },
+  hunyuan15: { name: "HunyuanVideo 1.5", routes: ["video-hunyuan"], adult: true },
 };
+/** The opt-in name a tenant's `allowed` list must hold (`+adult-loras`) to see and use adult LoRAs; a gateway's tenant on
+ * this Mac holds `+adult-loras:<its tenant>` for each of its tenants that may (never the header alone). Off by default. */
+export const ADULT_LORAS = "adult-loras";
 const KINDS: LoraKind[] = ["style", "character", "camera", "speed", "other"];
 /** 2.5 GB (owner, 2026-12-23: Lightricks' jib and static camera LoRAs are 2.2 GB). */
 export const MAX_LORA_BYTES = 2.5 * 1024 ** 3;
@@ -45,6 +54,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS loras (
   kind TEXT NOT NULL DEFAULT 'other', licence TEXT NOT NULL DEFAULT '', credit TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '',
   revision TEXT, trigger_words TEXT NOT NULL DEFAULT '[]', default_scale REAL NOT NULL DEFAULT 1, size_bytes INTEGER NOT NULL DEFAULT 0,
   sha256 TEXT NOT NULL DEFAULT '', owner TEXT, tenants TEXT, status TEXT NOT NULL DEFAULT 'ready', error TEXT, added_at INTEGER NOT NULL, notes TEXT NOT NULL DEFAULT '')`);
+// Added 2026-12-25 (adult LoRAs on HunyuanVideo 1.5): 1 when the LoRA's words or its source's flags mark adult content
+try { db.exec("ALTER TABLE loras ADD COLUMN adult INTEGER NOT NULL DEFAULT 0"); } catch { /* already there */ }
 
 export interface Lora {
   id: string; name: string; family: LoraFamily; routes: string[]; kind: LoraKind; licence: string; credit: string; source_url: string;
@@ -53,28 +64,41 @@ export interface Lora {
   owner_tenant: string | null; added_at: number; status: "fetching" | "ready" | "failed"; error?: string;
   /** What a caller should know: e.g. a built-in trained for another base model and served as a trial. */
   notes: string;
+  /** Adult content (only on a family that takes it, only for callers opted in to adult-loras). */
+  adult: boolean;
 }
 interface Row {
   id: string; name: string; family: string; routes: string; kind: string; licence: string; credit: string; source_url: string; revision: string | null;
   trigger_words: string; default_scale: number; size_bytes: number; sha256: string; owner: string | null; tenants: string | null;
-  status: Lora["status"]; error: string | null; added_at: number; notes: string;
+  status: Lora["status"]; error: string | null; added_at: number; notes: string; adult: number;
 }
 
 /** The caller as the library sees it: the key its LoRAs are kept under, the name it is shown, and its tenant's routes. */
-export interface LoraCaller { owner: string; shownAs: string; tenant: Pick<Tenant, "id" | "allowed"> | null; admin?: boolean }
+export interface LoraCaller { owner: string; shownAs: string; tenant: Pick<Tenant, "id" | "allowed"> | null; admin?: boolean; adult?: boolean }
 
-/** Who is asking: a tenant, or one of a gateway's tenants when the gateway says so (only `gateway-…` tenants may). */
+/**
+ * Who is asking: a tenant, or one of a gateway's tenants when the gateway says so (only `gateway-…` tenants may).
+ * `adult`: the tenant's own `+adult-loras`, or for a gateway's tenant `+adult-loras:<it>` on the gateway's tenant here —
+ * set on this Mac by its admin, so a gateway can never open adult LoRAs to a tenant of its own by a header.
+ */
 export function loraCaller(tenant: Pick<Tenant, "id" | "allowed">, onBehalf?: string | null): LoraCaller {
   const sub = (onBehalf ?? "").trim();
-  if (tenant.id.startsWith("gateway-") && /^[\w.-]{1,64}$/.test(sub)) return { owner: `${tenant.id}:${sub}`, shownAs: sub, tenant };
-  return { owner: tenant.id, shownAs: tenant.id, tenant };
+  if (tenant.id.startsWith("gateway-") && /^[\w.-]{1,64}$/.test(sub)) return { owner: `${tenant.id}:${sub}`, shownAs: sub, tenant, adult: adultAllowed(tenant, sub) };
+  return { owner: tenant.id, shownAs: tenant.id, tenant, adult: adultAllowed(tenant) };
 }
-export const ADMIN_CALLER: LoraCaller = { owner: "", shownAs: "admin", tenant: null, admin: true };
+/** Opt-in only, named outright: "everything" (an empty or plain list) never includes it. */
+export function adultAllowed(tenant: Pick<Tenant, "allowed"> | null | undefined, sub?: string): boolean {
+  const list = tenant?.allowed ?? [];
+  const name = sub ? `${ADULT_LORAS}:${sub}` : ADULT_LORAS;
+  return list.includes(`+${name}`) || list.includes(name);
+}
+export const ADMIN_CALLER: LoraCaller = { owner: "", shownAs: "admin", tenant: null, admin: true, adult: true };
 
 const toLora = (r: Row, caller: LoraCaller): Lora => ({
   id: r.id, name: r.name, family: r.family as LoraFamily, routes: json(r.routes, []), kind: r.kind as LoraKind, licence: r.licence, credit: r.credit,
   source_url: r.source_url, ...(r.revision ? { revision: r.revision } : {}), trigger_words: json(r.trigger_words, []), default_scale: r.default_scale,
   size_bytes: r.size_bytes, sha256: r.sha256, added_at: r.added_at, notes: r.notes ?? "", status: r.status, ...(r.error ? { error: r.error } : {}),
+  adult: !!r.adult,
   owner_tenant: r.owner === null ? null : caller.admin ? r.owner : r.owner === caller.owner ? caller.shownAs : r.owner,
 });
 
@@ -84,6 +108,7 @@ const routeOpen = (t: LoraCaller["tenant"], name: string) => { const r = getRout
 function visible(r: Row, c: LoraCaller): boolean {
   if (c.admin) return true;
   if (r.owner !== null && r.owner !== c.owner) return false;
+  if (r.adult && !c.adult) return false;   // adult LoRAs: only for callers opted in (adult-loras)
   if (r.owner !== null && r.status !== "ready") return true;   // its own, still fetching or failed: no family or routes yet
   if (r.owner === null) {
     const only = json<string[] | null>(r.tenants, null);
@@ -125,7 +150,7 @@ export function patchLora(id: string, p: { owner_tenant?: string | null; tenants
   if (typeof p.kind === "string" && (KINDS as string[]).includes(p.kind)) next.kind = p.kind;
   if (p.default_scale !== undefined) next.default_scale = checkScale(p.default_scale, "default_scale");
   if (Array.isArray(p.trigger_words)) next.trigger_words = JSON.stringify(p.trigger_words.map(String).slice(0, 20));
-  if (p.name || p.trigger_words) screen([next.name, ...json<string[]>(next.trigger_words, [])]);
+  if (p.name || p.trigger_words) screen([next.name, ...json<string[]>(next.trigger_words, [])], {}, !!r.adult);
   db.prepare("UPDATE loras SET owner=@owner, tenants=@tenants, name=@name, licence=@licence, credit=@credit, kind=@kind, default_scale=@default_scale, trigger_words=@trigger_words WHERE id=@id").run(next);
   return toLora(next, ADMIN_CALLER);
 }
@@ -208,6 +233,27 @@ export function detectFamily(h: SafetensorsHeader): LoraFamily {
   const width = [...widthCount].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
   const unsupported = (what: string) => refuse("family_unsupported", `${what}; mux serves LoRAs for ${Object.values(LORA_FAMILIES).map((f) => f.name).join(", ")}`);
 
+  // HunyuanVideo 1.5 (54 double-stream blocks, 2048 wide; docs/video-hunyuan.md): Tencent's / ComfyUI's / musubi's names
+  // (`double_blocks.N.img_attn_q` — q, k and v apart, which no FLUX or HunyuanVideo 1.0 LoRA has — `img_mlp.fc1`,
+  // `img_mod.linear`, the same with txt_; kohya's with underscores), or diffusers' (`transformer_blocks.N.attn.to_q`,
+  // `add_q_proj`, `ff.net` …) 2048 wide with no single blocks. Checked on the shapes of HunyuanVideo15Transformer3DModel
+  // (diffusers 0.42.1) and Tencent's original names (diffusers' scripts/convert_hunyuan_video1_5_to_diffusers.py).
+  const hvOrig = keys.some((k) => /(^|[._])double_blocks[._]\d+[._](img|txt)_(attn_[qkv]|attn_proj|mlp[._]fc[12]|mod[._]linear)[._]/.test(k));
+  const hvDiff = keys.some((k) => /^transformer_blocks\.\d+\.(attn\.(to_[qkv]|add_[qkv]_proj|to_out\.0|to_add_out)|ff(_context)?\.net\.|norm1(_context)?\.linear)/.test(k))
+    && !keys.some((k) => /(^|[._])single_(transformer_)?blocks[._]/.test(k));
+  if (hvOrig || hvDiff) {
+    const hvWidths = new Map<number, number>();
+    for (const [k, t] of Object.entries(h.tensors)) {
+      if (/(lora_A|lora_down)(\.default)?\.weight$/.test(k) && t.shape.length === 2 && /((img|txt)_attn_[qkv]|attn\.(to_[qkv]|add_[qkv]_proj))[._]/.test(k)) hvWidths.set(t.shape[1], (hvWidths.get(t.shape[1]) ?? 0) + 1);
+    }
+    const hvWidth = [...hvWidths].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
+    const blocks = Math.max(maxIndex(/^(?:double_blocks|transformer_blocks)\.(\d+)\./), maxIndex(/double_blocks[._](\d+)[._]/));
+    if (hvOrig || hvWidth === 2048) {
+      if (hvWidth !== null && hvWidth !== 2048) throw unsupported(`a HunyuanVideo LoRA ${hvWidth} wide (HunyuanVideo 1.5 is 2048; 1.0 is 3072 and is not served)`);
+      if (blocks > 54) throw unsupported(`a HunyuanVideo LoRA for ${blocks} blocks (HunyuanVideo 1.5 has 54)`);
+      return "hunyuan15";
+    }
+  }
   if (norm.some((k) => /(^|\.)(content_)?(txt_)?mode_blocks\./.test(k)) || /flux[-_.]?3/.test(hint)) {
     if (width !== null && width !== 3072) throw unsupported(`a FLUX 3 LoRA ${width} wide (FLUX 3 Image Klein is 3072)`);
     if (maxIndex(/single_(?:transformer_)?blocks\.(\d+)\./) > 28) throw unsupported("a FLUX 3 LoRA for more single blocks than FLUX 3 Image Klein has (28)");
@@ -266,7 +312,7 @@ function phrases(text: string): Set<string> {
  * Face's `not-for-all-audiences`. Words only: a name that is a real person's and says nothing else gets through, which
  * is why likeness is also the Attachment A / Acceptable Use rule the tenant agreed to (docs/loras.md).
  */
-export function screen(texts: string[], flags: { poi?: boolean; nsfw?: boolean } = {}): void {
+export function screen(texts: string[], flags: { poi?: boolean; nsfw?: boolean } = {}, allowAdult = false): boolean {
   const words = phrases(texts.filter(Boolean).join(" \n "));
   const hit = (list: string[]) => list.find((w) => words.has(w));
   const ill = hit(ILLEGAL);
@@ -276,7 +322,10 @@ export function screen(texts: string[], flags: { poi?: boolean; nsfw?: boolean }
   if (flags.poi) throw refuse("likeness", "refused: its source marks it as a real person's likeness");
   const like = hit(LIKENESS);
   if (like) throw refuse("likeness", `refused: "${like}" says it is a real person's likeness`);
-  if (flags.nsfw || adult) throw refuse("adult", `refused: ${adult ? `"${adult}"` : "its source's adult flag"} marks adult content, and no adult LoRA route is open`);
+  // An adult LoRA passes only where the caller and the model's family may have one (HunyuanVideo 1.5 for a caller opted in
+  // to adult-loras); the refusals above (illegal content, minors, a real person) hold for it all the same
+  if ((flags.nsfw || adult) && !allowAdult) throw refuse("adult", `refused: ${adult ? `"${adult}"` : "its source's adult flag"} marks adult content, and no adult LoRA route is open for this key and model (adult LoRAs: HunyuanVideo 1.5 only, added with family "hunyuan15" by a key opted in to adult-loras)`);
+  return !!(flags.nsfw || adult);
 }
 
 /** The metadata worth reading for the refusals: titles, trigger words and the training captions' tags (kohya). */
@@ -294,7 +343,18 @@ function metadataTexts(m: Record<string, string>): string[] {
 
 // ── Adding one: a fetch or an upload ────────────────────────────────────────────────────────────────────────────
 
-export interface AddFields { name?: string; licence?: string; credit?: string; trigger_words?: string[] | string; default_scale?: number | string; kind?: string; file?: string; revision?: string; sha256?: string; id?: string; tenants?: string[]; notes?: string }
+export interface AddFields { name?: string; licence?: string; credit?: string; trigger_words?: string[] | string; default_scale?: number | string; kind?: string; file?: string; revision?: string; sha256?: string; id?: string; tenants?: string[]; notes?: string;
+  /** The model the LoRA is for, when the caller knows it. Needed to add an adult LoRA (only a family that takes them, by a
+   * caller opted in to adult-loras); the file's own family must then be this one. */
+  family?: string }
+
+/** The family a caller named, if any; adult LoRAs may be added only for a family that takes them, by an opted-in caller. */
+function adultFamily(c: LoraCaller, f: AddFields): LoraFamily | undefined {
+  const fam = typeof f.family === "string" && f.family in LORA_FAMILIES ? f.family as LoraFamily : undefined;
+  if (f.family !== undefined && f.family !== "" && !fam) throw new MuxError(400, "invalid_request", `family must be one of ${Object.keys(LORA_FAMILIES).join(", ")}`);
+  return fam;
+}
+const adultOkFor = (c: LoraCaller, fam: LoraFamily | undefined) => !!fam && !!LORA_FAMILIES[fam].adult && !!(c.admin || c.adult);
 
 function checkScale(v: unknown, what = "scale"): number {
   const n = typeof v === "string" && v.trim() !== "" ? Number(v) : v;
@@ -313,16 +373,17 @@ function idFor(c: LoraCaller, f: AddFields): string {
 }
 
 /** A file on disk (fetched or uploaded) checked and moved into the library; the row becomes ready. Refusals delete it. */
-function admit(tmp: string, size: number, sha256: string, row: Row, extraTexts: string[], flags: { poi?: boolean; nsfw?: boolean }, expectSha?: string): Row {
+function admit(tmp: string, size: number, sha256: string, row: Row, extraTexts: string[], flags: { poi?: boolean; nsfw?: boolean }, expectSha?: string, adultOk = false, expectFamily?: LoraFamily): Row {
   try {
     if (size > MAX_LORA_BYTES) throw refuse("too_large", `the file is ${(size / 1024 ** 3).toFixed(2)} GB; at most ${CAP}`);
     if (expectSha && expectSha.toLowerCase() !== sha256) throw refuse("sha256_mismatch", `the file's SHA-256 is ${sha256}, not the pinned ${expectSha.toLowerCase()}`);
     const h = readHeader(tmp);
     const family = detectFamily(h);
-    screen([row.name, ...json<string[]>(row.trigger_words, []), ...extraTexts, ...metadataTexts(h.metadata)], flags);
+    if (expectFamily && family !== expectFamily) throw refuse("family_unsupported", `the file is a ${LORA_FAMILIES[family].name} LoRA, not the ${LORA_FAMILIES[expectFamily].name} one asked for (family)`);
+    const adult = screen([row.name, ...json<string[]>(row.trigger_words, []), ...extraTexts, ...metadataTexts(h.metadata)], flags, adultOk && !!LORA_FAMILIES[family].adult);
     const meta = h.metadata;
     const ready: Row = {
-      ...row, family, routes: JSON.stringify(LORA_FAMILIES[family].routes), size_bytes: size, sha256, status: "ready", error: null,
+      ...row, family, routes: JSON.stringify(LORA_FAMILIES[family].routes), size_bytes: size, sha256, status: "ready", error: null, adult: adult ? 1 : 0,
       licence: row.licence || meta.license?.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 200) || "",
     };
     mkdirSync(join(loraDir(), family), { recursive: true });
@@ -336,11 +397,11 @@ function admit(tmp: string, size: number, sha256: string, row: Row, extraTexts: 
 }
 
 function insert(r: Row) {
-  db.prepare(`INSERT INTO loras(id, name, family, routes, kind, licence, credit, source_url, revision, trigger_words, default_scale, size_bytes, sha256, owner, tenants, status, error, added_at, notes)
-    VALUES(@id, @name, @family, @routes, @kind, @licence, @credit, @source_url, @revision, @trigger_words, @default_scale, @size_bytes, @sha256, @owner, @tenants, @status, @error, @added_at, @notes)
+  db.prepare(`INSERT INTO loras(id, name, family, routes, kind, licence, credit, source_url, revision, trigger_words, default_scale, size_bytes, sha256, owner, tenants, status, error, added_at, notes, adult)
+    VALUES(@id, @name, @family, @routes, @kind, @licence, @credit, @source_url, @revision, @trigger_words, @default_scale, @size_bytes, @sha256, @owner, @tenants, @status, @error, @added_at, @notes, @adult)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, family=excluded.family, routes=excluded.routes, kind=excluded.kind, licence=excluded.licence, credit=excluded.credit,
       source_url=excluded.source_url, revision=excluded.revision, trigger_words=excluded.trigger_words, default_scale=excluded.default_scale, size_bytes=excluded.size_bytes,
-      sha256=excluded.sha256, owner=excluded.owner, tenants=excluded.tenants, status=excluded.status, error=excluded.error, notes=excluded.notes`).run(r);
+      sha256=excluded.sha256, owner=excluded.owner, tenants=excluded.tenants, status=excluded.status, error=excluded.error, notes=excluded.notes, adult=excluded.adult`).run(r);
 }
 
 function baseRow(c: LoraCaller, f: AddFields, source: string): Row {
@@ -352,6 +413,7 @@ function baseRow(c: LoraCaller, f: AddFields, source: string): Row {
     source_url: source, revision: f.revision ?? null, notes: c.admin ? (f.notes ?? "").slice(0, 2000) : "", trigger_words: JSON.stringify(words(f.trigger_words)),
     default_scale: f.default_scale === undefined || f.default_scale === "" ? 1 : checkScale(f.default_scale, "default_scale"), size_bytes: 0, sha256: "",
     owner: c.admin ? null : c.owner, tenants: c.admin && Array.isArray(f.tenants) ? JSON.stringify(f.tenants.map(String)) : null, status: "fetching", error: null, added_at: now(),
+    adult: 0,
   };
 }
 
@@ -360,7 +422,9 @@ export function addUpload(c: LoraCaller, tmp: string, size: number, sha256: stri
   if (!/\.safetensors$/i.test(filename)) { rmSync(tmp, { force: true }); throw refuse("not_safetensors", "only .safetensors files are taken"); }
   let row: Row;
   try { row = baseRow(c, { ...f, name: f.name || filename.replace(/\.safetensors$/i, "") }, `upload:${filename.slice(0, 200)}`); } catch (e) { rmSync(tmp, { force: true }); throw e; }
-  const ready = admit(tmp, size, sha256, row, [filename], {}, f.sha256);
+  let fam: LoraFamily | undefined;
+  try { fam = adultFamily(c, f); } catch (e) { rmSync(tmp, { force: true }); throw e; }
+  const ready = admit(tmp, size, sha256, row, [filename], {}, f.sha256, adultOkFor(c, fam), fam);
   insert(ready);
   event("info", "loras", `${ready.id} (${ready.family}) uploaded by ${c.shownAs}, ${(size / 1024 ** 2).toFixed(0)} MB`);
   return toLora(ready, c);
@@ -388,6 +452,11 @@ async function getJson<T>(url: string, headers: Record<string, string>): Promise
 }
 const hfHeaders = (): Record<string, string> => (config.hfToken ? { authorization: `Bearer ${config.hfToken}` } : {});
 const civitaiHeaders = (): Record<string, string> => (process.env.CIVITAI_TOKEN ? { authorization: `Bearer ${process.env.CIVITAI_TOKEN}` } : {});
+/** The admin may hand mux a Civitai token for this process (deploy/video-hunyuan.sh reads ~/.mux/civitai.env): kept in
+ * memory only, never written or logged; one already in mux's environment is not replaced. */
+export function useCivitaiToken(token: unknown): void {
+  if (typeof token === "string" && /^[\w.-]{8,200}$/.test(token.trim()) && !process.env.CIVITAI_TOKEN) process.env.CIVITAI_TOKEN = token.trim();
+}
 
 /** What a URL names, from the source's own API: the file to fetch, a pinned revision, and the words the refusals read. */
 export async function resolveSource(url: string, f: AddFields): Promise<Source> {
@@ -484,8 +553,10 @@ export async function toFile(body: AsyncIterable<Uint8Array>, dest: string, limi
 const fetching = new Map<string, Promise<void>>();
 /** POST with a URL: checks what it can at once (host, the source's flags), then 202 while the file comes. */
 export async function addFromUrl(c: LoraCaller, url: string, f: AddFields): Promise<{ id: string; status: "fetching" }> {
+  const fam = adultFamily(c, f);
+  const adultOk = adultOkFor(c, fam);
   const src = await resolveSource(url, f);
-  screen([f.name ?? "", ...words(f.trigger_words), ...src.texts], src.flags);
+  screen([f.name ?? "", ...words(f.trigger_words), ...src.texts], src.flags, adultOk);
   const row = baseRow(c, { ...f, name: f.name || src.name, revision: src.revision }, src.download);
   row.licence ||= (src.licence ?? "").slice(0, 2000);
   row.credit ||= (src.credit ?? "").slice(0, 500);
@@ -495,7 +566,7 @@ export async function addFromUrl(c: LoraCaller, url: string, f: AddFields): Prom
   const job = (async () => {
     try {
       const got = await download(src, tmp);
-      const ready = admit(tmp, got.size, got.sha256, row, src.texts, src.flags, f.sha256 ?? src.expectSha);
+      const ready = admit(tmp, got.size, got.sha256, row, src.texts, src.flags, f.sha256 ?? src.expectSha, adultOk, fam);
       insert(ready);
       event("info", "loras", `${ready.id} (${ready.family}) fetched from ${src.site} for ${c.shownAs}, ${(got.size / 1024 ** 2).toFixed(0)} MB`);
     } catch (e) {
@@ -536,6 +607,7 @@ export function modelLoraFamily(m: Pick<Model, "id" | "upstream_model" | "caps">
   if (/^flux2-klein-4b/.test(n)) return "flux2";
   if (/^flux3-image-klein/.test(n)) return "flux3";
   if (/^ltx-2\.3/.test(n)) return "ltx2";
+  if (/^hunyuanvideo-1\.5/.test(n)) return "hunyuan15";
   return null;
 }
 
@@ -641,9 +713,41 @@ export const BUILTIN_LORAS = CAMERA.map(([move, Repo, rev, sha256, size]) => {
   };
 });
 
-/** Fetch every built-in that is not here at its pinned hash (admin); answers which were started and which are ready. */
-export async function installBuiltins(): Promise<{ id: string; status: string }[]> {
+/**
+ * Community adult LoRAs for HunyuanVideo 1.5 (owner, 2026-12-25: "ADD these Wan and Hunyuan have community adult
+ * add-ons"), read and chosen on 2026-12-25 (docs/video-hunyuan.md, "Adult LoRAs": why each passed). All three are
+ * MrReclusive666's "HyV 1.5" set on Civitai, trained on HunyuanVideo 1.5 720p T2V (not the distilled models), general
+ * adult anatomy and motion for invented adults: no real person (Civitai poi: false), nothing minor-coded (minor: false;
+ * their tags and trained words read), no non-consent theme. Civitai answers 401 to a download without an account token:
+ * `CIVITAI_TOKEN` (~/.mux/civitai.env, handed over by deploy/video-hunyuan.sh). Pinned to a Civitai version and its
+ * SHA-256 (Civitai's own, read 2026-12-25). Shared, but seen and used only by callers opted in to adult-loras.
+ */
+const HV15_ADULT_LICENCE = "Civitai model licence (MrReclusive666): commercial use Image, RentCivit, Rent, Sell, SellMerge; derivatives allowed; no credit required (credited anyway); used with the base model's Tencent Hunyuan Community License (docs/video-hunyuan.md)";
+const HV15_ADULT_NOTE = "Community adult LoRA (work in progress, v0.5) trained on HunyuanVideo 1.5 720p T2V FP16; its author says it does not work well on the distilled models and wants CFG ≥ 2 and ≥ 24 steps. Their recommended strength is 0.25 each (Core + Refiner + Male anatomy together). Fictional adults only: never a real person (no likeness), never anyone under 18.";
+export const ADULT_BUILTIN_LORAS = ([
+  ["hv15-nsfw-core", "HyV 1.5 NSFW Core v0.5", 2525374, "519da4d4c247e28b28e174f18d5b0a0d2e6a63699e70faf167f5f8af239ac2e2", "civitai.com/models/2243295", "other"],
+  ["hv15-nsfw-refiner", "HyV 1.5 NSFW Refiner v0.5", 2525402, "cf955c68ac8442dbda6063c2a86b1725f79d04697597560f225f3df933af38af", "civitai.com/models/2243295", "style"],
+  ["hv15-male-anatomy", "HyV 1.5 Male Enhancement v0.5", 2481792, "e1d1dba0d63b5cfc80d39dcbac94185932e188dca934d46b53338488fb7a2caf", "civitai.com/models/2204203", "other"],
+] as const).map(([id, name, version, sha256, page, kind]) => ({
+  id, name, kind: kind as LoraKind, url: `https://civitai.com/api/download/models/${version}`, revision: `version ${version}`, sha256, family: "hunyuan15" as const,
+  licence: HV15_ADULT_LICENCE, credit: `MrReclusive666 (${page}, version ${version})`, notes: HV15_ADULT_NOTE, default_scale: 0.25,
+}));
+
+/** Fetch every built-in of a set that is not here at its pinned hash (admin); answers which were started and which are
+ * ready. Sets: "camera" (the default: Lightricks' camera LoRAs for video-hq), "hunyuan-adult" (ADULT_BUILTIN_LORAS). */
+export async function installBuiltins(set = "camera"): Promise<{ id: string; status: string }[]> {
   const out: { id: string; status: string }[] = [];
+  if (set === "hunyuan-adult") {
+    for (const b of ADULT_BUILTIN_LORAS) {
+      const r = rowOf(b.id);
+      if (r && r.status === "ready" && r.sha256 === b.sha256 && existsSync(loraPath(r.family, r.id))) { out.push({ id: b.id, status: "ready" }); continue; }
+      if (r?.status === "fetching" && fetching.has(b.id)) { out.push({ id: b.id, status: "fetching" }); continue; }
+      const got = await addFromUrl(ADMIN_CALLER, b.url, { id: b.id, name: b.name, kind: b.kind, sha256: b.sha256, licence: b.licence, credit: b.credit, notes: b.notes, revision: b.revision, family: b.family, default_scale: b.default_scale });
+      out.push({ id: got.id, status: got.status });
+    }
+    return out;
+  }
+  if (set !== "camera") throw new MuxError(400, "invalid_request", "set must be camera or hunyuan-adult");
   for (const b of BUILTIN_LORAS) {
     const r = rowOf(b.id);
     if (r && r.status === "ready" && r.sha256 === b.sha256 && existsSync(loraPath(r.family, r.id))) { out.push({ id: b.id, status: "ready" }); continue; }

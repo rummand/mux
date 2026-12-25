@@ -63,12 +63,18 @@ export function asksForCamera(tenant: Tenant, requested: string | undefined): bo
   return asksForKind(tenant, requested, "video-camera");
 }
 
+/** The route of HunyuanVideo 1.5 (server/video/hunyuan_server.py, :8341): kind "video", opt-in, no fallback. */
+export const HUNYUAN_ROUTE = "video-hunyuan";
+
 /** POST /v1/videos/generations: pick a video model, start the job there, and answer with mux's id for it. */
 export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
   const requested = typeof body.model === "string" ? body.model : undefined;
   if (requested && asksForUpscale(ctx.tenant, requested)) throw new MuxError(400, "invalid_request", `${UPSCALE_ROUTE} makes a clip bigger: POST /v1/videos/upscale with video_b64, video_url or source_video_id, and factor`);
   if (requested === "video-depth" && !body.control) throw new MuxError(400, "invalid_request", "video-depth needs control: {type: \"depth\", video_b64, format}");
+  // video-hunyuan (HunyuanVideo 1.5 on the Mac, docs/video-hunyuan.md): the AI label is always burned in; said here too so
+  // a request that can never run does not wake the Mac
+  if (requested === HUNYUAN_ROUTE && body.label === false) throw new MuxError(400, "invalid_request", "label cannot be turned off on video-hunyuan: every clip carries the AI label");
   const kind: Kind = asksForCamera(ctx.tenant, requested) ? "video-camera" : asksForKind(ctx.tenant, requested, "video-subject") ? "video-subject" : "video";
   if (kind === "video-subject") {
     const refs = body.reference_images_b64;
@@ -85,7 +91,8 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
   ctx.route = d.route?.name ?? null;
   ctx.reason = d.reason;
   ctx.requested = requested;
-  // LoRAs (loras.ts): only a model of their family (video-hq's LTX-2.3) takes them; the field is rewritten per upstream
+  // LoRAs (loras.ts): only a model of their family (video-hq's LTX-2.3, video-hunyuan's HunyuanVideo 1.5) takes them; the
+  // field is rewritten per upstream
   const uses = parseLoraField(body.loras);
   let plan: LoraPlan<Model> | null = null;
   let candidates = d.candidates;

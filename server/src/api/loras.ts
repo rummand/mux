@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import {
-  ADMIN_CALLER, addFromUrl, installBuiltins, addUpload, deleteLora, getLora, listLoras, loraCaller, loraDir, LORA_TENANT_HEADER, MAX_LORA_BYTES, patchLora,
+  ADMIN_CALLER, addFromUrl, installBuiltins, useCivitaiToken, addUpload, deleteLora, getLora, listLoras, loraCaller, loraDir, LORA_TENANT_HEADER, MAX_LORA_BYTES, patchLora,
   type AddFields, type Lora, type LoraCaller,
 } from "../loras.js";
 import { getRoute, routeOptIn } from "../models.js";
@@ -120,7 +120,7 @@ export async function readMultipart(body: AsyncIterable<Buffer>, contentType: st
 function fieldsOf(raw: Record<string, unknown>): AddFields {
   const s = (k: string) => (typeof raw[k] === "string" ? (raw[k] as string) : undefined);
   return {
-    name: s("name"), notes: s("notes"), licence: s("licence") ?? s("license"), credit: s("credit"), kind: s("kind"), file: s("file"), revision: s("revision"), sha256: s("sha256"), id: s("id"),
+    name: s("name"), notes: s("notes"), licence: s("licence") ?? s("license"), credit: s("credit"), kind: s("kind"), file: s("file"), revision: s("revision"), sha256: s("sha256"), id: s("id"), family: s("family"),
     trigger_words: Array.isArray(raw.trigger_words) ? (raw.trigger_words as string[]) : s("trigger_words"),
     default_scale: typeof raw.default_scale === "number" ? raw.default_scale : s("default_scale"),
     tenants: Array.isArray(raw.tenants) ? (raw.tenants as string[]) : undefined,
@@ -250,11 +250,17 @@ export function registerLoras(app: FastifyInstance) {
         return reply.code(out.code).send(out.body);
       } catch (e) { req.raw.resume(); return sendError(reply, e); }
     });
-    // The built-in camera LoRAs (loras.ts BUILTIN_LORAS): fetched, pinned and hash-checked; 202 while they come
+    // The built-in LoRAs (loras.ts BUILTIN_LORAS, ADULT_BUILTIN_LORAS): fetched, pinned and hash-checked; 202 while they
+    // come. Body (optional): {set: "camera" (default) | "hunyuan-adult", civitai_token?} — the token is kept in memory only
     sub.post("/api/admin/loras/builtins", async (req, reply) => {
       try {
         if (gw) return await toNode(req, reply, "/builtins", { admin: true });
-        return reply.code(202).send({ data: await installBuiltins() });
+        const chunks: Buffer[] = [];
+        if (req.body && typeof (req.body as AsyncIterable<Buffer>)[Symbol.asyncIterator] === "function") for await (const ch of req.body as AsyncIterable<Buffer>) chunks.push(ch);
+        let raw: { set?: unknown; civitai_token?: unknown } = {};
+        try { raw = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { throw new MuxError(400, "invalid_request", "the body is not JSON"); }
+        useCivitaiToken(raw.civitai_token);
+        return reply.code(202).send({ data: await installBuiltins(typeof raw.set === "string" ? raw.set : "camera") });
       } catch (e) { return sendError(reply, e); }
     });
     sub.patch("/api/admin/loras/:id", async (req, reply) => {
