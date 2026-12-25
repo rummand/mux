@@ -32,6 +32,8 @@ export interface Ctx {
   firstReasoningMs?: number | null;
   /** Whose LoRAs this request may use (loras.ts): the tenant, or the gateway's tenant it speaks for (x-mux-lora-tenant). */
   loraOnBehalf?: string | null;
+  /** A gateway's word that its caller is opted in to adult LoRAs (x-mux-lora-adult: 1; loras.ts). */
+  loraAdult?: string | null;
 }
 
 export const live = new EventEmitter();

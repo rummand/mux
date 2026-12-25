@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import {
-  ADMIN_CALLER, addFromUrl, installBuiltins, addUpload, deleteLora, getLora, listLoras, loraCaller, loraDir, LORA_TENANT_HEADER, MAX_LORA_BYTES, patchLora,
+  ADMIN_CALLER, addFromUrl, installBuiltins, addUpload, deleteLora, getLora, listLoras, loraCaller, loraDir, LORA_TENANT_HEADER, LORA_ADULT_HEADER, mayUseAdultLoras, MAX_LORA_BYTES, patchLora,
   type AddFields, type Lora, type LoraCaller,
 } from "../loras.js";
 import { getRoute, routeOptIn } from "../models.js";
@@ -159,7 +159,10 @@ async function toNode(req: FastifyRequest, reply: FastifyReply, path: string, as
   if (!node) throw new MuxError(503, "node_offline", "no mux node to keep LoRAs on");
   const headers: Record<string, string> = {};
   if (as.admin) headers.authorization = `Bearer ${node.admin_token ?? ""}`;
-  else { headers.authorization = `Bearer ${node.api_key ?? ""}`; headers[LORA_TENANT_HEADER] = as.tenant!.id; }
+  else {
+    headers.authorization = `Bearer ${node.api_key ?? ""}`; headers[LORA_TENANT_HEADER] = as.tenant!.id;
+    if (mayUseAdultLoras(as.tenant)) headers[LORA_ADULT_HEADER] = "1";   // this caller opted in to adult LoRAs
+  }
   const ct = req.headers["content-type"];
   let body: BodyInit | undefined;
   if (req.method === "POST" || req.method === "PATCH") {
@@ -200,7 +203,8 @@ export function registerLoras(app: FastifyInstance) {
       const w = authenticate(bearer(req));
       if (!w) throw new MuxError(401, "invalid_api_key", "a mux API key is required (Authorization: Bearer mux-sk-… or x-api-key)");
       const h = req.headers[LORA_TENANT_HEADER];
-      return { tenant: w.tenant, caller: loraCaller(w.tenant, typeof h === "string" ? h : null) };
+      const a = req.headers[LORA_ADULT_HEADER];
+      return { tenant: w.tenant, caller: loraCaller(w.tenant, typeof h === "string" ? h : null, typeof a === "string" ? a : null) };
     };
     const gw = config.role === "gateway";
     sub.get("/v1/loras", async (req, reply) => {
@@ -251,10 +255,12 @@ export function registerLoras(app: FastifyInstance) {
       } catch (e) { req.raw.resume(); return sendError(reply, e); }
     });
     // The built-in camera LoRAs (loras.ts BUILTIN_LORAS): fetched, pinned and hash-checked; 202 while they come
+    // ?set=wan-adult: the adult Wan 2.2 LoRAs (docs/video-wan.md), fetched only when asked by name
     sub.post("/api/admin/loras/builtins", async (req, reply) => {
       try {
-        if (gw) return await toNode(req, reply, "/builtins", { admin: true });
-        return reply.code(202).send({ data: await installBuiltins() });
+        const set = (req.query as { set?: string }).set === "wan-adult" ? "wan-adult" : "ltx-camera";
+        if (gw) return await toNode(req, reply, `/builtins${set === "wan-adult" ? "?set=wan-adult" : ""}`, { admin: true });
+        return reply.code(202).send({ data: await installBuiltins(set) });
       } catch (e) { return sendError(reply, e); }
     });
     sub.patch("/api/admin/loras/:id", async (req, reply) => {
