@@ -258,8 +258,9 @@ test("library, uploads, fetches, tenant isolation, and the loras field on image 
 test("built-ins: Lightricks' seven camera LoRAs under the contract's ids, pinned, hash-checked, marked as a trial; the 2.5 GB cap", async () => {
   const { BUILTIN_LORAS, MAX_LORA_BYTES, installBuiltins, setLoraFetcher, fetched, download, listLoras, ADMIN_CALLER } = await import("../src/loras.js");
   assert.equal(MAX_LORA_BYTES, 2.5 * 1024 ** 3);
-  assert.deepEqual(BUILTIN_LORAS.map((b) => b.id), ["dolly-in", "dolly-out", "dolly-left", "dolly-right", "jib-up", "jib-down", "static"].map((m) => `ltx-camera-${m}`));
-  for (const b of BUILTIN_LORAS) {
+  const CAMERA = BUILTIN_LORAS.filter((b) => b.set === "ltx-camera");
+  assert.deepEqual(CAMERA.map((b) => b.id), ["dolly-in", "dolly-out", "dolly-left", "dolly-right", "jib-up", "jib-down", "static"].map((m) => `ltx-camera-${m}`));
+  for (const b of CAMERA) {
     assert.match(b.url, /^https:\/\/huggingface\.co\/Lightricks\/LTX-2-19b-LoRA-Camera-Control-[A-Za-z-]+\/resolve\/[0-9a-f]{40}\/ltx-2-19b-lora-camera-control-[a-z-]+\.safetensors$/);
     assert.match(b.sha256, /^[0-9a-f]{64}$/);
     assert.ok(b.size <= MAX_LORA_BYTES, `${b.id} fits under the cap`);

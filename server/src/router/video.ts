@@ -7,7 +7,7 @@ import { later, MuxError, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide } from "./select.js";
-import { loraCaller, LORA_TENANT_HEADER, parseLoraField, planLoras, type LoraPlan } from "../loras.js";
+import { loraCaller, LORA_ADULT_HEADER, LORA_TENANT_HEADER, mayUseAdultLoras, parseLoraField, planLoras, type LoraPlan } from "../loras.js";
 import type { Model } from "../models.js";
 import { noteWait, type Wait } from "../activity.js";
 import { publicUrl } from "./reader.js";
@@ -90,7 +90,7 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
   let plan: LoraPlan<Model> | null = null;
   let candidates = d.candidates;
   if (uses?.length) {
-    plan = await planLoras(loraCaller(ctx.tenant, ctx.loraOnBehalf), uses, candidates, d.route?.name ?? requested);
+    plan = await planLoras(loraCaller(ctx.tenant, ctx.loraOnBehalf, ctx.loraAdult), uses, candidates, d.route?.name ?? requested, body.prompt);
     candidates = plan.candidates;
     ctx.reason = `${ctx.reason}; loras ${uses.map((u) => u.id).join(", ")}`;
   }
@@ -126,6 +126,7 @@ async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "up
       // are checked above
       const headers: Record<string, string> = { ...up.headers, "content-type": "application/json" };
       if (plan && m.backend === "node") headers[LORA_TENANT_HEADER] = ctx.tenant.id;
+      if (plan && m.backend === "node" && mayUseAdultLoras(ctx.tenant)) headers[LORA_ADULT_HEADER] = "1";
       const res = await fetch(`${up.baseUrl}/videos/${path}`, { method: "POST", headers, body: JSON.stringify(await bodyFor(m, up)), signal });
       ctx.upstreamMs = (ctx.upstreamMs ?? 0) + (performance.now() - tu);
       if (res.ok) {
