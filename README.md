@@ -91,6 +91,11 @@ back when asked for. A request that has to wait for that answers 503 with `Retry
 it is `ready`, where its weights are (`storage.state`, `progress`, `eta_s`), whether it is loaded, and how many requests
 the caller and others (never who) have in flight on it; `GET /v1/status` lists every route and model the key may use.
 
+Operations (2026-12-25, `docs/ops-mcp.md`): `POST /mcp` is an MCP server for coding sessions, opened with an operations
+key (`mux-ops-…`, `POST /api/admin/ops/keys`; never a tenant's). A session that pushed a deploy script to main runs it
+on the Mac itself (`run_deploy`, after a fast-forward pull) and follows it (`job_status`, `job_log`); secrets are
+masked in the log.
+
 ## Web search and the page reader
 
 Every product searches and reads the web through mux with its own key, metered and limited like any call (rate,

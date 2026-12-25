@@ -7,6 +7,7 @@ import { db, event, now, settings } from "./db.js";
 import { getModel, getRoute, listModels, listRoutes, upsertModel, upsertRoute, type Kind } from "./models.js";
 import { registerGateway } from "./api/gateway.js";
 import { registerAdmin } from "./admin/routes.js";
+import { registerMcp } from "./api/mcp.js";
 import { registerLoras } from "./api/loras.js";
 import { registerRealtime } from "./realtime/server.js";
 import { pruneSamples, sampleModels } from "./admin/resources.js";
@@ -113,6 +114,7 @@ registerGateway(app);
 registerLoras(app);
 registerRealtime(app);
 registerAdmin(app);
+registerMcp(app);
 
 if (existsSync(config.webDir)) {
   await app.register(fastifyStatic, { root: config.webDir, wildcard: false });

@@ -38,6 +38,7 @@ import { entries, journal } from "../journal.js";
 import { registerKeeper } from "../keeper.js";
 import { registerServices } from "../services.js";
 import { registerBuild, registerBuildGateway } from "../build.js";
+import { registerOps, registerOpsGateway } from "../ops.js";
 import { registerBuildKeeper } from "../buildKeeper.js";
 import { registerAgents } from "../agents.js";
 import { registerSpeed } from "../speed.js";
@@ -359,6 +360,8 @@ export function registerAdmin(app: FastifyInstance) {
     registerServices(api);
     registerSpeed(api);
     // A gateway runs no runners: its Build server tab is the node's.
+    if (config.role === "gateway") registerOpsGateway(api);
+    else registerOps(api);
     if (config.role === "gateway") registerBuildGateway(api);
     else { registerBuild(api); registerBuildKeeper(api); }
     registerAgents(api);
