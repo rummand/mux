@@ -43,4 +43,5 @@ addon_install
 rm -f "$ADDON_RESOLVED"
 echo "→ cold storage: the folders, kept on the drive for later"
 addon_register
+[ -z "${ADDON_WAITING:-}" ] || echo "  waiting for CIVITAI_TOKEN: ${ADDON_WAITING}(run this again once it is in ~/.mux/civitai.env)"
 echo "✓ nice-to-haves on the external drive ($(free_gb "$DRIVE") GB free there). How each would be wired: docs/must-haves.md"

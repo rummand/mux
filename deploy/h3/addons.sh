@@ -82,6 +82,10 @@ addon_install() {
       # shellcheck disable=SC2086
       h3_fetch "$repo" "$rev" "$M/$folder" $files || { echo "✗ download of $repo failed"; return 1; }
     else
+      if [ -z "${CIVITAI_TOKEN:-}" ] && ! grep -q '^CIVITAI_TOKEN=.' "$MUX_HOME/civitai.env" 2>/dev/null; then
+        echo "  waits for CIVITAI_TOKEN in ~/.mux/civitai.env (civitai.com → Account → API keys); the rest goes on"
+        ADDON_WAITING="${ADDON_WAITING:-}$folder "; continue
+      fi
       if [ -d "$M/$folder" ]; then FETCHED="$M/$folder"; else
         drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; return 1; }
         FETCHED="$COLD/$folder"
