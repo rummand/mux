@@ -10,6 +10,8 @@ import { decide } from "./select.js";
 import { loraCaller, LORA_TENANT_HEADER, parseLoraField, planLoras, type LoraPlan } from "../loras.js";
 import type { Model } from "../models.js";
 import { noteWait, type Wait } from "../activity.js";
+import { publicUrl } from "./reader.js";
+import { privateAddress } from "./web.js";
 
 /**
  * Video as async jobs (routes `video`, `video-depth`, `video-camera` and `video-subject`): POST /v1/videos/generations starts one and
@@ -65,6 +67,7 @@ export function asksForCamera(tenant: Tenant, requested: string | undefined): bo
 export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
   const requested = typeof body.model === "string" ? body.model : undefined;
+  if (requested && asksForUpscale(ctx.tenant, requested)) throw new MuxError(400, "invalid_request", `${UPSCALE_ROUTE} makes a clip bigger: POST /v1/videos/upscale with video_b64, video_url or source_video_id, and factor`);
   if (requested === "video-depth" && !body.control) throw new MuxError(400, "invalid_request", "video-depth needs control: {type: \"depth\", video_b64, format}");
   const kind: Kind = asksForCamera(ctx.tenant, requested) ? "video-camera" : asksForKind(ctx.tenant, requested, "video-subject") ? "video-subject" : "video";
   if (kind === "video-subject") {
@@ -82,9 +85,6 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
   ctx.route = d.route?.name ?? null;
   ctx.reason = d.reason;
   ctx.requested = requested;
-  db.prepare("DELETE FROM video_jobs WHERE created_at < ?").run(now() - ROW_KEEP_MS);
-  let last = "";
-  let retry: number | undefined;
   // LoRAs (loras.ts): only a model of their family (video-hq's LTX-2.3) takes them; the field is rewritten per upstream
   const uses = parseLoraField(body.loras);
   let plan: LoraPlan<Model> | null = null;
@@ -94,8 +94,21 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
     candidates = plan.candidates;
     ctx.reason = `${ctx.reason}; loras ${uses.map((u) => u.id).join(", ")}`;
   }
-  let mismatch = "";
   try {
+    return await startJob(ctx, candidates, "generations", async (m, up) => ({ ...body, model: up.model, ...(plan ? { loras: plan.forUpstream(m) } : {}) }), signal, plan);
+  } finally { plan?.release(); }
+}
+
+/**
+ * The job starts on the first candidate that takes it (POST {upstream}/videos/{path}); mux's id for it is kept per
+ * tenant in video_jobs, so GET /v1/videos/{id}, /content and /cancel work the same for every video route.
+ */
+async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "upscale",
+  bodyFor: (m: Model, up: { model: string }) => Promise<Record<string, unknown>>, signal: AbortSignal, plan: LoraPlan<Model> | null = null): Promise<Record<string, unknown>> {
+  db.prepare("DELETE FROM video_jobs WHERE created_at < ?").run(now() - ROW_KEEP_MS);
+  let last = "";
+  let retry: number | undefined;
+  let mismatch = "";
   for (const [i, m] of (ctx.noFallback ? candidates.slice(0, 1) : candidates).entries()) {
     if (i > 0) ctx.fallbacks = i;
     let up;
@@ -113,10 +126,7 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
       // are checked above
       const headers: Record<string, string> = { ...up.headers, "content-type": "application/json" };
       if (plan && m.backend === "node") headers[LORA_TENANT_HEADER] = ctx.tenant.id;
-      const res = await fetch(`${up.baseUrl}/videos/generations`, {
-        method: "POST", headers,
-        body: JSON.stringify({ ...body, model: up.model, ...(plan ? { loras: plan.forUpstream(m) } : {}) }), signal,
-      });
+      const res = await fetch(`${up.baseUrl}/videos/${path}`, { method: "POST", headers, body: JSON.stringify(await bodyFor(m, up)), signal });
       ctx.upstreamMs = (ctx.upstreamMs ?? 0) + (performance.now() - tu);
       if (res.ok) {
         const job = (await res.json()) as Record<string, unknown>;
@@ -142,7 +152,6 @@ export async function createVideo(ctx: Ctx, body: Record<string, unknown>, signa
       release(m.id);
     }
   }
-  } finally { plan?.release(); }
   if (mismatch) throw new MuxError(400, "lora_family_mismatch", mismatch);
   throw new MuxError(503, "all_models_failed", last || "no video model could take the request", retry);
 }
@@ -191,4 +200,114 @@ export async function cancelVideo(tenant: Tenant, id: string, signal?: AbortSign
   const res = await ask(`${base}/videos/${encodeURIComponent(row.upstream_id)}/cancel`, { method: "POST", headers }, signal, 15_000);
   if (!res.ok) return failed(res);
   return { ...((await res.json()) as Record<string, unknown>), id };
+}
+
+// ── Upscaling (route `video-upscale`: Kandinsky VSR 2.0 on the Mac, server/video/upscale_server.py, docs/video-upscale.md)
+
+/** The route of the video upscaler. Its models are kind "video" and opt-in: they answer only on this route. */
+export const UPSCALE_ROUTE = "video-upscale";
+/** A clip fetched from video_url (or a source video) at most this big: as base64 it still fits the 200 MB body to the Mac. */
+export const UPSCALE_MAX_BYTES = 140 * 1024 * 1024;
+const MAX_HOPS = 5;
+
+/** Whether the caller named the upscale route or one of its models (as listed, or by its name upstream). */
+export function asksForUpscale(tenant: Tenant, requested: string): boolean {
+  const named = (tenant.aliases[requested.trim()] ?? requested.trim()).replace(/^mux\//, "");
+  if (named === UPSCALE_ROUTE) return true;
+  const r = getRoute(UPSCALE_ROUTE);
+  return !!r && r.candidates.some((id) => id === named || getModel(id)?.upstream_model === named);
+}
+
+/** The clip at video_url, fetched on the public web only (each redirect checked again), at most UPSCALE_MAX_BYTES. */
+export async function fetchVideo(raw: string, signal: AbortSignal, isPrivate: (ip: string) => boolean): Promise<Buffer> {
+  const check = async (u: string) => {
+    try { return await publicUrl(u, isPrivate); } catch (e) {
+      throw new MuxError(400, "invalid_request", `video_url: ${(e as Error).message.replace("only pages on the public web can be read", "only an address on the public web can be fetched")}`);
+    }
+  };
+  let url = await check(raw);
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]) }).catch((e) => {
+      if (signal.aborted) throw e;
+      throw new MuxError(502, "upstream_error", `video_url could not be fetched (${(e as Error).name === "TimeoutError" ? "no answer in time" : (e as Error).name})`);
+    });
+    const loc = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && loc) {
+      await res.body?.cancel().catch(() => {});
+      if (hop >= MAX_HOPS) throw new MuxError(400, "invalid_request", `video_url redirects more than ${MAX_HOPS} times`);
+      let next: URL;
+      try { next = new URL(loc, url); } catch { throw new MuxError(400, "invalid_request", "video_url redirects to an address that is not one"); }
+      url = await check(next.toString());
+      continue;
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new MuxError(400, "invalid_request", `video_url answered HTTP ${res.status}`);
+    }
+    const tooBig = () => new MuxError(413, "file_too_large", `the clip at video_url is over ${UPSCALE_MAX_BYTES / 1024 / 1024} MB`);
+    if (Number(res.headers.get("content-length")) > UPSCALE_MAX_BYTES) { await res.body?.cancel().catch(() => {}); throw tooBig(); }
+    const chunks: Buffer[] = [];
+    let n = 0;
+    if (res.body) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        n += value.byteLength;
+        if (n > UPSCALE_MAX_BYTES) { await reader.cancel().catch(() => {}); throw tooBig(); }
+        chunks.push(Buffer.from(value));
+      }
+    }
+    if (!n) throw new MuxError(400, "invalid_request", "video_url answered with nothing");
+    return Buffer.concat(chunks, n);
+  }
+}
+
+export interface UpscaleOptions { isPrivate?: (ip: string) => boolean }
+
+/**
+ * POST /v1/videos/upscale {model: "video-upscale", video_b64 | video_url | source_video_id, factor: 2 | 4, seed?, label?}:
+ * the clip goes to the upscaler as video_b64. video_url is fetched here (public web only); source_video_id is one of
+ * the tenant's own mux videos (an H3 clip it just made, say): its mp4 is read from where it was made, or, when the
+ * source and the upscaler are on the same node (Railway → the Mac), only the node's id for it is passed on and the
+ * node reads it itself. The answer is a video job like any other: GET /v1/videos/{id}, /content, /cancel.
+ */
+export async function createUpscale(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal, opts: UpscaleOptions = {}): Promise<Record<string, unknown>> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
+  const requested = typeof body.model === "string" ? body.model : UPSCALE_ROUTE;
+  if (!asksForUpscale(ctx.tenant, requested)) throw new MuxError(400, "invalid_request", `POST /v1/videos/upscale takes model ${UPSCALE_ROUTE} (got ${requested.slice(0, 40)}); other video routes use /v1/videos/generations`);
+  const given = (["video_b64", "video_url", "source_video_id"] as const).filter((k) => body[k] !== undefined && body[k] !== null);
+  if (given.length !== 1) throw new MuxError(400, "invalid_request", "send one of video_b64, video_url or source_video_id (a video of yours that mux made, e.g. an H3 clip)");
+  const src = body[given[0]];
+  if (typeof src !== "string" || !src.trim()) throw new MuxError(400, "invalid_request", `${given[0]} must be text`);
+  if (body.factor !== undefined && !["2", "4"].includes(String(body.factor).toLowerCase().replace(/x/g, "").trim())) throw new MuxError(400, "invalid_request", "factor must be 2 or 4");
+  const d = decide(ctx.tenant, requested, "video", null);
+  ctx.experiment = d.experiment ?? null;
+  ctx.route = d.route?.name ?? null;
+  ctx.reason = d.reason;
+  ctx.requested = requested;
+  const { video_url: _url, source_video_id: _source, ...rest } = body;
+  let videoB64: string | null = null;
+  let source: JobRow | null = null;
+  if (given[0] === "video_url") videoB64 = (await fetchVideo(src, signal, opts.isPrivate ?? privateAddress)).toString("base64");
+  if (given[0] === "source_video_id") {
+    source = (db.prepare("SELECT * FROM video_jobs WHERE id = ? AND tenant_id = ?").get(src, ctx.tenant.id) as JobRow | undefined) ?? null;
+    if (!source) throw new MuxError(404, "not_found", "no such source_video_id (or it expired: videos are kept 1 hour)");
+    const made = getModel(source.model_id);
+    const sameNode = (m: Model) => !!made && m.backend === "node" && made.backend === "node" && !!m.provider_id && m.provider_id === made.provider_id;
+    if (!d.candidates.length || !d.candidates.every(sameNode)) {
+      try {
+        const v = await videoContent(ctx.tenant, src, signal);
+        if (v.body.length > UPSCALE_MAX_BYTES) throw new MuxError(413, "file_too_large", `the source video is over ${UPSCALE_MAX_BYTES / 1024 / 1024} MB`);
+        videoB64 = v.body.toString("base64");
+      } catch (e) {
+        if (e instanceof MuxError) throw new MuxError(e.status, e.type, `source_video_id: ${e.message}`);
+        throw e;
+      }
+      source = null;
+    }
+  }
+  return startJob(ctx, d.candidates, "upscale", async (_m, up) => ({
+    ...rest, model: up.model, ...(videoB64 ? { video_b64: videoB64 } : {}), ...(source ? { source_video_id: source.upstream_id } : {}),
+  }), signal);
 }
