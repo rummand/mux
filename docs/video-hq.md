@@ -46,6 +46,8 @@ Mac, then fetch the 2.5 pack's distilled parts (~45 GB of the 75 GB pack: skip `
 and point `MUX_HQ_PACK` at it; the port detects 2.5 from the pack, and Layout-To-Render goes where the Union-Control LoRA
 is. The server's API does not change.
 
+> **2026-12-25:** LTX-2.5 is now its own route, `video-hq-25` (the same server as a second agent): `docs/video-hq-25.md`.
+
 ## Licences (read 2026-12-18)
 
 - **LTX-2.3 weights and the IC-LoRA: LTX-2.x Community License Agreement** (dated 2026-08-11, amended 2026-11-11;

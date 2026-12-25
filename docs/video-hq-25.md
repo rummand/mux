@@ -1,0 +1,118 @@
+# LTX-2.5 on mux: `video-hq-25` (2026-12-25)
+
+Owner, 2026-12-25: *"Download latest LTX and two other super models for Mac"*. LTX-2.5 22B is Lightricks' newest open
+video model (August 2026; its weights and IC-LoRAs on the Hub since 2026-11-26). mux already ran LTX-2.3 on `video-hq`
+(`docs/video-hq.md`); this adds 2.5 beside it. Like every video route it is an async job on this Mac, and **the AI label
+is burned into every frame of every clip; it cannot be turned off** (`label: false` is 400).
+
+| | |
+|---|---|
+| Model | Lightricks **LTX-2.5** 22B audio-video DiT, distilled, int8 for MLX by dgrauet: [`dgrauet/ltx-2.5-mlx-q8`](https://huggingface.co/dgrauet/ltx-2.5-mlx-q8) @ `746ca9aacb697d2c739f544d68b584214dedcc75` — only what the distilled and IC-LoRA pipelines read (22 files, 45.0 GB: `transformer-distilled` 20.6, the pack's own **Gemma 4 12B** text encoder 16.0, connector 4.0, conv and AV VAEs 2.9, x2 spatial upscaler 1.0, audio VAE, vocoder, DurationHead, tokenizer, configs, LICENSE). Not fetched: `transformer-dev` (20.6), the distilled LoRA (8.9), the temporal upscaler (0.3) |
+| Control | [`Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render`](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Layout-To-Render) @ `892901ee494ccc0b19b0928c68c12c230fa3a06b` (1.3 GB): a grey 3D viewport clip (clay render or blocking playblast from Blender/Unreal/Sets) gives camera, motion and placement; a picture gives the look. **There is no Union-Control (depth/pose/edges) for 2.5** — Lightricks' 2.5 IC-LoRAs are Layout-To-Render, Ingredients, Refine-Details, Pixel-Spatial-Upscaler, Restore, Deblur, Decompression, Colorization, Day-To-Night, Clean-Plate, Alpha-Gen, SDR-To-HDR, Water-Simulation; depth/pose/edges stay on `video-hq` |
+| Runtime | [dgrauet/ltx-2-mlx](https://github.com/dgrauet/ltx-2-mlx) **v0.19.1** (`2676343f`, 2026-12-24, MIT), its `uv.lock` (MLX 0.32.2), `~/.mux/video-hq-25-venv`, source `~/.mux/src/ltx-2-mlx-0.19.1`. v0.19 is needed for 2.5's IC-LoRA path (`--stage-2-ic-lora`, the 2.5 upsampler in ic-lora stage 2, the `--low-ram` stage-2 fix) |
+| Pipelines | `generate --distilled --no-audio` (8 steps at half size, ×2 latent upscale, 3 at full size; euler-ancestral on 2.5, no CFG); with layout: `ic-lora --lora L2R 1.0 --stage-2-ic-lora --image look.png -1 1.0 --video-conditioning layout.mp4 1.0` (its card's recipe). `--frames` is always given (2.5 would otherwise guess a length from the prompt). `--low-ram` on |
+| Service | the same `server/video/hq_server.py` as `video-hq`, a second launchd agent `com.mux.video-hq-25` on 127.0.0.1:**8340** with `MUX_HQ_LTX=2.5` |
+| mux | model `ltx-2.5-22b` (kind `video`, **opt-in**), route `video-hq-25` lists only it (no fallback). `--railway`: Railway's route → `mac-studio/ltx-2.5-22b`, tenant `thread` gets `+video-hq-25` (`H3_TENANTS` for more) |
+| Disk | 45.0 GB pack + 1.3 GB Layout-To-Render + ~2 GB venv. Cold storage knows `ltx-2.5-22b` as `ltx-2.5-mlx-q8` + `ltx-2.5-ic-lora-layout-to-render`; after the test clip both go to the external drive and come back on the first request (503 `model_moving_in` with a status URL meanwhile, a few minutes for 46 GB) |
+
+## Why a second agent and not a second model in the running server
+
+- `video-hq` stays byte for byte what it is: its checkout (v0.18.0), venv, pack, Union-Control and LoRAs. Moving it to
+  v0.19 would change its outputs (0.19 changed image-guide placement, LoRA application below 8 bits, the AdaLN path) with
+  no clip measured, and Thread uses it today.
+- 2.5 needs ltx-2-mlx v0.19.1 and different flags (no `--gemma`, layout's `--stage-2-ic-lora`, other control types and
+  sizes). One process per job either way: the agent holds nothing between jobs, so the second agent is only an idle Python HTTP server between jobs.
+- A separate route keeps opt-in and LoRA families clean: mux's LTX-2.3 LoRAs are tied to `video-hq`
+  (`server/src/loras.ts`), so `video-hq-25` refuses `loras` (400 here, `lora_family_mismatch` in mux).
+- Both agents take the Mac-wide video GPU lock (`~/.mux/run/video-gpu.lock`): one video job at a time across every
+  video server, as before.
+
+## The API (as `video-hq`, with these differences)
+
+```
+POST /v1/videos/generations  {model: "video-hq-25", prompt, seed?, seconds (1–10), fps? (12–30, default 24),
+     size? ("768x448" | "1280x704" default | "1344x768" | "704x1280" | "768x1344" | "1920x1088" | "1088x1920"; the
+            last two ≤ 5 s), image_b64? (the first frame, cropped to fill),
+     control?: {type: "layout", video_b64: mp4 (the grey viewport clip), strength? 0–1} (needs image_b64: the look),
+     label?: {text?, position?, metadata?}}                                    → 202 {id, status, model}
+GET /v1/videos/{id} · /content · POST /cancel — as video-hq (stats {seconds, peak_gb})
+```
+
+- **Portrait**: 704x1280, 768x1344 and 1088x1920. Width and height divide by 64.
+- **Layout**: don't give the grey frame as the look (a grey look gives a grey clip — its card). Prompt one or two
+  sentences describing the finished shot; don't write "clay", "3D" or "Unreal". Its known good size is 1920x1088.
+- 400s: `label: false`; `control.type` depth/pose/edges (pointing to `video-hq`); `loras`; layout without `image_b64`;
+  layout when the IC-LoRA isn't installed (gate not accepted); 1080p longer than `MUX_HQ_MAX_SECONDS_1080` (5).
+- Memory: 32 GB free to start (`MUX_HQ_MIN_FREE_GB`; Gemma 4 12B int8 loads first, 16 GB), the same swap guard.
+
+## 4K and "how big" (checked upstream 2026-12-25)
+
+- Native 1080p works on 2.5: upstream measured `--distilled` I2V **1088×1920×121 (5 s) at 53 GB peak, 15–19 min** on a
+  64 GB M1 Max without `--low-ram` (`docs/reference/metal-and-runtime.md` of ltx-2-mlx). Layout-To-Render with
+  `--stage-2-ic-lora` peaked at 51 GB at 1280×704×121 on a 64 GB M5 Max and went over 64 GB at 241 frames. The M3 Ultra
+  (96 GB, `--low-ram`) should fit 5 s at 1080p; 10 s at 1080p is unmeasured, so it is capped at 5 s until measured.
+- **Native 4K is not offered**: ltx-2-mlx's modality tiling (`--tile-spatial`) is said to unblock "HD/4K" on Mac
+  Studios but has no 2.5 measurement, and `ic-lora` refuses tiling. For a bigger clip: 1088x1920 here, then
+  `video-upscale` (Kandinsky VSR 2.0, output ≤ 2560 on the long side, `docs/video-upscale.md`). `generate --dfr` (2.5's
+  detailing IC-LoRA, Pixel-Spatial-Upscaler, gated too) is the other upstream way to more detail; not wired here.
+
+## Gated repos, and the mirror flag
+
+Every LTX-2.5 repo (Lightricks' and dgrauet's MLX packs) is gated: *"When you click 'Agree and Access', Hugging Face
+will share with us your contact details … we may process and use them for marketing and targeted ads."* The pack's
+config files answer 401 without a token. The deploy asks first (`hf download` of one small gated file with the Mac's
+token) and, if refused, stops (exit 3) naming the two URLs to accept with the account whose token is on the Mac. That
+click is the owner's.
+
+`--mirror OWNER/REPO@<commit>` takes the pack from a named community re-upload **only when the official repo is closed
+to the token**, prints that it is unofficial, and checks every one of the 22 files against the official pack's SHA-256
+(LFS files) or git blob id (small files) at the pin; one that differs stops the run, and `SOURCE-MIRROR.txt` in the pack
+says where it came from. Seen byte-identical on 2026-12-25 (all 22 files; only their README differs):
+`reverie-studio/ltx-2.5-mlx-q8-distilled@c68a2eba7556c60b605962f374debe43e88fb4e9` and
+`eslidiingz/ltx-2.5-mlx-q8@0e4743a6eef811ddbfcb51421c6b40a9e93ebd10`. `samttran/ltx-2.5-mlx-q8-distilled` lacks the AV
+VAEs; `MrMofer/ltx-2.5-mlx-q8`, `mlx-community/ltx-2.5-mlx` (bf16, xocialize's layout) and `Mrbizarro/ltx-2.5-mlx-q8` are
+other conversions or layouts and fail the check. Layout-To-Render has no checked mirror: without its gate there is no
+layout control (the rest works).
+
+## Licences (read 2026-12-25)
+
+- **LTX-2.5 weights, the MLX pack and Layout-To-Render: LTX-2.x Community License Agreement**, licence date
+  **2026-08-11** (the pack's `LICENSE`, 34 441 bytes, git blob `aa1e32a7`; upstream
+  [LICENSE-2_x](https://github.com/Lightricks/LTX-2/blob/main/LICENSE-2_x)). The same agreement as LTX-2.3's in
+  `docs/video-hq.md`:
+  - Worldwide, royalty-free, any purpose, including hosting for others and sublicensing, subject to Attachment A —
+    **except that entities with annual revenue of USD 10 000 000 or more** need a paid Commercial Use Agreement for
+    anything beyond non-commercial research/testing (2.1, 2.2). knitlabs is far below it.
+  - **Attachment A** (pass it on in any terms under which others use it): nothing unlawful (1), nothing that exploits or
+    harms minors (2), no disinformation (3), no PII to harm (4), **output must be disclosed as machine-generated** (5),
+    no defamation or harassment (6, 16), **no impersonation or deepfakes without consent** (7), no automated legal
+    decisions, discrimination, exploiting vulnerabilities (8–11, 15), no medical advice (12), no justice/immigration
+    profiling (13), no malware (14), no military use (17), no training competing models commercially (18), **no
+    circumventing technical limitations, safety features, content filters, watermarking or provenance** (19), no
+    product that directly competes with Lightricks without a separate licence (20).
+  - **Lightricks' Acceptable Use Policy is incorporated by reference** (the version in force when used; snapshot of
+    2026-08-12 read). Besides CSAM, sexual violence and non-consensual imagery, it says **"Do Not Generate Sexually
+    Explicit Content"** (depicting sex acts, fetish content) and bars outputs in applications involving unlawful
+    pornography or deepfakes. So sexually explicit output from LTX-2.5 breaks its licence, whatever mux does; mux adds no
+    content filter of its own and removes none (owner's rules: the licence is written down, the model is not dropped).
+  - Section 6: keep every disclosure, metadata, watermark or provenance feature; comply with the EU AI Act and
+    California's AI Transparency Act. Our burned-in label and the mp4's metadata are that disclosure.
+  - Outputs: Lightricks claims none (5). Derivatives keep this licence and a copy of it. New York law, arbitration.
+- **Gemma 4 12B** (inside the pack as the text encoder): Gemma terms with Google's prohibited-use policy.
+- **ltx-2-mlx: MIT** (keep its notice). **MLX: MIT.**
+- Under the owner's standing rule (research, not commercial, the world) this may be served. If a tenant starts charging
+  for its output, raise the USD 10 M threshold and items 18 and 20 with the owner first.
+
+## Running it
+
+```sh
+./deploy/video-hq-25.sh --railway   # gate check, v0.19.1 venv, room (cold storage), 46 GB pinned and checked, agent,
+                                    # model + route (opt-in), Railway for thread, a 2 s 768x1344 test clip, then out
+                                    # to the external drive
+./deploy/video-hq-25.sh --no-test   # no clip (the folders stay internal)
+python3 server/video/test_hq_server.py   # both servers (2.3 and 2.5) with a stand-in ltx-2-mlx
+```
+
+## Measured on this Mac
+
+Nothing yet: the first run (the 2 s 768x1344 test clip) goes here — time, peak, and how it looks.

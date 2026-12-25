@@ -1,4 +1,5 @@
-"""High-quality video for mux: LTX-2.3 22B (Lightricks) in MLX, through dgrauet/ltx-2-mlx — route `video-hq`.
+"""High-quality video for mux: LTX-2.3 22B (Lightricks) in MLX, through dgrauet/ltx-2-mlx — route `video-hq`; and the
+same server again for LTX-2.5 22B — route `video-hq-25` (MUX_HQ_LTX=2.5, its own launchd agent, docs/video-hq-25.md).
 
 Why this model, its licence, what it costs and what was measured: docs/video-hq.md. In short: a 22B audio-video
 diffusion transformer, distilled (8 + 3 steps), int8, run natively on Apple's GPU by the MIT-licensed `ltx-2-mlx` port.
@@ -15,6 +16,10 @@ ends, so nothing is held between jobs, a cancel is a kill, and a crash in MLX fa
 default "AI-generated" mark; `label: false` is refused). The words also go into the mp4's metadata.
 
 Runs in ~/.mux/video-hq-venv (the port's own lockfile, deploy/video-hq.sh) on 127.0.0.1:8330 (launchd com.mux.video-hq).
+As LTX-2.5 (deploy/video-hq-25.sh: ~/.mux/video-hq-25-venv, 127.0.0.1:8340, com.mux.video-hq-25): the pack carries its
+own Gemma 4 text encoder (no --gemma), two more sizes (1920x1088 and 1088x1920, up to MUX_HQ_MAX_SECONDS_1080 s), the
+control is Lightricks' Layout-To-Render IC-LoRA (`control.type: "layout"`, a grey 3D viewport clip, with image_b64 as
+the look; there is no Union-Control for 2.5), and no LoRAs from mux's library (they are LTX-2.3's).
 
   POST /v1/videos/generations {model: "video-hq", prompt, seed?, seconds (1–10), fps (12–30, 24 is native),
        size ("768x448" draft | "1280x704" | "1344x768" | "704x1280" | "768x1344"), image_b64? (the first frame, cropped
@@ -32,7 +37,11 @@ _spec.loader.exec_module(vs)
 
 PORT = int(os.environ.get("MUX_HQ_PORT", "8330"))
 MODEL = os.environ.get("MUX_HQ_MODEL", "ltx-2.3-22b")
+ROUTE = os.environ.get("MUX_HQ_ROUTE", "video-hq")
 PACK = os.path.expanduser(os.environ.get("MUX_HQ_PACK", "~/.mux/models/ltx-2.3-mlx-q8"))
+# Which LTX the pack is: 2.5 packs carry their own text encoder (text_encoder_config.json); ltx-2-mlx detects it the same way
+LTX = os.environ.get("MUX_HQ_LTX") or ("2.5" if os.path.exists(os.path.join(PACK, "text_encoder_config.json")) else "2.3")
+IS25 = LTX == "2.5"
 GEMMA = os.path.expanduser(os.environ.get("MUX_HQ_GEMMA", "~/.mux/models/gemma-3-12b-it-4bit-mlx"))
 CONTROL_LORA = os.path.expanduser(os.environ.get(
     "MUX_HQ_CONTROL_LORA", "~/.mux/models/ltx-2.3-ic-lora-union-control/ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors"))
@@ -46,10 +55,16 @@ MAX_SWAP_GROWTH_GB = float(os.environ.get("MUX_HQ_MAX_SWAP_GROWTH_GB", "4"))
 WAIT_MEM_S = float(os.environ.get("MUX_HQ_WAIT_MEM_S", "900"))   # how long a job waits for that memory before it fails
 TIMEOUT_S = float(os.environ.get("MUX_HQ_TIMEOUT_S", "3600"))
 MAX_SECONDS = 10   # 241 frames at 24 fps; at 1280x704 one pass fits with --low-ram (docs/video-hq.md)
-CONTROL_TYPES = ("depth", "pose", "edges")
+# 2.3: Union-Control (depth, pose, edges). 2.5: Layout-To-Render (a 3D viewport clip; Lightricks published no Union-Control)
+CONTROL_TYPES = ("layout",) if IS25 else ("depth", "pose", "edges")
 # Width and height divide by 64: the distilled pipeline works at half size first (÷32), then upscales ×2
 SIZES = {"768x448": (768, 448), "1280x704": (1280, 704), "1344x768": (1344, 768), "704x1280": (704, 1280), "768x1344": (768, 1344)}
-NAMES = {"video-hq", MODEL}
+FULL_HD = {"1920x1088": (1920, 1088), "1088x1920": (1088, 1920)}   # 2.5 only: Layout-To-Render's "known good size"
+if IS25:
+    SIZES.update(FULL_HD)
+# 1088x1920x121 is what upstream measured (53 GB without --low-ram on a 64 GB Mac); longer at that size is unmeasured
+MAX_SECONDS_1080 = float(os.environ.get("MUX_HQ_MAX_SECONDS_1080", "5"))
+NAMES = {ROUTE, MODEL}
 
 vs.MODEL, vs.NAMES, vs.SIZES = MODEL, NAMES, SIZES
 vs.DEVICE = "mlx"  # video_server's PyTorch housekeeping (MPS cache) does not apply: the work is in a child process
@@ -89,16 +104,16 @@ def footprint_gb(pid):
 def read_label(v):
     """The AI label always goes on: no label asked means the default mark; false (or an empty object's defaults) too."""
     if v is False:
-        raise vs.BadInput("label cannot be turned off on video-hq: every clip carries the AI label")
+        raise vs.BadInput(f"label cannot be turned off on {ROUTE}: every clip carries the AI label")
     return vs.read_label({} if v is None or v is True else v)
 
 
 def validate(b):
     if not isinstance(b, dict):
         raise vs.BadInput("the body must be a JSON object")
-    name = b.get("model", "video-hq")
+    name = b.get("model", ROUTE)
     if name not in NAMES:
-        raise vs.BadInput(f"model must be video-hq (got {str(name)[:40]})")
+        raise vs.BadInput(f"model must be {ROUTE} (got {str(name)[:40]})")
     prompt = b.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise vs.BadInput("prompt is required")
@@ -109,6 +124,8 @@ def validate(b):
     size = b.get("size", "1280x704")
     if size not in SIZES:
         raise vs.BadInput("size must be one of " + ", ".join(f'"{s}"' for s in SIZES))
+    if size in FULL_HD and seconds > MAX_SECONDS_1080:
+        raise vs.BadInput(f"seconds: at most {MAX_SECONDS_1080:g} at {size}")
     seed = b.get("seed")
     if seed is None:
         seed = vs.secrets.randbelow(2**31)
@@ -116,7 +133,9 @@ def validate(b):
         raise vs.BadInput("seed must be a whole number from 0 to 2^31 - 1")
     for unsupported in ("reference_images_b64", "camera"):
         if b.get(unsupported) is not None:
-            raise vs.BadInput(f"video-hq does not take {unsupported}: use image_b64 (the first frame) and control")
+            raise vs.BadInput(f"{ROUTE} does not take {unsupported}: use image_b64 (the first frame) and control")
+    if IS25 and b.get("loras") not in (None, []):
+        raise vs.BadInput("loras: mux's LoRAs are LTX-2.3's; LTX-2.5 takes none here yet (use video-hq for them)")
     loras, applied = lora_files(b.get("loras"))
     w, h = SIZES[size]
     n = max(1, round(seconds * fps))
@@ -130,10 +149,16 @@ def validate(b):
         if not isinstance(control, dict):
             raise vs.BadInput("control must be an object {type, video_b64, strength?}")
         if control.get("type") not in CONTROL_TYPES:
-            raise vs.BadInput("control.type must be one of " + ", ".join(CONTROL_TYPES))
+            other = " (depth, pose and edges are LTX-2.3's Union-Control: use video-hq)" if IS25 else ""
+            raise vs.BadInput("control.type must be one of " + ", ".join(CONTROL_TYPES) + other)
         if control.get("format", "mp4") != "mp4":
-            raise vs.BadInput('control.format must be "mp4" on video-hq')
+            raise vs.BadInput(f'control.format must be "mp4" on {ROUTE}')
         req["control"] = vs.b64(control.get("video_b64"), "control.video_b64")
+        if not os.path.isfile(CONTROL_LORA):
+            raise vs.BadInput(f"control: its IC-LoRA is not installed on this Mac ({os.path.basename(CONTROL_LORA)}): run the deploy script")
+        if control["type"] == "layout" and req["image"] is None:
+            # Layout-To-Render takes its look from a picture: without one the grey viewport comes out grey (its card)
+            raise vs.BadInput("control.type layout needs image_b64: the finished look of the layout's first frame (not the grey frame)")
         if control.get("strength") is not None:
             req["control_strength"] = vs.number(control, "strength", 0, 1)
     return req
@@ -143,9 +168,10 @@ def validate(b):
 
 def load_pipeline():
     """Nothing stays loaded between jobs; this only checks that the weights are where they should be."""
-    for path, what in ((PACK, "the LTX pack"), (GEMMA, "the Gemma text encoder"), (CLI, "ltx-2-mlx")):
+    need = ((PACK, "the LTX pack"), (CLI, "ltx-2-mlx")) if IS25 else ((PACK, "the LTX pack"), (GEMMA, "the Gemma text encoder"), (CLI, "ltx-2-mlx"))
+    for path, what in need:
         if not os.path.exists(path):
-            raise RuntimeError(f"{what} is missing ({os.path.basename(path)}): run deploy/video-hq.sh")
+            raise RuntimeError(f"{what} is missing ({os.path.basename(path)}): run deploy/{'video-hq-25' if IS25 else 'video-hq'}.sh")
     return "ltx-2-mlx"
 
 
@@ -178,10 +204,14 @@ def lora_files(raw):
 
 
 def command(req, w, h, n8, image_path, control_path, out_path):
-    common = ["--prompt", req["prompt"], "--output", out_path, "--model", PACK, "--gemma", GEMMA, "--seed", str(req["seed"]),
-              "--height", str(h), "--width", str(w), "--frames", str(n8), "--frame-rate", str(req["fps"])]
+    # 2.5 packs carry their own Gemma 4 text encoder (ltx-2-mlx ignores --gemma there; it is left out). --frames is
+    # always given: on 2.5 it would otherwise be predicted from the prompt (DurationHead)
+    common = ["--prompt", req["prompt"], "--output", out_path, "--model", PACK, *([] if IS25 else ["--gemma", GEMMA]),
+              "--seed", str(req["seed"]), "--height", str(h), "--width", str(w), "--frames", str(n8), "--frame-rate", str(req["fps"])]
+    layout = bool(control_path) and IS25
     if image_path:
-        common += ["--image", image_path, "0", "1.0"]
+        # Layout-To-Render's recipe puts the look one frame before the clip (a guide, -1), as its card's command does
+        common += ["--image", image_path, "-1" if layout else "0", "1.0"]
     if LOW_RAM:
         common += ["--low-ram"]
     # A camera (or any) LoRA rides with ltx-2-mlx's repeatable --lora, on both pipelines (v0.18.0): `generate --distilled`
@@ -189,6 +219,9 @@ def command(req, w, h, n8, image_path, control_path, out_path):
     # deltas add; with --low-ram each is streamed per block). The IC-LoRA goes first: ltx-2-mlx reads the reference
     # downscale factor from the LoRAs' metadata, and a camera LoRA has none.
     extra = [x for path, scale in req.get("loras") or [] for x in ("--lora", path, f"{scale:g}")]
+    if layout:
+        # Its card: the IC-LoRA at 1.0 in both stages (--stage-2-ic-lora), the layout clip as the video conditioning
+        return [CLI, "ic-lora", *common, "--lora", CONTROL_LORA, "1.0", "--stage-2-ic-lora", "--video-conditioning", control_path, str(req["control_strength"])]
     if control_path:
         return [CLI, "ic-lora", *common, "--lora", CONTROL_LORA, "1.0", *extra, "--video-conditioning", control_path, str(req["control_strength"])]
     return [CLI, "generate", "--distilled", "--no-audio", *common, *extra]
@@ -238,7 +271,7 @@ def render(_pipe, req, on_step):
         if not (MIN_FREE_GB and have is not None and have < MIN_FREE_GB):
             break
         if time.time() - t_wait >= WAIT_MEM_S:
-            raise MemoryError(f"only {have:.0f} GB free on this Mac; video-hq wants {MIN_FREE_GB:g} GB: try again when other models have been let go")
+            raise MemoryError(f"only {have:.0f} GB free on this Mac; {ROUTE} wants {MIN_FREE_GB:g} GB: try again when other models have been let go")
         on_step(0, 1000)
         time.sleep(5)
     swap0 = swap_gb()
@@ -346,6 +379,6 @@ def start(port=PORT):
 
 
 if __name__ == "__main__":
-    print(f"video-hq on 127.0.0.1:{PORT}: {MODEL} (ltx-2-mlx, {os.path.basename(PACK)}{', low-ram' if LOW_RAM else ''}), "
+    print(f"{ROUTE} on 127.0.0.1:{PORT}: {MODEL} (LTX-{LTX}, ltx-2-mlx, {os.path.basename(PACK)}{', low-ram' if LOW_RAM else ''}), "
           f"needs {MIN_FREE_GB:g} GB free, kept {vs.KEEP_S / 60:g} min", file=sys.stderr, flush=True)
     start().serve_forever()
