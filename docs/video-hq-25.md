@@ -115,7 +115,9 @@ python3 server/video/test_hq_server.py   # both servers (2.3 and 2.5) with a sta
 
 ## Measured on this Mac
 
-Nothing yet: the first run (the 2 s 768x1344 test clip) goes here — time, peak, and how it looks.
+- 2026-12-25, install test: a 2 s portrait clip at 768x1344, 24 fps (distilled, 8-bit pack, label burned) took
+  **116 s on the server (121 s end to end), peak 17.6 GB**, with the model brought in from the external drive first.
+  Clip: `~/.mux/logs/video-hq-25-test-portrait.mp4` on the Mac. 1080p, 5 s and detail (DFR) are still unmeasured.
 
 ## Detail (DFR), 48 fps and the diffusion decoder (must-haves, 2026-12-25)
 
