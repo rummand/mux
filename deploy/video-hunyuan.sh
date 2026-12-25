@@ -56,9 +56,11 @@ fetch() {
   name=$1 dir=$2; shift 2
   rev=$(eval echo "\$REV_$name")
   if [ -f "$dir/.mux-ready" ] || [ -f "$COLD/$(basename "$dir")/.mux-ready" ]; then echo "  $(basename "$dir"): ready"; return 0; fi
-  echo "→ $COMMUNITY $name @ $(echo "$rev" | cut -c1-8)"
+  repo="$COMMUNITY-$name"   # the community publishes one repo per variant (…-Diffusers-720p_t2v), not one with subfolders
+  echo "→ $repo @ $(echo "$rev" | cut -c1-8)"
   FETCHED=
-  h3_fetch "$COMMUNITY" "$rev" "$dir" --repo-type model --include "$@" "README.md"
+  inc=; for pat in "$@" README.md; do inc="$inc --include $pat"; done   # hf takes each pattern after its own --include
+  set -f; h3_fetch "$repo" "$rev" "$dir" --repo-type model $inc; set +f   # patterns hold no spaces; -f keeps their * for hf
   h3_fetch_license "$FETCHED"
   sums="$FETCHED/SHA256SUMS.mux"
   : > "$sums"
@@ -66,18 +68,18 @@ fetch() {
     case "$pat" in */\*) grep "  ${pat%\*}" "$ROOT/deploy/hunyuan/$name.sha256" >> "$sums" || true ;; *) grep "  $pat\$" "$ROOT/deploy/hunyuan/$name.sha256" >> "$sums" || true ;; esac
   done
   h3_sha_check "$FETCHED" "$sums"
-  printf '%s@%s (subfolders: %s), from %s@%s\n' "$COMMUNITY" "$rev" "$*" "$LICENSE_REPO" "$LICENSE_REV" > "$FETCHED/SOURCE.mux"
+  printf '%s@%s (files: %s), from %s@%s\n' "$repo" "$rev" "$*" "$LICENSE_REPO" "$LICENSE_REV" > "$FETCHED/SOURCE.mux"
   if grep -q '"float32"\|"torch_dtype": "float32"' "$FETCHED/transformer/config.json" 2>/dev/null \
      || [ "$(du -sk "$FETCHED/transformer" | awk '{print $1}')" -gt 25000000 ]; then
     echo "  storing the float32 transformer in bfloat16 (halves 33 GB; ~45 GB of memory, minutes)"
-    "$VENV/bin/python" -I "$ROOT/deploy/hunyuan/to-bf16.py" "$FETCHED" "$COMMUNITY@$rev:$name"
+    "$VENV/bin/python" -I "$ROOT/deploy/hunyuan/to-bf16.py" "$FETCHED" "$repo@$rev"
   fi
   touch "$FETCHED/.mux-ready"
 }
 # the licence and its notice come from Tencent's own repo (the community repos carry no LICENSE file)
 h3_fetch_license() {
   [ -f "$1/LICENSE" ] && return 0
-  hf download "$LICENSE_REPO" --revision "$LICENSE_REV" --include "LICENSE*" "NOTICE*" "Notice*" --local-dir "$1" >/dev/null
+  hf download "$LICENSE_REPO" --revision "$LICENSE_REV" --include "LICENSE*" --include "NOTICE*" --include "Notice*" --local-dir "$1" >/dev/null
   [ -f "$1/LICENSE" ] || { echo "✗ no LICENSE from $LICENSE_REPO@$LICENSE_REV"; exit 1; }
 }
 

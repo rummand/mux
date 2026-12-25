@@ -17,6 +17,7 @@
 #     and restarts com.mux.video-hq, video-hq-25, video-wan and images when idle (a busy one is left; run again later).
 #     Download only, for later (their docs say how to wire them): the H3 Ref2V 4-step adapter, LTX-2.3's temporal x2 and
 #     spatial x1.5 upscalers (ltx-2-mlx v0.18.0 has no flag for them), SeedVR2 3B/7B (stills).
+#   ./deploy/must-haves.sh --skip-gated install what is open now and leave the gated repos (run again once accepted)
 #   ./deploy/must-haves.sh --no-test    the same without the Gemma test clip (the encoder choice is left as it is)
 #   ./deploy/must-haves.sh --gemma qat|plain|8bit|bf16   choose LTX-2.3's text encoder (with a test clip unless
 #                                       --no-test; 8bit and bf16 are deploy/nice-to-haves.sh's downloads)
@@ -29,11 +30,12 @@ set -eu
 h3_setup
 . "$(dirname "$0")/h3/addons.sh"
 PINS="$ROOT/deploy/addons/must.pins"
-TEST=1 RAILWAY= GEMMA_WANT=qat GEMMA_SET=
+TEST=1 RAILWAY= GEMMA_WANT=qat GEMMA_SET= SKIP=
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-test) TEST= ;;
     --railway) RAILWAY=1 ;;
+    --skip-gated) SKIP=1 ;;
     --gemma) [ $# -ge 2 ] || { echo "--gemma needs qat, plain, 8bit or bf16"; exit 2; }; GEMMA_WANT=$2; GEMMA_SET=1; shift ;;
     *) echo "unknown flag $1"; exit 2 ;;
   esac
@@ -51,8 +53,13 @@ fi
 # 3. Wan's Seko Lightning pair: video-wan.sh's own (speed lightning); the Distill LoRAs are added below
 echo "→ gate check: can this Mac's Hugging Face token read every pinned repo?"
 addon_gates "$PINS"
-if [ -n "$ADDON_GATED" ]; then addon_say_gated; rm -f "$ADDON_RESOLVED"; exit 3; fi
-echo "  ✓ every repo is open to this token"
+if [ -n "$ADDON_GATED" ]; then
+  addon_say_gated
+  [ -n "$SKIP" ] || { echo "  (or run with --skip-gated to install the rest now)"; rm -f "$ADDON_RESOLVED"; exit 3; }
+  echo "  --skip-gated: going on without them (what needs them answers 400 until this runs again with the gates accepted)"
+else
+  echo "  ✓ every repo is open to this token"
+fi
 echo "→ downloads to the external drive ($(drive_online && free_gb "$DRIVE" || echo '?') GB free there; about 45 GB in all)"
 addon_install
 rm -f "$ADDON_RESOLVED"
