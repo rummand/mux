@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-25 · (this commit) · **Wan 2.2 converts shard by shard** (`deploy/wan/lowmem_convert.py`): mlx-video's converter loads a whole 57 GB float32 transformer before casting it, so it wanted ~72 GB of free memory, and the Mac had 23–53 GB even with qwen3.6 unloaded (apps outside mux hold ~40 GB). The wrapper swaps in a loader that casts each 10 GB shard to bf16 as it reads it (peak ~40 GB); output checked bit-equal to the converter's own on synthetic shards (MLX CPU, keys/shapes/dtype). `video-wan.sh` waits for 45 GB, not 72. HunyuanVideo 1.5 is installed and open for thread on Railway (adult LoRAs for thread only, waiting for the Civitai key); its test clip waits for disk room. **On the Mac:** nothing.
+
 - 2026-12-25 · (this commit) · **Add-ons from Civitai wait for the key instead of stopping the run**: `nice-to-haves.sh` stopped at its first Civitai file (no `CIVITAI_TOKEN`) and fetched nothing after it; now each Civitai folder says it waits and the rest downloads, and the end lists what waits. **On the Mac:** owner, `CIVITAI_TOKEN=<key>` in `~/.mux/civitai.env`, then `./deploy/nice-to-haves.sh --skip-gated` again.
 
 - 2026-12-25 · (this commit) · **`video-wan.sh --free-memory`** (owner: *"Do that"*, on unloading qwen3.6 for about 40 minutes so Wan 2.2 can convert): before each bf16 conversion it unloads the models in `WAN_FREE_MODELS` (default `qwen3.6-35b-a3b`, 33 GB) and loads them again when the script ends; a chat request meanwhile loads it again as usual. **On the Mac:** nothing; it runs through the ops queue after the HunyuanVideo and add-on installs.

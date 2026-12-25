@@ -18,7 +18,7 @@
 #   --no-test       no test clips (nothing loaded)
 #   --keep-source   keep the official weights and the bf16 conversion on the drive (252 + 114 GB)
 #   --no-adult      do not fetch the adult LoRAs
-#   --free-memory   before each bf16 conversion (it wants 72 GB of memory), unload the chat models in WAN_FREE_MODELS
+#   --free-memory   before each bf16 conversion (it wants ~45 GB of memory), unload the chat models in WAN_FREE_MODELS
 #                   (default qwen3.6-35b-a3b, 33 GB) and load them again when the script ends (owner, 2026-12-25: "Do
 #                   that", on unloading qwen3.6 for about 40 minutes); a request meanwhile loads it again, as always
 #   --railway       also on Railway's mux: route video-wan → mac-studio/wan2.2-a14b for H3_TENANTS (default thread), and
@@ -118,10 +118,11 @@ fetch_convert() {
   h3_sha_check "$src" "$src/SHA256SUMS"
   if [ ! -f "$bf/high_noise_model.safetensors" ] || [ ! -f "$bf/low_noise_model.safetensors" ] || [ ! -f "$bf/vae.safetensors" ]; then
     free_mem
-    wait_mem 72 "converting $name to bf16"
-    echo "  $name: converting to bf16 on the drive → $bf (mlx-video's converter; tens of minutes)"
+    wait_mem 45 "converting $name to bf16"
+    echo "  $name: converting to bf16 on the drive → $bf (mlx-video's converter, one shard at a time; tens of minutes)"
     mkdir -p "$bf"
-    "$VENV/bin/python" -m mlx_video.models.wan_2.convert --checkpoint-dir "$src" --output-dir "$bf" --dtype bfloat16 --model-version 2.2 \
+    # deploy/wan/lowmem_convert.py: the same converter with a loader that casts shard by shard (peak ~40 GB, not ~72)
+    "$VENV/bin/python" -I "$ROOT/deploy/wan/lowmem_convert.py" "$src" "$bf" \
       > "$MUX_HOME/logs/video-wan-convert-$name.log" 2>&1 || { echo "✗ conversion failed: tail $MUX_HOME/logs/video-wan-convert-$name.log"; tail -5 "$MUX_HOME/logs/video-wan-convert-$name.log"; exit 1; }
   fi
   wait_mem 40 "quantizing $name to int8"
