@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cold storage on this Mac (docs/cold-storage.md): model folders nobody has asked for in a week go to the external drive
+# Cold storage on this Mac (docs/cold-storage.md): model folders nobody has asked for in an hour go to the external drive
 # and come back when one of their models is asked for. This builds mux, restarts it at a moment with no request in
 # flight, tells it which folders each launchd model server needs (only its plist knows), which models never go out,
 # and prints what it would send out first.
