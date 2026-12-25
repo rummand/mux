@@ -42,7 +42,8 @@ for line in sys.stdin:
         for i in range(1, 5):
             time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
             out({{"ev": "progress", "id": m["id"], "progress": i / 5, "stage": f"denoise {{i}}/4"}})
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x406080:s={{r['width']}}x{{r['height']}}:r=24",
+        k = 2 if r["params"].get("x2") else 1   # the 2x detail decoder doubles the clip
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x406080:s={{r['width'] * k}}x{{r['height'] * k}}:r=24",
                         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=32000", "-frames:v", str(r["frames"]), "-shortest",
                         "-pix_fmt", "yuv420p", "-c:a", "aac", r["output"]], check=True)
         out({{"ev": "done", "id": m["id"], "result": {{"output": r["output"], "seconds": 1.0, "peak_bytes": 3 * 1024**3}}}})

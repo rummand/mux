@@ -16,6 +16,20 @@ frame and the mp4's metadata, only when the request asks for one (`label`), as o
 
 Runs in ~/.mux/singularity-venv (deploy/video-singularity.sh) on 127.0.0.1:8331 (launchd com.mux.video-singularity).
 
+The same file serves other H3 builds that go through Shuttrr's fasth3 adapter, set from the environment (never a fork):
+FastH3 Omni 8-Step V1 runs from it as route `video-h3` (deploy/video-h3.sh, docs/video-h3.md: 8 steps, the x2 detail
+decoder, 640x352 / 352x640), and the full base H3 (route `video-h3-base`, h3_base_server.py) reuses its job handling with
+mere.run instead of Shuttrr. With no MUX_SINGULARITY_* set beyond the old ones, it behaves exactly as it did:
+  MUX_SINGULARITY_ROUTE          the route name it answers to (video-singularity)
+  MUX_SINGULARITY_SHUTTER_MODEL  the model id in SHUTTER_HOME/config.json (singularity-v2-ref2va)
+  MUX_SINGULARITY_STEPS          forwards sent to the worker (4; FastH3 Omni 8)
+  MUX_SINGULARITY_X2             off | on | auto: the 2x detail decoder (off; auto = on when the Mac has room)
+  MUX_SINGULARITY_X2_FREE_GB     auto: GB free beyond MIN_FREE_GB for the decoder (8)
+  MUX_SINGULARITY_FACE_FIX       off | on | strong: Shuttrr's face refine (off)
+  MUX_SINGULARITY_SIZES          generation sizes, comma-separated (640x352,864x480,352x640,480x864)
+  MUX_SINGULARITY_DEFAULT_SIZE   the size when a request names none (864x480)
+  MUX_SINGULARITY_WHAT, _DEPLOY, _LABEL   words for messages: the model's name, its deploy script, its launchd label
+
   POST /v1/videos/generations {model: "video-singularity", prompt, reference_images_b64: [1–9 pictures], seed?,
        seconds (1–10), size ("640x352" draft | "864x480" | "352x640" | "480x864"), audio? (default true), label?}
                                                         → 202 {id, status: "queued", model}
@@ -34,7 +48,17 @@ MODEL = os.environ.get("MUX_SINGULARITY_MODEL", "minimax-h3-singularity-v2")
 MODEL_DIR = os.path.expanduser(os.environ.get("MUX_SINGULARITY_DIR", "~/.mux/models/minimax-h3-singularity-v2-ref2va-mlx-8bit"))
 SHUTTER_HOME = os.path.expanduser(os.environ.get("MUX_SINGULARITY_HOME", "~/.mux/shuttrr-home"))
 WORKER = [os.environ.get("MUX_SINGULARITY_PYTHON", sys.executable), "-m", "shutter.worker"]
-SHUTTER_MODEL = "singularity-v2-ref2va"   # the id in SHUTTER_HOME/config.json
+SHUTTER_MODEL = os.environ.get("MUX_SINGULARITY_SHUTTER_MODEL", "singularity-v2-ref2va")   # the id in SHUTTER_HOME/config.json
+ROUTE = os.environ.get("MUX_SINGULARITY_ROUTE", "video-singularity")
+STEPS = int(os.environ.get("MUX_SINGULARITY_STEPS", "4"))
+X2 = os.environ.get("MUX_SINGULARITY_X2", "off").strip().lower()
+if X2 not in ("off", "on", "auto"):
+    raise SystemExit(f"MUX_SINGULARITY_X2 must be off, on or auto (got {X2})")
+X2_FREE_GB = float(os.environ.get("MUX_SINGULARITY_X2_FREE_GB", "8"))
+FACE_FIX = os.environ.get("MUX_SINGULARITY_FACE_FIX", "off").strip().lower()
+WHAT = os.environ.get("MUX_SINGULARITY_WHAT", "Singularity")
+DEPLOY = os.environ.get("MUX_SINGULARITY_DEPLOY", "deploy/video-singularity.sh")
+SERVICE = os.environ.get("MUX_SINGULARITY_LABEL", "com.mux.video-singularity")
 # Memory: macOS must be able to hand out this much before a job starts; a clip that pushes swap over MAX_SWAP_GB and
 # MAX_SWAP_GROWTH_GB past where it started is stopped (Shuttrr's own memory steps pick what fits within that)
 MIN_FREE_GB = float(os.environ.get("MUX_SINGULARITY_MIN_FREE_GB", "26"))
@@ -45,9 +69,15 @@ TIMEOUT_S = float(os.environ.get("MUX_SINGULARITY_TIMEOUT_S", "3600"))
 FPS = 24                 # the model's own rate
 MAX_SECONDS = 10
 MAX_REFERENCES = 9
-# Width and height divide by 32; 864x480 is the model's default size, 640x352 its fast one
-SIZES = {"640x352": (640, 352), "864x480": (864, 480), "352x640": (352, 640), "480x864": (480, 864)}
-NAMES = {"video-singularity", MODEL}
+# Width and height divide by 32; 864x480 is Singularity's default size, 640x352 its fast one
+SIZES = {s: tuple(int(v) for v in s.split("x")) for s in
+         (x.strip() for x in os.environ.get("MUX_SINGULARITY_SIZES", "640x352,864x480,352x640,480x864").split(",")) if s}
+DEFAULT_SIZE = os.environ.get("MUX_SINGULARITY_DEFAULT_SIZE", "864x480")
+if DEFAULT_SIZE not in SIZES:
+    raise SystemExit(f"MUX_SINGULARITY_DEFAULT_SIZE {DEFAULT_SIZE} is not one of MUX_SINGULARITY_SIZES")
+# With the 2x decoder a request may also name the size that comes out (1280x704 = 640x352 drawn 2x)
+DOUBLED = {f"{w * 2}x{h * 2}": s for s, (w, h) in SIZES.items()} if X2 != "off" else {}
+NAMES = {ROUTE, MODEL}
 
 vs.MODEL, vs.NAMES, vs.SIZES = MODEL, NAMES, SIZES
 vs.DEVICE = "mlx"  # video_server's PyTorch housekeeping (MPS cache) does not apply: the work is in a child process
@@ -97,18 +127,27 @@ def picture(data, what):
 def validate(b):
     if not isinstance(b, dict):
         raise vs.BadInput("the body must be a JSON object")
-    name = b.get("model", "video-singularity")
+    name = b.get("model", ROUTE)
     if name not in NAMES:
-        raise vs.BadInput(f"model must be video-singularity (got {str(name)[:40]})")
+        raise vs.BadInput(f"model must be {ROUTE} (got {str(name)[:40]})")
     prompt = b.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         raise vs.BadInput("prompt is required")
     if len(prompt) > 5000:
         raise vs.BadInput("prompt is longer than 5000 characters")
     seconds = vs.number(b, "seconds", 1, MAX_SECONDS)
-    size = b.get("size", "864x480")
+    size = b.get("size", DEFAULT_SIZE)
+    x2 = None   # None: as the server is set (auto decides when the job starts)
+    if X2 != "off":
+        x2 = b.get("x2")
+        if x2 is not None and not isinstance(x2, bool):
+            raise vs.BadInput("x2 must be true or false")
+        if size in DOUBLED:
+            if x2 is False:
+                raise vs.BadInput(f"size {size} is the 2x decoder's output: send x2 true or a size of " + ", ".join(SIZES))
+            size, x2 = DOUBLED[size], True
     if size not in SIZES:
-        raise vs.BadInput("size must be one of " + ", ".join(f'"{s}"' for s in SIZES))
+        raise vs.BadInput("size must be one of " + ", ".join(f'"{s}"' for s in [*SIZES, *DOUBLED]))
     seed = b.get("seed")
     if seed is None:
         seed = vs.secrets.randbelow(2**31)
@@ -120,13 +159,16 @@ def validate(b):
     pictures = [picture(vs.b64(r, f"reference_images_b64[{i}]"), f"reference_images_b64[{i}]") for i, r in enumerate(refs)]
     for unsupported in ("image_b64", "control", "camera"):
         if b.get(unsupported) is not None:
-            raise vs.BadInput(f"video-singularity does not take {unsupported}: give the subject as reference_images_b64")
+            raise vs.BadInput(f"{ROUTE} does not take {unsupported}: give the subject as reference_images_b64")
     audio = b.get("audio", True)
     if not isinstance(audio, bool):
         raise vs.BadInput("audio must be true or false")
-    return {"prompt": prompt.strip(), "seconds": seconds, "fps": FPS, "size": size, "seed": seed,
-            "frames": frames_for(seconds), "references": pictures, "audio": audio,
-            "label": vs.read_label(b.get("label")), "stats": {}}
+    out = {"prompt": prompt.strip(), "seconds": seconds, "fps": FPS, "size": size, "seed": seed,
+           "frames": frames_for(seconds), "references": pictures, "audio": audio,
+           "label": vs.read_label(b.get("label")), "stats": {}}
+    if X2 != "off":
+        out["x2_asked"] = x2
+    return out
 
 
 # ── The model: one Shuttrr worker per job ───────────────────────────────────────────────────────────────────────
@@ -134,9 +176,9 @@ def validate(b):
 def load_pipeline():
     """Nothing stays loaded between jobs; this only checks that the weights and the engine are where they should be."""
     if not os.path.isfile(os.path.join(MODEL_DIR, "fasth3.json")):
-        raise RuntimeError(f"the Singularity weights are missing ({os.path.basename(MODEL_DIR)}): run deploy/video-singularity.sh")
+        raise RuntimeError(f"the {WHAT} weights are missing ({os.path.basename(MODEL_DIR)}): run {DEPLOY}")
     if not os.path.isfile(os.path.join(SHUTTER_HOME, "config.json")):
-        raise RuntimeError("Shuttrr's config is missing: run deploy/video-singularity.sh")
+        raise RuntimeError(f"Shuttrr's config is missing: run {DEPLOY}")
     return "shutter.worker"
 
 
@@ -172,28 +214,53 @@ def read_audio(path):
         os.unlink(out)
 
 
+def wants_x2(req):
+    """Whether this job uses the 2x detail decoder: as asked, else on, else (auto) when macOS has room for it."""
+    if X2 == "off":
+        return False
+    if req.get("x2_asked") is not None:
+        return bool(req["x2_asked"])
+    if X2 == "on":
+        return True
+    have = vs.available_gb()
+    return have is None or have >= MIN_FREE_GB + X2_FREE_GB
+
+
+def out_size(req):
+    w, h = SIZES[req["size"]]
+    return (w * 2, h * 2) if req.get("x2") else (w, h)
+
+
 def request_for(req, refs, out_path):
     w, h = SIZES[req["size"]]
     return {"model": SHUTTER_MODEL, "prompt": req["prompt"], "negative_prompt": "", "width": w, "height": h,
-            "frames": req["frames"], "fps": FPS, "steps": 4, "seed": req["seed"], "output": out_path,
+            "frames": req["frames"], "fps": FPS, "steps": STEPS, "seed": req["seed"], "output": out_path,
             "inputs": {f"ref_image_{i + 1}": p for i, p in enumerate(refs)},
-            # face_fix off: Shuttrr's face refine indexes the 8-step schedule and fails on this 4-step model
-            "params": {"mode": "fast", "x2": False, "face_fix": "off"}}
+            # face_fix off by default: Shuttrr's face refine reads the 8-rung DMD schedule (`dmd_denoising_steps`),
+            # which fails on Singularity's 4 rungs (index 7) and is missing from FastH3 Omni's PDD contract
+            "params": {"mode": "fast", "x2": bool(req.get("x2")), "face_fix": FACE_FIX}}
 
 
-def render(_pipe, req, on_step):
-    """Run Shuttrr's worker for one clip; uint8 frames (n, h, w, 3). on_step may raise Cancelled, which kills it."""
-    w, h = SIZES[req["size"]]
-    n = req["frames"]
+def wait_for_memory(on_step):
+    """Wait (the job's progress at 0) until macOS can hand out MIN_FREE_GB; MemoryError after WAIT_MEM_S."""
     t_wait = time.time()
     while True:
         have = vs.available_gb()
         if not (MIN_FREE_GB and have is not None and have < MIN_FREE_GB):
-            break
+            return
         if time.time() - t_wait >= WAIT_MEM_S:
-            raise MemoryError(f"only {have:.0f} GB free on this Mac; video-singularity wants {MIN_FREE_GB:g} GB: try again when other models have been let go")
+            raise MemoryError(f"only {have:.0f} GB free on this Mac; {ROUTE} wants {MIN_FREE_GB:g} GB: try again when other models have been let go")
         on_step(0, 1000)
         time.sleep(5)
+
+
+def render(_pipe, req, on_step):
+    """Run Shuttrr's worker for one clip; uint8 frames (n, h, w, 3). on_step may raise Cancelled, which kills it."""
+    n = req["frames"]
+    wait_for_memory(on_step)
+    if X2 != "off":
+        req["x2"] = wants_x2(req)
+    w, h = out_size(req)
     swap0 = swap_gb()
     tmp = tempfile.mkdtemp(prefix="mux-singularity-")
     proc = None
@@ -262,6 +329,8 @@ def render(_pipe, req, on_step):
         if result is not None:
             peak = max(peak, (result.get("peak_bytes") or 0) / 1024**3)
         req["stats"].update({"seconds": round(time.time() - t0, 1), "peak_gb": round(peak, 1)})
+        if X2 != "off":
+            req["stats"].update({"x2": bool(req.get("x2")), "output_size": f"{w}x{h}"})
         print(f"clip {w}x{h} {n} frames, {len(refs)} reference(s): {time.time() - t0:.0f} s, peak {peak:.1f} GB, "
               f"{'done' if result is not None else 'failed'}", file=sys.stderr, flush=True)
         if result is None or not os.path.exists(out_path):
@@ -344,6 +413,6 @@ def start(port=PORT):
 
 
 if __name__ == "__main__":
-    print(f"video-singularity on 127.0.0.1:{PORT}: {MODEL} (Shuttrr worker, {os.path.basename(MODEL_DIR)}), "
+    print(f"{ROUTE} on 127.0.0.1:{PORT}: {MODEL} (Shuttrr worker, {os.path.basename(MODEL_DIR)}), "
           f"needs {MIN_FREE_GB:g} GB free", file=sys.stderr, flush=True)
     start().serve_forever()

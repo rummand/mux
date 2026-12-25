@@ -620,6 +620,9 @@ def _run_on_device(job):
     extra = ()
     if req.get("label"):
         w, h = SIZES[req["size"]]
+        shape = getattr(frames[0], "shape", None) if len(frames) else None
+        if shape is not None and len(shape) == 3:   # the frames' own size (a server whose decoder doubles the size, x2)
+            h, w = int(shape[0]), int(shape[1])
         mark = Labeller(w, h, req["label"])
         frames = mark.all(frames)
         if mark.n != len(frames):
