@@ -8,7 +8,8 @@ finishes the detail; 14B active at a time, 27B in all), text to video (T2V) and 
 so nothing is held between jobs, a cancel is a kill, and a crash in MLX fails one job, not the server.
 
 Speed: `speed: "lightning"` (the default) adds lightx2v's Wan2.2-Lightning 4-step LoRAs (Apache-2.0) to both experts
-and runs 4 steps without CFG; `speed: "full"` runs the released schedule (CFG, 30 steps unless asked).
+and runs 4 steps without CFG; `speed: "distill"` does the same with lightx2v's newer Wan2.2-Distill-Loras (I2V 1022,
+T2V 1217; Apache-2.0; deploy/must-haves.sh); `speed: "full"` runs the released schedule (CFG, 30 steps unless asked).
 
 LoRAs come from mux's library only (server/src/loras.ts resolves ids to files under ~/.mux/loras; a path from anywhere
 else is refused). A Wan 2.2 LoRA is one file per expert: mux names them `<id>-high` / `<id>-low`, and mux adds the
@@ -28,7 +29,7 @@ reader are hq_server.py's. Runs in ~/.mux/video-wan-venv (deploy/video-wan.sh) o
 
   POST /v1/videos/generations {model: "video-wan", prompt, negative_prompt?, seed?, seconds (1–5), fps? (16, Wan's own),
        size ("1280x720" | "720x1280" | "832x480" | "480x832"), image_b64? (the first frame → I2V), speed? ("lightning" |
-       "full"), steps?, loras?, first_frame_source?, label?}       → 202 {id, status: "queued", model}
+       "distill" | "full"), steps?, loras?, first_frame_source?, label?}       → 202 {id, status: "queued", model}
   GET  /v1/videos/{id}  → as video_server.py, plus stats {seconds, peak_gb, mode, steps} once it is done
   GET  /v1/videos/{id}/content, POST /v1/videos/{id}/cancel → as video_server.py
 """
@@ -47,6 +48,13 @@ I2V = os.path.expanduser(os.environ.get("MUX_WAN_I2V", "~/.mux/models/wan2.2-i2v
 LIGHTNING = os.path.expanduser(os.environ.get("MUX_WAN_LIGHTNING", "~/.mux/models/wan2.2-lightning"))
 LIGHTNING_T2V = os.path.join(LIGHTNING, os.environ.get("MUX_WAN_LIGHTNING_T2V", "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0"))
 LIGHTNING_I2V = os.path.join(LIGHTNING, os.environ.get("MUX_WAN_LIGHTNING_I2V", "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1"))
+# lightx2v's newer 4-step distill LoRAs (Wan2.2-Distill-Loras: I2V 1022, T2V 1217; Apache-2.0), deploy/must-haves.sh:
+# speed "distill", the same no-CFG 4-step schedule as Lightning with these files (opt-in; lightning stays the default)
+DISTILL = os.path.expanduser(os.environ.get("MUX_WAN_DISTILL", "~/.mux/models/wan2.2-distill-loras"))
+DISTILL_FILES = {"t2v": ("wan2.2_t2v_A14b_high_noise_lora_rank64_lightx2v_4step_1217.safetensors",
+                         "wan2.2_t2v_A14b_low_noise_lora_rank64_lightx2v_4step_1217.safetensors"),
+                 "i2v": ("wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors",
+                         "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors")}
 CLI = os.path.expanduser(os.environ.get("MUX_WAN_CLI", os.path.join(os.path.dirname(sys.executable), "mlx_video.wan_2.generate")))
 # Memory: two int8 experts (~31 GB) stay loaded through the job (the T5 encoder, ~11 GB, is let go before they load); a
 # LoRA turns the layers it touches back into bf16 (mlx-video merges it there), so a job with LoRAs (Lightning included)
@@ -63,7 +71,8 @@ MAX_LORAS = 6                 # three pairs: a Wan 2.2 LoRA is a file per expert
 # Width and height divide by 16 (VAE ÷8, patch 2). 720p is Wan's own; 480p is the draft size
 SIZES = {"1280x720": (1280, 720), "720x1280": (720, 1280), "832x480": (832, 480), "480x832": (480, 832)}
 NAMES = {"video-wan", MODEL}
-SPEEDS = {"lightning": {"steps": 4, "lo": 2, "hi": 8}, "full": {"steps": 30, "lo": 10, "hi": 50}}
+SPEEDS = {"lightning": {"steps": 4, "lo": 2, "hi": 8}, "distill": {"steps": 4, "lo": 2, "hi": 8}, "full": {"steps": 30, "lo": 10, "hi": 50}}
+FAST = ("lightning", "distill")   # 4 steps without CFG, through a pair of speed LoRAs
 FIRST_FRAME_SOURCES = ("generated", "consented")
 LORA_ROOT = hq.LORA_ROOT
 
@@ -154,7 +163,7 @@ def validate(b):
             raise vs.BadInput(f"video-wan does not take {unsupported}: a prompt, and image_b64 for the first frame")
     speed = b.get("speed", "lightning")
     if speed not in SPEEDS:
-        raise vs.BadInput('speed must be "lightning" (4 steps, the default) or "full" (the released schedule)')
+        raise vs.BadInput('speed must be "lightning" (4 steps, the default), "distill" (4 steps, lightx2v\'s newer distill LoRAs) or "full" (the released schedule)')
     sp = SPEEDS[speed]
     steps = sp["steps"] if b.get("steps") is None else vs.number(b, "steps", sp["lo"], sp["hi"], integer=True)
     loras, applied, adult = lora_files(b.get("loras"))
@@ -187,6 +196,14 @@ def let_go():
     vs._pipe = None
 
 
+def speed_loras(speed, i2v):
+    """The (high, low) expert LoRA pair of a 4-step speed."""
+    if speed == "distill":
+        return tuple(os.path.join(DISTILL, f) for f in DISTILL_FILES["i2v" if i2v else "t2v"])
+    light = LIGHTNING_I2V if i2v else LIGHTNING_T2V
+    return os.path.join(light, "high_noise_model.safetensors"), os.path.join(light, "low_noise_model.safetensors")
+
+
 def command(req, w, h, n4, image_path, out_path):
     i2v = image_path is not None
     model_dir = I2V if i2v else T2V
@@ -198,12 +215,10 @@ def command(req, w, h, n4, image_path, out_path):
         cmd += ["--image", image_path]
     else:
         cmd += ["--trim-first-frames", "1"]   # 4 extra frames made and dropped: the 14B models' washed-out first frames
-    if req["speed"] == "lightning":
-        light = LIGHTNING_I2V if i2v else LIGHTNING_T2V
+    if req["speed"] in FAST:
+        hi, lo = speed_loras(req["speed"], i2v)
         # No CFG (a guide of 1 for both experts: one forward pass a step), shift 5 as lightx2v's own inference runs it
-        cmd += ["--guide-scale", "1,1", "--shift", "5.0", "--scheduler", "euler",
-                "--lora-high", os.path.join(light, "high_noise_model.safetensors"), "1",
-                "--lora-low", os.path.join(light, "low_noise_model.safetensors"), "1"]
+        cmd += ["--guide-scale", "1,1", "--shift", "5.0", "--scheduler", "euler", "--lora-high", hi, "1", "--lora-low", lo, "1"]
     # mlx-video's --guide-scale pair is (low-noise, high-noise); the released schedules are its config's defaults
     for path, scale, expert in req.get("loras") or []:
         flag = {"high": "--lora-high", "low": "--lora-low"}.get(expert, "--lora")
@@ -224,7 +239,9 @@ def render(_pipe, req, on_step):
         raise RuntimeError("image to video is not installed here (the I2V weights are missing): run deploy/video-wan.sh without --t2v-only")
     if req["speed"] == "lightning" and not os.path.exists(os.path.join(LIGHTNING_I2V if i2v else LIGHTNING_T2V, "high_noise_model.safetensors")):
         raise RuntimeError('the Lightning LoRAs are missing: run deploy/video-wan.sh, or ask speed "full"')
-    need = MIN_FREE_GB_LORA if (req.get("loras") or req["speed"] == "lightning") else MIN_FREE_GB
+    if req["speed"] == "distill" and not all(os.path.exists(p) for p in speed_loras("distill", i2v)):
+        raise RuntimeError('the distill LoRAs are not on the internal disk: run deploy/must-haves.sh, or ask speed "lightning"')
+    need = MIN_FREE_GB_LORA if (req.get("loras") or req["speed"] in FAST) else MIN_FREE_GB
     t_wait = time.time()
     while True:
         have = vs.available_gb()

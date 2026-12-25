@@ -36,8 +36,10 @@ for total in (8, 3):
         time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
     print(flush=True)
 g = lambda k: a[a.index(k) + 1]
-subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x406080:s={{g('--width')}}x{{g('--height')}}:r={{g('--frame-rate')}}",
-                "-frames:v", g("--frames"), "-pix_fmt", "yuv420p", g("--output")], check=True)
+x2 = "--temporal-upscalings" in a and g("--temporal-upscalings") == "1"   # DFR's temporal round: 2(n-1)+1 frames at 2x fps
+n, r = (int(g("--frames")) - 1) * 2 + 1 if x2 else int(g("--frames")), int(g("--frame-rate")) * (2 if x2 else 1)
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=0x406080:s={{g('--width')}}x{{g('--height')}}:r={{r}}",
+                "-frames:v", str(n), "-pix_fmt", "yuv420p", g("--output")], check=True)
 """)
 os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
 os.environ["MUX_HQ_CLI"] = fake
@@ -234,6 +236,27 @@ ok("progress follows the two denoising bars; a cancel kills ltx-2-mlx at once")
 assert hq.frames_for(96) == 97 and hq.frames_for(97) == 97 and hq.frames_for(1) == 1 and hq.frames_for(120) == 121
 ok("frames_for: 8k+1")
 
+# ── LTX-2.3's text encoder: the folder deploy/must-haves.sh chose, read per job, MUX_HQ_GEMMA when it is not there ──
+choice = os.path.join(tmp, "gemma-choice")
+qat = os.path.join(tmp, "gemma-qat")
+hq.GEMMA_CHOICE = choice
+open(choice, "w").write(qat + "\n")
+assert hq.gemma_path() == os.environ["MUX_HQ_GEMMA"]      # the QAT folder is not on the disk (no config.json): the plain one
+os.makedirs(qat)
+open(os.path.join(qat, "config.json"), "w").write("{}")
+s, j = call("POST", "/v1/videos/generations", BASE)
+done = wait(j["id"])
+assert done["status"] == "succeeded" and done["stats"]["text_encoder"] == "gemma-qat", done
+assert args()[args().index("--gemma") + 1] == qat
+open(choice, "w").write(os.environ["MUX_HQ_GEMMA"])      # switched back: the next job, no restart
+s, j = call("POST", "/v1/videos/generations", BASE)
+assert wait(j["id"])["stats"]["text_encoder"] == "gemma", args()
+os.unlink(choice)
+for change in ({"detail": True}, {"fps_x2": True}, {"decoder": "diffusion"}):
+    s, j = call("POST", "/v1/videos/generations", {**BASE, **change})
+    assert s == 400 and "LTX-2.5" in j["error"]["message"], (change, s, j)
+ok("LTX-2.3: the chosen text encoder (--gemma) per job, back to the plain one by the choice file; detail is 2.5's")
+
 # ── LTX-2.5: the same server as a second agent (video-hq-25), detected from the pack ─────────────────────────────────
 pack25 = os.path.join(tmp, "pack25")
 os.makedirs(pack25)
@@ -291,5 +314,56 @@ i = a.index("--image")
 assert a[0] == "ic-lora" and "--gemma" not in a and "--stage-2-ic-lora" in a and a[i + 2:i + 4] == ["-1", "1.0"], a
 assert g("--lora") == l2r and a[a.index("--lora") + 2] == "1.0" and a[a.index("--video-conditioning") + 2] == "1.0", a
 ok("LTX-2.5 layout: Layout-To-Render at 1.0 in both stages (--stage-2-ic-lora), the look one frame before the clip (-1), as its card")
+# ── LTX-2.5 detail (DFR with the Pixel-Spatial-Upscaler IC-LoRA), fps_x2 and the diffusion decoder ──────────────────
+detail_lora = os.path.join(tmp, "psu-x2.safetensors")
+temporal = os.path.join(tmp, "temporal_upscaler_x2_v1_0.safetensors")
+hq25.DETAIL_LORA, hq25.TEMPORAL = detail_lora, temporal
+s, j = call("POST", "/v1/videos/generations", {**B25, "detail": True})
+assert s == 400 and "not on the internal disk" in j["error"]["message"], (s, j)
+open(detail_lora, "wb").write(b"x")
+s, j = call("POST", "/v1/videos/generations", {**B25, "detail": True, "image_b64": png_b64((720, 1280))})
+done = wait(j["id"])
+assert done["status"] == "succeeded" and done["label_burned"] is True and done["stats"]["detail"] is True, done
+a = args()
+assert a[:2] == ["generate", "--dfr"] and g("--detailing-lora") == detail_lora and "--spatial-upscalings" not in a, a
+assert "--temporal-upscalings" not in a and "--image" in a and "--no-audio" in a and "--gemma" not in a, a
+ok("detail: generate --dfr with the detailing IC-LoRA from this Mac (never a Hub download), the first frame kept, the label burned")
+
+s, j = call("POST", "/v1/videos/generations", {**B25, "detail": True, "size": "2176x3840", "seconds": 1})
+done = wait(j["id"])
+assert done["status"] == "succeeded" and done["size"] == "2176x3840", done
+a = args()
+assert g("--spatial-upscalings") == "2" and (g("--width"), g("--height")) == ("2176", "3840"), a
+s, data = call("GET", f"/v1/videos/{j['id']}/content")
+st = frames_of(data)["streams"][0]
+assert (st["width"], st["height"]) == (2176, 3840), st
+ok("detail 4K portrait: --spatial-upscalings 2 at 2176x3840, the label on the 4K frames")
+
+s, j = call("POST", "/v1/videos/generations", {**B25, "fps_x2": True})
+assert s == 400 and "detail" in j["error"]["message"], (s, j)
+s, j = call("POST", "/v1/videos/generations", {**B25, "detail": True, "fps_x2": True})
+assert s == 400 and "temporal upsampler" in j["error"]["message"], (s, j)
+open(temporal, "wb").write(b"x")
+s, j = call("POST", "/v1/videos/generations", {**B25, "detail": True, "fps_x2": True, "fps": 24, "seconds": 1})
+done = wait(j["id"])
+assert done["status"] == "succeeded", done
+a = args()
+assert g("--temporal-upscalings") == "1" and g("--temporal-upsampler-path") == temporal and g("--frame-rate") == "24", a
+s, data = call("GET", f"/v1/videos/{j['id']}/content")
+pr = frames_of(data)
+st = pr["streams"][0]
+assert int(st["nb_read_frames"]) == 47, st     # 24 frames asked → 25 made → one temporal round: 49, trimmed to 2(24-1)+1
+ok("fps_x2: one temporal round with the upsampler from this Mac; twice the frames, written at 48 fps")
+
+s, j = call("POST", "/v1/videos/generations", {**B25, "decoder": "diffusion"})
+assert wait(j["id"])["status"] == "succeeded"
+a = args()
+assert a[:2] == ["generate", "--distilled"] and g("--video-decoder") == "diffusion", a
+for change, word in [({"size": "3840x2176"}, "size"), ({"detail": True, "size": "3840x2176", "seconds": 4}, "seconds"),
+                     ({"detail": "yes"}, "detail"), ({"decoder": "vae"}, "decoder"),
+                     ({"detail": True, "image_b64": png_b64((768, 1344)), "control": {"type": "layout", "video_b64": mp4_b64(360, 640, 30)}}, "control")]:
+    s, j = call("POST", "/v1/videos/generations", {**B25, **change})
+    assert s == 400 and word in j["error"]["message"], (change, s, j)
+ok("decoder diffusion is the pack's own; 4K only with detail and at most 3 s; detail refuses control")
 port = port23
 print("all hq_server tests passed")

@@ -125,6 +125,28 @@ assert g(a, "--model-dir") == os.environ["MUX_WAN_I2V"] and g(a, "--image").ends
 assert "Seko-V1" in g(a, "--lora-high") and (g(a, "--width"), g(a, "--height"), g(a, "--num-frames")) == ("720", "1280", "17"), a
 ok("full schedule (CFG from the model's config, no Lightning); image to video on the I2V weights with I2V Lightning, portrait 720x1280")
 
+# ── speed "distill": lightx2v's newer 4-step distill LoRAs (deploy/must-haves.sh), refused in words when absent ──────
+dist = os.path.join(tmp, "distill")
+wan.DISTILL = dist
+s, j = call("POST", "/v1/videos/generations", {**BASE, "speed": "distill"})
+done = wait(j["id"])
+assert done["status"] == "failed" and "must-haves" in done["error"]["message"], done
+os.makedirs(dist)
+for pair in wan.DISTILL_FILES.values():
+    for f in pair:
+        open(os.path.join(dist, f), "wb").write(b"x")
+s, j = call("POST", "/v1/videos/generations", {**BASE, "speed": "distill"})
+done = wait(j["id"])
+assert done["status"] == "succeeded" and done["stats"]["speed"] == "distill" and done["stats"]["steps"] == 4 and done["label_burned"], done
+a = args()
+assert g(a, "--lora-high").endswith("t2v_A14b_high_noise_lora_rank64_lightx2v_4step_1217.safetensors") and g(a, "--guide-scale") == "1,1", a
+assert g(a, "--lora-low").endswith("t2v_A14b_low_noise_lora_rank64_lightx2v_4step_1217.safetensors") and "Seko" not in " ".join(a), a
+s, j = call("POST", "/v1/videos/generations", {**BASE, "speed": "distill", "seconds": 1, "image_b64": png_b64((832, 480))})
+assert wait(j["id"])["status"] == "succeeded"
+a = args()
+assert g(a, "--lora-high").endswith("i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors"), a
+ok("speed distill: the 1217 (T2V) and 1022 (I2V) pairs, 4 steps without CFG, the label on; refused in words when not on the disk")
+
 # ── LoRAs from mux's library, per expert ─────────────────────────────────────────────────────────────────────────
 lib = os.path.join(tmp, "loras", "wan22")
 for n in ("wan-general-nsfw-high", "wan-general-nsfw-low", "style"):

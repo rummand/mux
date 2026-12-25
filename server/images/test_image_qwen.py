@@ -19,7 +19,8 @@ hold.set()
 
 def pipeline(cls_name):
     class Pipe:
-        def __init__(self, quantize=None, model_path=None, model_config=None):
+        def __init__(self, quantize=None, model_path=None, model_config=None, lora_paths=None, lora_scales=None):
+            self.lora_paths, self.lora_scales = lora_paths, lora_scales
             self.callbacks = types.SimpleNamespace(in_loop=[])
             self.callbacks.register = lambda cb: self.callbacks.in_loop.append(cb)
             self.prompt_cache = {}
@@ -245,6 +246,32 @@ status, out = job("POST", "", {"model": "image-qwen", "prompt": "x"})
 assert status == 503 and "needs 30 GB" in out["error"]["message"], out
 free["gb"] = 64.0
 print("ok jobs: a failure is reported in words; memory below 30 GB is a 503 before a job starts")
+
+# fast: the Lightning v2-RL LoRA baked in, 4 steps, Qwen only, refused in words when the LoRA is not on the disk
+import tempfile
+fast_lora = os.path.join(tempfile.mkdtemp(), "qwen_image_21_lightning_v2_rl_4steps_lora_rank64.safetensors")
+im.QWEN_FAST_LORA = fast_lora
+status, out = gen("image-qwen", {"fast": True})
+assert status == 400 and "not on the internal disk" in out["error"]["message"], out
+open(fast_lora, "wb").write(b"x")
+status, out = gen("image-qwen", {"fast": True, "size": "1024x1024"})
+assert status == 200 and out["fast"] is True and out["steps"] == 4, out
+assert asked[-1][1]["num_inference_steps"] == 4 and im._model.lora_paths == [fast_lora] and im._model.lora_scales == [1.0], im._model.lora_paths
+n_made = len(made)
+status, out = gen("image-qwen")                       # without fast: the pipeline is loaded again without the LoRA
+assert status == 200 and len(made) == n_made + 1 and not im._model.lora_paths and asked[-1][1]["num_inference_steps"] == 40
+status, out = gen("image-qwen", {"fast": True, "steps": 30})
+assert status == 200 and out["steps"] == 8, out          # fast caps steps at 8
+for model, extra, word in (("image", {"fast": True}, "Qwen-Image-2.1"), ("image-qwen", {"fast": "yes"}, "true or false")):
+    status, out = gen(model, extra)
+    assert status == 400 and word in out["error"]["message"], out
+status, out = job("POST", "", {"model": "image-qwen", "prompt": "A bakery at dusk", "fast": True})
+assert status == 202 and out["steps"] == 4 and out["fast"] is True, out
+done = wait(out["id"], ("completed", "failed"))
+assert done["status"] == "completed" and done["fast"] is True and im._model.lora_paths == [fast_lora], done
+status, out = edit("image-edit-qwen", 1, {"fast": "true"})
+assert status == 200 and out["fast"] is True and asked[-1][1]["num_inference_steps"] == 4, out
+print("ok fast: Lightning v2-RL baked in at 4 steps (8 at most), plain and as a job; Qwen only; refused in words without its file")
 
 srv.shutdown()
 print("all image-qwen tests pass")

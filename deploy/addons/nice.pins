@@ -1,0 +1,123 @@
+# deploy/nice-to-haves.sh: the nice-to-have LoRAs, encoders and upscalers (docs/research/2026-12-25-loras-encoders.html,
+# docs/must-haves.md). The format is must.pins'. Download only, unless docs/must-haves.md says otherwise: each model's
+# doc says how a file would be wired. No adult LoRAs here: the Wan and Hunyuan installers carry those.
+# Every revision below was read on 2026-12-25; Civitai lines: REPO = model version id, REV = file id, CHECK = Civitai's
+# SHA-256 of that file.
+
+# ── LTX-2.5 (video-hq-25): Lightricks' IC-LoRAs and LoRA (LTX-2.x Community License; gated: "Agree and Access") ────────
+ltx-2.5-22b+later ltx-2.5-ic-lora-refine-details hf Lightricks/LTX-2.5-22b-IC-LoRA-Refine-Details 92ff73686c0d6c69a7202caad7e22d1aaa309b9d ltx-2.5-22b-ic-lora-refine-details-1.0.safetensors hub
+ltx-2.5-22b+later ltx-2.5-ic-lora-ingredients hf Lightricks/LTX-2.5-22b-IC-LoRA-Ingredients e7ab724d46630b9f8b974c7ed807826ab040f4e6 ltx-2.5-22b-ic-lora-ingredients-0.9.safetensors hub
+ltx-2.5-22b+later ltx-2.5-ic-lora-restore hf Lightricks/LTX-2.5-22b-IC-LoRA-Restore edcc59233ba034620962fd0fd554a37abaf64c23 ltx-2.5-22b-ic-lora-restore-1.0.safetensors hub
+ltx-2.5-22b+later ltx-2.5-ic-lora-sdr-to-hdr hf Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR d634dfb62a077b528a6e68ec5c8fd5d6cee88142 ltx-2.5-22b-ic-lora-sdr-to-hdr-1.0.safetensors hub
+ltx-2.5-22b+later ltx-2.5-ic-lora-sdr-to-hdr hf Lightricks/LTX-2.5-22b-IC-LoRA-SDR-To-HDR d634dfb62a077b528a6e68ec5c8fd5d6cee88142 ltx-2.5-22b-ic-lora-sdr-to-hdr-scene-emb.safetensors hub
+ltx-2.5-22b+later ltx-2.5-lora-slow-motion-control hf Lightricks/LTX-2.5-22b-LoRA-Slow-Motion-Control 68f4fab435f82f6bfdd404f2ea398b773db076d7 ltx-2.5-22b-lora-slow-motion-control-1.0.safetensors hub
+ltx-2.5-22b+later ltx-2.5-ic-lora-deblur hf Lightricks/LTX-2.5-22b-IC-LoRA-Deblur 3cb83280c7559fbfd85a499a888f16728f548090 ltx-2.5-22b-ic-lora-deblur-0.9.safetensors hub
+ltx-2.5-22b+later ltx-2.5-ic-lora-decompression hf Lightricks/LTX-2.5-22b-IC-LoRA-Decompression 34d894589c9ae0e4e62646c8d3e24fe95862a033 ltx-2.5-22b-ic-lora-decompression-0.9.safetensors hub
+ltx-2.5-22b+later ltx-2.5-ic-lora-alpha-gen hf Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen 022929cacae064bc9c16f35e975110d707721499 ltx-2.5-22b-ic-lora-alpha-gen-0.9.safetensors hub
+# Community LTX-2.5 LoRAs (Civitai; licence: Image/RentCivit/Rent, no derivatives; credit AdaptiveVision). LMS is left
+# out: Civitai marks that model nsfw.
+ltx-2.5-22b+later ltx-2.5-civitai-loras civitai 3448611 3348139 mvmt_ltx_25_500.safetensors 8E2799E1272C18BCA341EE3DA8F2496BDE28E00DFEDC624E1E6E691CF5667537
+ltx-2.5-22b+later ltx-2.5-civitai-loras civitai 3451242 3351357 nafasp_ltx_25_500.safetensors 0FF35E80286F845CC5AB9271A8310C3FE0DD8F1E9CECEF7A728EB6A9629A4C20
+# Gemma 4 12B text tower in bf16 (Gemma Terms / LTX-2.x Community), the pack's q8 one unquantised: download only
+ltx-2.5-22b+later ltx-2.5-gemma4-bf16 hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 gemma4-12b-ltx-v1/model.safetensors 9e792735ebfb76fa2c0dc8526aa1a11485a0e340da9dd2f4d90f95af140358bb
+ltx-2.5-22b+later ltx-2.5-gemma4-bf16 hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 gemma4-12b-ltx-v1/tokenizer.json cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f
+ltx-2.5-22b+later ltx-2.5-gemma4-bf16 hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 gemma4-12b-ltx-v1/config.json git:0aad96d714af5620ac898cb9570574485f8259ec
+ltx-2.5-22b+later ltx-2.5-gemma4-bf16 hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 gemma4-12b-ltx-v1/chat_template.jinja git:4741bf6e4132ba23a5537f9d6e74e9a6d613d7cd
+ltx-2.5-22b+later ltx-2.5-gemma4-bf16 hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 gemma4-12b-ltx-v1/generation_config.json git:2528bb46703f6abf6489b1bd15e6a724ab4525d7
+ltx-2.5-22b+later ltx-2.5-gemma4-bf16 hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 gemma4-12b-ltx-v1/processor_config.json git:b889adcd78015bf5a0139438c5fb0b7067529a61
+ltx-2.5-22b+later ltx-2.5-gemma4-bf16 hf mlx-community/ltx-2.5-mlx 891eef810a598b93817afd2b592501a911290e21 gemma4-12b-ltx-v1/tokenizer_config.json git:bc3271eddabd38c982a63cb086d858430150a828
+
+# ── LTX-2.3 (video-hq) ───────────────────────────────────────────────────────────────────────────────────────────────
+# Gemma 3 12B 8-bit in MLX (Gemma Terms of Use): a --gemma choice for deploy/must-haves.sh (--gemma 8bit)
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd model-00001-of-00003.safetensors 20d979d00060ff7f67a5804d23060834dec3fdd89c31fb199bcae7a5a1d73e13
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd model-00002-of-00003.safetensors d57055b0250e7ceffd60b92a25bf45204a7fc4104ec3c57853b1faa7d8bde8a4
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd model-00003-of-00003.safetensors d49948e464cafc1539e8a6dd3292ec7599a7a4f1c1090c74119c9dc29fcda048
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd tokenizer.json 4667f2089529e8e7657cfb6d1c19910ae71ff5f28aa7ab2ff2763330affad795
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd tokenizer.model 1299c11d7cf632ef3b4e11937501358ada021bbdf7c47638d13c0ee982f2e79c
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd config.json git:ef9fdb11edbbbed11a2cd72d81122f584b367bc4
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd generation_config.json git:f60a6730afb98517298b478873c3e7a250442fcc
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd tokenizer_config.json git:c4748060f36c42626828bf029e03a47beebbd65e
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd added_tokens.json git:e17bde03d42feda32d1abfca6d3b598b9a020df7
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd chat_template.json git:719b0cd0d7a373a400b0c119ee0e051f41ea88d9
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd preprocessor_config.json git:b1e00fc184f61b698181821169c6374cd5813e5c
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd processor_config.json git:453c7966d4b5d0b4a317c585989f64c58c2a6bf0
+ltx-2.3-22b+later gemma-3-12b-it-8bit-mlx hf mlx-community/gemma-3-12b-it-8bit e7a87a6f5e32d1ed99112299c1ad5eb819ed2fdd special_tokens_map.json git:1a6193244714d3d78be48666cb02cdbfac62ad86
+# Gemma 3 12B QAT, unquantised bf16 (Lightricks' reference encoder; Gemma Terms of Use): download only (ltx-2-mlx
+# loading an HF bf16 Gemma folder is unverified; --gemma bf16 tries it with the switch back)
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 model-00001-of-00005.safetensors e6fb899db428481aafb45a20130457df6e247e7cb03b7d9f01ee4bc2a9a08138
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 model-00002-of-00005.safetensors d251e7fe9799d529405ddb61705a44cd700bd30a8b66a8d44ae26ddf8365dbc6
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 model-00003-of-00005.safetensors 0684ef801385f0669a0b3e4ab160c50877efdbfa40eb97788595985de2743e78
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 model-00004-of-00005.safetensors b4b964e6526f81ccfa625c900b72ce92d5e0fd2debb75998763038ad06b9c541
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 model-00005-of-00005.safetensors 4ef2de8f93e165b4e02425769fc566000b0674256ef0c3a27b23a0d45eb12088
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 tokenizer.json 7d4046bf0505a327dd5a0abbb427ecd4fc82f99c2ceaa170bc61ecde12809b0c
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 config.json git:3a7def67463fc91e0f6bf89dd44079c09f7b4871
+ltx-2.3-22b+later gemma-3-12b-it-qat-bf16 hf Lightricks/gemma-3-12b-it-qat-q4_0-unquantized d62fe4f1995ade703b49a0f3c0d0f161237ef437 tokenizer_config.json git:72c9f6bc082907666631052305438b5e7db2a8e2
+# Lightricks' LTX-2.3 IC-LoRAs (LTX-2 Community License; gated "auto": accepted on a click)
+ltx-2.3-22b+later ltx-2.3-ic-lora-pixel-spatial-upscaler hf Lightricks/LTX-2.3-22b-IC-LoRA-Pixel-Spatial-Upscaler 9c721bfe067bd45aa9e759dc213e6b9a15850dd0 ltx-2.3-22b-ic-lora-pixel-spatial-upscaler-x2-0.9.safetensors hub
+ltx-2.3-22b+later ltx-2.3-ic-lora-pixel-spatial-upscaler hf Lightricks/LTX-2.3-22b-IC-LoRA-Pixel-Spatial-Upscaler 9c721bfe067bd45aa9e759dc213e6b9a15850dd0 ltx-2.3-22b-ic-lora-pixel-spatial-upscaler-x4-0.9.safetensors hub
+ltx-2.3-22b+later ltx-2.3-ic-lora-in-outpainting hf Lightricks/LTX-2.3-22b-IC-LoRA-In-Outpainting 2518b28f758b5fd9d21089400ea983187156e490 ltx-2.3-22b-ic-lora-in-outpainting-0.9.safetensors hub
+ltx-2.3-22b+later ltx-2.3-ic-lora-relight hf Lightricks/LTX-2.3-22b-IC-LoRA-Relight d56de998c42c5de392cd2cdc63b4ff1235da97e4 ltx-2.3-22b-ic-lora-relight-1.0.safetensors hub
+ltx-2.3-22b+later ltx-2.3-ic-lora-hdr hf Lightricks/LTX-2.3-22b-IC-LoRA-HDR 614046468062bc2543c5c1ef9d2794710ee26869 ltx-2.3-22b-ic-lora-hdr-0.9.safetensors hub
+ltx-2.3-22b+later ltx-2.3-ic-lora-hdr hf Lightricks/LTX-2.3-22b-IC-LoRA-HDR 614046468062bc2543c5c1ef9d2794710ee26869 ltx-2.3-22b-ic-lora-hdr-scene-emb.safetensors hub
+ltx-2.3-22b+later ltx-2.3-ic-lora-motion-track-control hf Lightricks/LTX-2.3-22b-IC-LoRA-Motion-Track-Control 022bf183b6da565fd2e2800e135ba0b46db57d32 ltx-2.3-22b-ic-lora-motion-track-control-ref0.5.safetensors e279807ee3aa3db1ce60188d665ff83342860367dcd6bac19f8bd5a99a9e1dca
+# Community: LTX 2.3 Crisp Enhance (Civitai, vrgamedevgirl; Image/RentCivit/Rent, no derivatives)
+ltx-2.3-22b+later ltx-2.3-civitai-loras civitai 2849716 2735885 LTX2.3_Crisp_Enhance.safetensors 020529377CE07B1235D8050505DD38ADC3BC9DC49A191F318A7CCF3921354053
+
+# ── Wan 2.2 A14B (video-wan): Apache-2.0 LoRAs. Seko Lightning is video-wan.sh's own (speed lightning). ────────────────
+wan2.2-a14b+later wan2.2-slowmo-fix hf rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix 9158a6afd84b90c0c01197ab242a4d93ae8862ff wan2.2_i2v_lightx2v_motion_fix_high.safetensors 08779d70f0076330e54433503d4e7ab6a791aaed55b2ab7e09cdcb3b9387efe7
+wan2.2-a14b+later wan2.2-slowmo-fix hf rzgar/Wan2.2_I2V_LightX2V_Slow-Mo_Fix 9158a6afd84b90c0c01197ab242a4d93ae8862ff wan2.2_i2v_lightx2v_motion_fix_low.safetensors 4e8939db5edc9389bab0001838fa09affe9ec51dd3c49d21a197edb6e0a82211
+wan2.2-a14b+later wan2.2-fun-reward-loras hf alibaba-pai/Wan2.2-Fun-Reward-LoRAs 98ccd8617f3101dc7ca388510dd7e65f5f42d91c Wan2.2-Fun-A14B-InP-high-noise-MPS.safetensors e9f9697628913df51e1a6c0cd85ac4acd1ce6ac30525d2a385245fdd3d9cb3e2
+wan2.2-a14b+later wan2.2-fun-reward-loras hf alibaba-pai/Wan2.2-Fun-Reward-LoRAs 98ccd8617f3101dc7ca388510dd7e65f5f42d91c Wan2.2-Fun-A14B-InP-low-noise-MPS.safetensors 0e6ac56c89068386b002b18ab4542207e2c0c431f3c4ac367ae64fece85dd680
+wan2.2-a14b+later wan2.2-fun-reward-loras hf alibaba-pai/Wan2.2-Fun-Reward-LoRAs 98ccd8617f3101dc7ca388510dd7e65f5f42d91c LICENSE.txt git:b09cd7856d58590578ee1a4f3ad45d1310a97f87
+wan2.2-a14b+later wan2.2-orbit-lora hf ostris/wan22_i2v_14b_orbit_shot_lora 7b637fe0079bbf4ac0f977ff2c58971b8835b9c7 wan22_14b_i2v_orbit_high_noise.safetensors 29577153141ca7f6405e34259d52bd32c673be7fd647dd607ba57db11c73cf14
+wan2.2-a14b+later wan2.2-orbit-lora hf ostris/wan22_i2v_14b_orbit_shot_lora 7b637fe0079bbf4ac0f977ff2c58971b8835b9c7 wan22_14b_i2v_orbit_low_noise.safetensors 6eed20e70161f97d209fca83fd5f1a37119885590a25db1ce3231b122c6ecf95
+
+# ── HunyuanVideo 1.5 (video-hunyuan; Tencent Hunyuan Community License, which excludes the EU: allowed by the owner's
+#    rule) ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+hunyuanvideo-1.5+later hunyuanvideo-1.5-lightx2v-t2v-lora hf Comfy-Org/Hunyuan-Video-1.5 1405a2b738c29b890cf6d03fc038d8d3e92eeed7 split_files/loras/hunyuanvideo1.5_t2v_480p_lightx2v_4step_lora_rank_32_bf16.safetensors 8fef6f9b9f2f6aa5259166e78b10a022485391dababc6a8c68585fddd31d5d62
+hunyuanvideo-1.5+later hunyuanvideo-1.5-sr-720p hf tencent/HunyuanVideo-1.5 9b49404b3f5df2a8f0b31df27a0c7ab872e7b038 transformer/720p_sr_distilled/diffusion_pytorch_model.safetensors 8fcab24a2404731a5e42d5f4adf7731a69771a3b2fc7786f90233f599947794a
+hunyuanvideo-1.5+later hunyuanvideo-1.5-sr-720p hf tencent/HunyuanVideo-1.5 9b49404b3f5df2a8f0b31df27a0c7ab872e7b038 transformer/720p_sr_distilled/config.json git:3a3958baec4f765715fbf5a147e53b11f266b80e
+hunyuanvideo-1.5+later hunyuanvideo-1.5-sr-720p hf tencent/HunyuanVideo-1.5 9b49404b3f5df2a8f0b31df27a0c7ab872e7b038 upsampler/720p_sr_distilled/diffusion_pytorch_model.safetensors 9f04d9306f4f2159bd6351f069c0d0e7e0b8c1dc047eb7fd3954f0d357f85203
+hunyuanvideo-1.5+later hunyuanvideo-1.5-sr-720p hf tencent/HunyuanVideo-1.5 9b49404b3f5df2a8f0b31df27a0c7ab872e7b038 upsampler/720p_sr_distilled/config.json git:09e8cfb803712fa3ad41c5afa460ae93289b3ff3
+
+# ── MiniMax H3 (MiniMax H3 Community License unless said) ────────────────────────────────────────────────────────────
+minimax-h3-base-ref2va+later minimax-h3-turbo-fusion hf lightx2v/Minimax-H3-Turbo-Fusion 660ce29d8082a504bc14bf6b7299e60441c05633 minimax_h3_ref2v_turbo_fusion_4step_v1.0_lite_r32.safetensors a6000c4dcf11fd691fcb139f3b7b85bec6c972579829140413ed8c7fd850bfad
+minimax-h3-base-ref2va+later minimax-h3-turbo-fusion hf lightx2v/Minimax-H3-Turbo-Fusion 660ce29d8082a504bc14bf6b7299e60441c05633 LICENSE git:c389b45855337ccec8ddeb389f4fe902abcd0b19
+minimax-h3-base-ref2va+later minimax-h3-turbo-fusion hf lightx2v/Minimax-H3-Turbo-Fusion 660ce29d8082a504bc14bf6b7299e60441c05633 NOTICE git:65d507740b0ae63baacdcc501b35ee1ffa5d1226
+# X2 Detail decoder (community; its LICENSE/NOTICE files are fetched beside it): for video-singularity
+minimax-h3-singularity-v2+later minimax-h3-x2-detail-vae hf speach1sdef178/MiniMax-H3-X2-Detail-VAE d2df321faadc4e4decbba069b3ff8ba0146dfc61 MiniMax-H3-X2-Detail-v1.safetensors 2296840f4acedcaa976688e7d7b97f7bf570b136e400385d3f46224011897aac
+minimax-h3-singularity-v2+later minimax-h3-x2-detail-vae hf speach1sdef178/MiniMax-H3-X2-Detail-VAE d2df321faadc4e4decbba069b3ff8ba0146dfc61 LICENSE git:67a24327e9fb64ada3a90cddb5a8c41802ceaaf3
+minimax-h3-singularity-v2+later minimax-h3-x2-detail-vae hf speach1sdef178/MiniMax-H3-X2-Detail-VAE d2df321faadc4e4decbba069b3ff8ba0146dfc61 NOTICE git:5c70db37a2f755f82f75dd9528b5433d6bb01087
+# H3 prompt rewriter, Qwen3.5-9B (lightx2v; the card states no licence, the repo has a LICENSE file, fetched with it):
+# download only, it needs an MLX conversion (mlx-lm) before mux's LLM side can run it
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00001-of-00004.safetensors b5babb3df60772b5da4a81dcd5679caebd698a1e14fd87ef1f08b8f45a52b936
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00002-of-00004.safetensors 1fe9111e80f8115baec1228e59e4687725ba581fd98f3ba9373eaf885bea8e52
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00003-of-00004.safetensors 78ad51ee78488d4f505d13844a3d979315072d5e7dba4d51ab724bf38406148a
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00004-of-00004.safetensors a3884f7f84535bb0f1a7c3907d2799f7def14b1d0763ab6c9999fedd43d20afe
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-mtp.safetensors c41ed69b9d21f0772737d4fb74bf48283a473ec34fb5df07afb487f35d67c28f
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 tokenizer.json 06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 LICENSE git:f938136e3adacfd92be087f6e113b5d6d97f678f
+minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 config.json git:b973859005309b21a9da16859cd5b31a0ab80189
+
+# ── Images ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+# FLUX.2 klein 4B (image, image-edit): try-on and consistency-edit LoRAs (xocialize, Apache-2.0); Real Skin (Civitai,
+# Felldude; Image/RentCivit, no derivatives)
+flux2-klein-4b-q4+later flux2-klein-tryon-lora hf xocialize/tryon-FLUX.2-klein-4B-lora 5e590220c687190a3d8dc66d173570f9de097984 tryon-klein-4b.safetensors e251c836b4792910cb322317f58a91063f73bef7255031912886af840dc7dd43
+flux2-klein-4b-q4+later flux2-klein-consistence-lora hf xocialize/consistence-edit-FLUX.2-klein-4B-lora f043b846a356529a6b0c269945f0888522064490 f2k_4B_consist_20260314.safetensors bed1e7e8747bc4572a20a7fcef436e82cfbfa5430d0162eda713b55d7a3c7ce4
+flux2-klein-4b-q4+later flux2-klein-consistence-lora hf xocialize/consistence-edit-FLUX.2-klein-4B-lora f043b846a356529a6b0c269945f0888522064490 LICENSE git:d645695673349e3947e8e5ae42332d0ac3164cd7
+flux2-klein-4b-q4+later flux2-klein-consistence-lora hf xocialize/consistence-edit-FLUX.2-klein-4B-lora f043b846a356529a6b0c269945f0888522064490 NOTICE git:6f22493e85f2917c716b0ce913a4f84a5baacf54
+flux2-klein-4b-q4+later flux2-klein-civitai-loras civitai 2856208 2742312 RealSkin.safetensors CE36E9CCA34F53C32B4E773FE67107FECAE90ED216BB0CFDDDF0CECA7488D0FB
+# FLUX 3 Image Klein (image-edit-hq): SimpleTuner's photo-aesthetics LoRA, checkpoint 38000 (FLUX Kommunity terms)
+flux3-image-klein-q8+later flux3-klein-photo-aesthetics-lora hf SimpleTuner/flux-3-klein-image-photo-aesthetics-distilled-assisted-1024 67e2fa817b878b45a3556b76bce2b5c1b6e1b997 checkpoint-38000/pytorch_lora_weights.safetensors 5841cd2a04c0866c3378618e087664bac8c93356d46066def394f71e13288276
+# Qwen-Image 2.1 (image-qwen): Lenovo UltraReal (Civitai, Danrisi; Rent/Sell, credit required, no derivatives)
+qwen-image-2.1-q8+later qwen-image-2.1-civitai-loras civitai 3349565 3236680 lenovo_qwen21.safetensors 7F1E95C3EC1E9C7CEA197F7B6F80F601AF8E6B479F6EAD78AB16DF542F447C0E
+# Chroma1-HD (image-adult): Lenovo UltraReal for Chroma, a realism LoRA, not an adult one (Civitai, Danrisi; Rent/Sell,
+# credit required, no derivatives)
+chroma1-hd+later chroma-civitai-loras civitai 2299345 2190290 lenovo_chroma.safetensors DF934B1A366206DAA3B5DCFEF7C84EFD9E75CA19D00867D7FE24FA2BB233FDC9
+
+# ── Video upscaling: FlashVSR v1.1 in MLX bf16 (Apache-2.0), beside Kandinsky VSR 2 (video-upscale): download only ───
+kandinsky-vsr-2+later flashvsr-v1.1-bf16 hf mlx-community/FlashVSR-v1.1-bf16 1466bf43ff8010ba4184d21084f121d1671854dc dit_bf16.safetensors 141f48131e72eac0cf0709cc50e7862e16be239058735d14196667760f41fb01
+kandinsky-vsr-2+later flashvsr-v1.1-bf16 hf mlx-community/FlashVSR-v1.1-bf16 1466bf43ff8010ba4184d21084f121d1671854dc lq_proj_bf16.safetensors 6bec96434c240efa808c83f639948a42b31b2877d96667491846d9ba5cfd2b41
+kandinsky-vsr-2+later flashvsr-v1.1-bf16 hf mlx-community/FlashVSR-v1.1-bf16 1466bf43ff8010ba4184d21084f121d1671854dc prompt_bf16.safetensors 7c4f9b13ccc593c6fb4e779720cdf5351c64670f2e5793fa8c887a16c4a1d573
+kandinsky-vsr-2+later flashvsr-v1.1-bf16 hf mlx-community/FlashVSR-v1.1-bf16 1466bf43ff8010ba4184d21084f121d1671854dc tcdecoder_bf16.safetensors 9f0d8096bf8c0f0ecd95ae17f12c62114aac10ef03b498ea3be5839903890d0b
+kandinsky-vsr-2+later flashvsr-v1.1-bf16 hf mlx-community/FlashVSR-v1.1-bf16 1466bf43ff8010ba4184d21084f121d1671854dc config.json git:55bf119165431bbd257f77d294808e00ee1c60cd

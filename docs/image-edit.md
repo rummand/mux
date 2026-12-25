@@ -211,3 +211,18 @@ cd ~/_code/mux/mux && git pull --ff-only          # once image-edit-real is merg
 
 Earlier, unused: `server/images/flux3_server.py` and `deploy/flux3.sh` (docs/FLUX3-MAC.md) planned FLUX 3 as its own
 server on :8314, which is now the measure server's port; never installed. `image-edit-hq` replaces that plan.
+
+## LoRAs on the drive for later (nice-to-haves, 2026-12-25)
+
+For FLUX.2 klein 4B (`flux2-klein-4b-q4+later`):
+
+- xocialize's try-on LoRA (Apache-2.0). Use it with consent; it is not a likeness LoRA.
+- xocialize's consistency-edit LoRA (Apache-2.0).
+- Civitai's Real Skin by Felldude (Image/RentCivit, no derivatives).
+
+For FLUX 3 Image Klein (`flux3-image-klein-q8+later`):
+
+- SimpleTuner's photo-aesthetics LoRA, checkpoint 38000 (FLUX Kommunity terms).
+
+To wire one, add it to the LoRA library (`docs/loras.md`; families flux2 and flux3) from its folder. Pins and SHA-256s
+are in `deploy/addons/nice.pins`.

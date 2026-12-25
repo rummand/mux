@@ -83,6 +83,11 @@ QWEN_MODEL = os.environ.get("MUX_IMAGE_QWEN_MODEL", "").strip()
 QWEN_BASE_MODEL = os.environ.get("MUX_IMAGE_QWEN_BASE_MODEL", "qwen-image-2.1")
 QWEN_MODEL_PATH = os.path.expanduser(os.environ.get("MUX_IMAGE_QWEN_MODEL_PATH", "")) or None
 QWEN_STEPS = int(os.environ.get("MUX_IMAGE_QWEN_STEPS", "40"))
+# Fast mode (deploy/must-haves.sh, docs/qwen-image.md): lightx2v's Qwen-Image-2.1 Lightning v2-RL 4-step LoRA (Qwen
+# Research License), baked in by mflux at load like any LoRA, asked with `fast: true`; 4 steps unless steps says otherwise
+QWEN_FAST_LORA = os.path.expanduser(os.environ.get(
+    "MUX_IMAGE_QWEN_FAST_LORA", "~/.mux/models/qwen-image-2.1-lightning-v2-rl/qwen_image_21_lightning_v2_rl_4steps_lora_rank64.safetensors"))
+QWEN_FAST_STEPS = int(os.environ.get("MUX_IMAGE_QWEN_FAST_STEPS", "4"))
 QWEN_NAMES = {"image-qwen", "image-edit-qwen", "qwen-image-2.1"} | ({QWEN_MODEL} if QWEN_MODEL else set())
 # Free memory Qwen-Image-2.1 needs before it loads (its measured peak plus a margin, docs/qwen-image.md).
 QWEN_MIN_FREE_GB = float(os.environ.get("MUX_IMAGE_QWEN_MIN_FREE_GB", "30"))
@@ -237,8 +242,8 @@ def model(kind="txt2img", name=None, loras=()):
     name = name or MODEL
     if family(SPECS[name]["base"]) == "qwen21":
         kind = "edit"   # its edit pipeline is also its text to image: one pipeline for both routes
-        if loras:
-            raise ValueError("loras: Qwen-Image-2.1 takes no LoRAs on mux yet")
+        if loras and any(p != QWEN_FAST_LORA for p, _ in loras):
+            raise ValueError("loras: Qwen-Image-2.1 takes no LoRAs on mux yet (only its own fast mode)")
     if _model is not None and (_model_kind, _model_name, _model_loras) != (kind, name, tuple(loras)):
         _model = None
         gc.collect()
@@ -358,6 +363,24 @@ def _after_request():
     return empty_cache()
 
 
+def read_fast(b, name):
+    """`fast: true` → (the Lightning LoRA as this request's LoRAs, its steps). Qwen-Image-2.1 only; ValueError in words."""
+    fast = b.get("fast")
+    if isinstance(fast, str):   # a multipart edit's form field
+        fast = {"true": True, "false": False, "": None}.get(fast.strip().lower(), fast)
+    if fast is None or fast is False:
+        return (), None
+    if fast is not True:
+        raise ValueError("fast must be true or false")
+    if not QWEN_MODEL or name != QWEN_MODEL:
+        raise ValueError("fast is Qwen-Image-2.1's (image-qwen, image-edit-qwen): the other image models are fast already")
+    if not os.path.isfile(QWEN_FAST_LORA):
+        raise ValueError(f"fast: its Lightning LoRA ({os.path.basename(QWEN_FAST_LORA)}) is not on the internal disk: run deploy/must-haves.sh, "
+                         "or try again in a few minutes if cold storage is bringing it in")
+    steps = QWEN_FAST_STEPS if b.get("steps") is None else max(1, min(8, int(b.get("steps"))))
+    return ((QWEN_FAST_LORA, 1.0),), steps
+
+
 def generate(prompt, size, n, seed, steps, images=None, name=None, loras=()):
     global _last_used, _busy_since
     with _gpu:
@@ -380,7 +403,7 @@ def _forget_old_jobs():
             del _jobs[jid]
 
 
-def _run_job(job, prompt, size, seed, steps, paths, name):
+def _run_job(job, prompt, size, seed, steps, paths, name, loras=()):
     """A job's thread: waits its turn on the GPU lock, makes the picture, records the outcome; never raises."""
     global _progress
     try:
@@ -389,7 +412,7 @@ def _run_job(job, prompt, size, seed, steps, paths, name):
         with _jobs_lock:
             job.update(status="in_progress", started_at=time.time())
         _progress = job
-        job["data"] = generate(prompt, size, 1, seed, steps, paths or None, name)
+        job["data"] = generate(prompt, size, 1, seed, steps, paths or None, name, loras)
         job.update(status="completed", progress=1.0, step=job["steps"])
     except JobCancelled:
         job.update(status="cancelled")
@@ -424,7 +447,8 @@ def job_view(job):
     end = job.get("ended_at") or time.time()
     return {"id": job["id"], "object": "image.job", "model": job["model"], "status": job["status"], "phase": job_phase(job), "progress": job["progress"],
             "step": job["step"], "steps": job["steps"], "created_at": int(job["created_at"]),
-            "seconds": round(end - (job.get("started_at") or end), 1), **({"error": job["error"]} if job.get("error") else {})}
+            "seconds": round(end - (job.get("started_at") or end), 1), **({"error": job["error"]} if job.get("error") else {}),
+            **({"fast": True} if job.get("fast") else {})}
 
 
 def form(body, content_type):
@@ -536,8 +560,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": {"message": str(e)[:300], "type": "lora_invalid"}})
             if loras and family(SPECS[name]["base"]) == "qwen21":
                 return self._send(400, {"error": {"message": f"{name} takes no LoRAs on mux", "type": "lora_family_mismatch"}})
+            try:
+                fast, fast_steps = read_fast(b, name)
+            except ValueError as e:
+                return self._error(400, str(e)[:300])
+            if fast:
+                loras, steps = fast, fast_steps
             data = generate(prompt, b.get("size"), n, seed, steps, images, name, loras)
-            self._send(200, {"created": int(time.time()), "model": name, "data": data, **({"loras_applied": applied} if applied else {})})
+            self._send(200, {"created": int(time.time()), "model": name, "data": data, **({"loras_applied": applied} if applied else {}),
+                             **({"fast": True, "steps": steps} if fast else {})})
         except Exception as e:  # noqa: BLE001 – the caller gets the reason, mux falls through to the next model
             self._error(500, str(e)[:300])
         finally:
@@ -588,12 +619,20 @@ class Handler(BaseHTTPRequestHandler):
                     os.unlink(p)
                 return self._error(400, f"an image could not be read: {str(e)[:100]}")
             steps = max(1, min(50, int(b.get("steps") or SPECS[name]["steps"])))
+            try:
+                fast, fast_steps = read_fast(b, name)
+            except ValueError as e:
+                for p in paths:
+                    os.unlink(p)
+                return self._error(400, str(e)[:300])
+            if fast:
+                steps = fast_steps
             seed = int(b["seed"]) if str(b.get("seed", "")).strip().lstrip("-").isdigit() else None
-            job = {"id": f"imgjob_{os.urandom(10).hex()}", "status": "queued", "progress": 0.0, "step": 0, "steps": steps,
+            job = {"fast": bool(fast), "id": f"imgjob_{os.urandom(10).hex()}", "status": "queued", "progress": 0.0, "step": 0, "steps": steps,
                    "model": name, "created_at": time.time(), "started_at": None, "ended_at": None, "error": None, "data": None}
             _jobs[job["id"]] = job
         view = job_view(job)  # as queued: the thread may start before the answer goes out
-        threading.Thread(target=_run_job, args=(job, prompt, b.get("size"), seed, steps, paths, name), daemon=True).start()
+        threading.Thread(target=_run_job, args=(job, prompt, b.get("size"), seed, steps, paths, name, fast), daemon=True).start()
         return self._send(202, view)
 
     def log_message(self, *_):

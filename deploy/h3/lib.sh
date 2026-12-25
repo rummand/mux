@@ -100,9 +100,16 @@ h3_sha_check() {
 }
 
 # h3_folders MODEL PATH…: tell cold storage which folders hold MODEL (it moves them whole, shared ones only when no
-# model that needs them is wanted)
+# model that needs them is wanted). The add-on folders deploy/must-haves.sh and nice-to-haves.sh registered for MODEL
+# ($MUX_HOME/folders-extra/MODEL, one path a line) are kept in the list, so a model's own deploy does not drop them.
 h3_folders() {
   model=$1; shift
+  if [ -f "$MUX_HOME/folders-extra/$model" ]; then
+    while IFS= read -r x; do
+      case "$x" in ''|'#'*) continue ;; esac
+      case " $* " in *" $x "*) ;; *) set -- "$@" "$x" ;; esac
+    done < "$MUX_HOME/folders-extra/$model"
+  fi
   paths=""; for p in "$@"; do paths="$paths${paths:+,}\"$p\""; done
   api PUT /storage/folders "{\"model\":\"$model\",\"paths\":[$paths]}" >/dev/null && echo "  cold storage: $model is $(for p in "$@"; do printf '%s ' "$(basename "$p")"; done)"
 }

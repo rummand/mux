@@ -43,6 +43,8 @@ api PATCH /settings "{\"coldStorageAuto\":$AUTO,\"coldStorageDir\":\"$DRIVE/mux-
 echo "→ the model servers' folders"
 while read -r model folders; do
   [ -n "$model" ] || continue
+  # the add-ons deploy/must-haves.sh and nice-to-haves.sh registered for this model stay in its list
+  [ -f "$MUX_HOME/folders-extra/$model" ] && folders="$folders $(grep -v '^#' "$MUX_HOME/folders-extra/$model" | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
   paths=""; for f in $folders; do [ -e "$M/$f" ] || [ -e "$DRIVE/mux-cold/$f" ] || { echo "  $model: $f is on neither disk, left out"; continue; }; paths="$paths${paths:+,}\"$M/$f\""; done
   [ -n "$paths" ] || continue
   api PUT /storage/folders "{\"model\":\"$model\",\"paths\":[$paths]}" >/dev/null && echo "  $model: $folders"

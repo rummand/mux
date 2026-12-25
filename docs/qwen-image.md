@@ -144,3 +144,22 @@ have cut thread down to the two Qwen routes (fixed 2026-12-18 before it was ever
 
 `tools/image_measure.py` takes a free port from the OS for each run: its first version used :8322, which is
 `com.mux.minicpm-o`'s realtime server, whose `/health` answered "ok" and which dropped the image request.
+
+## Fast mode: Lightning v2-RL, 4 steps (must-haves, 2026-12-25)
+
+`fast: true` on `/v1/images/generations`, `/v1/images/edits` or `/v1/images/jobs` bakes lightx2v's Qwen-Image 2.1
+Lightning v2-RL 4-step LoRA into the pipeline and runs 4 steps. With `steps` you can ask 1–8.
+
+- The LoRA is `qwen_image_21_lightning_v2_rl_4steps_lora_rank64.safetensors` from
+  lightx2v/Qwen-Image-2.1-Lightning-v2-RL @682b2529 (0.69 GB, SHA-256 02363ec9…). Licence: Qwen Research License.
+- `./deploy/must-haves.sh` puts it in `~/.mux/models/qwen-image-2.1-lightning-v2-rl`, registered under
+  `qwen-image-2.1-q8`. `MUX_IMAGE_QWEN_FAST_LORA` overrides the path.
+- mflux 0.24's `QwenImage21Edit` takes `lora_paths` and `lora_scales`. A switch between fast and full loads the
+  pipeline again.
+- It is the only LoRA Qwen takes; `loras` is still refused. Without the file, `fast` is refused in words.
+- The research expects about 10x (357–487 s an image → under Railway's 5 minutes).
+- **Unverified:** whether mflux applies this LoRA's keys to the pre-quantised 8-bit weights, and how it looks. Both are
+  seen on the Mac's first request.
+
+Civitai's Lenovo UltraReal for Qwen 2.1 (Danrisi; Rent/Sell, credit required, no derivatives) is on the drive for
+later, kept as `qwen-image-2.1-q8+later`.

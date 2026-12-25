@@ -92,3 +92,15 @@ Found on the way (fixed in the deploy and server):
 
 Through Railway with Thread's key, 2026-12-22: 2 s at 640×352 from the same reference, **103 s** queued to done,
 video + soundtrack, `label_burned: true`.
+
+## X2 Detail decoder: downloaded for later (nice-to-haves, 2026-12-25)
+
+`./deploy/nice-to-haves.sh` puts `speach1sdef178/MiniMax-H3-X2-Detail-VAE` @d2df321f on the drive as
+`minimax-h3-x2-detail-vae`:
+
+- `MiniMax-H3-X2-Detail-v1.safetensors`, SHA-256 2296840f…
+- its LICENSE and NOTICE; the card says "other", so read them before serving
+- kept as `minimax-h3-singularity-v2+later`
+
+Shuttrr lists a 2x detail decoder as optional, which could take video-singularity to 1280x704. Wiring it means pointing
+Shuttrr's decoder option at this file, then a test clip. Not done.

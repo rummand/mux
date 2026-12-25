@@ -129,3 +129,12 @@ when `ready` is true.
   14 % → 90 % with an ETA that counted down accurately (38 s → 5 s), then `ready: true`, `storage.state: internal`.
 - Through Railway with Still's key, `GET /v1/models/video-singularity/status` gave the Mac's own state (54 GB
   internal, unloaded, idle, ready).
+
+## Add-on folders (folders-extra)
+
+`h3_folders MODEL PATHS` replaces the model's folder list. So that a model's own deploy (for example `video-wan.sh`)
+does not drop the add-ons `deploy/must-haves.sh` registered for it, the add-on folders are also listed in
+`~/.mux/folders-extra/<model>`, one path a line. `h3_folders` and `deploy/cold-storage.sh` merge that list in.
+
+Files downloaded only for later are registered as `<model>+later`. They stay on the drive and do not come in with
+`<model>` (`docs/must-haves.md`).

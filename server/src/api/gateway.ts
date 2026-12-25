@@ -10,7 +10,7 @@ import { features } from "../router/select.js";
 import { runSystemOne } from "../router/systemone.js";
 import { runSearch } from "../router/web.js";
 import { runRead } from "../router/reader.js";
-import { cancelVideo, createUpscale, createVideo, videoContent, videoStatus } from "../router/video.js";
+import { cancelVideo, createInterpolate, createUpscale, createVideo, videoContent, videoStatus } from "../router/video.js";
 import { cancelImageJob, createImageJob, IMAGE_JOB_BODY_LIMIT, imageJobContent, imageJobStatus } from "../router/image-jobs.js";
 import { cancelReconstruction, createReconstruction, measureName, reconstructionStatus } from "../router/measure.js";
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
@@ -274,6 +274,27 @@ async function videoUpscale(req: FastifyRequest, reply: FastifyReply) {
   }
 }
 
+/** POST /v1/videos/interpolate: a clip at a higher frame rate (route video-interpolate, RIFE 4.25 on the Mac); 202 with
+ * mux's id, then the same GET /v1/videos/{id}, /content and /cancel as every video. Clips are never logged. */
+async function videoInterpolate(req: FastifyRequest, reply: FastifyReply) {
+  const ctx = begin(req, reply, "openai.videos.interpolate", "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await createInterpolate(ctx, (req.body ?? {}) as Record<string, unknown>, ac.signal);
+    finish(ctx, 202);
+    reply.headers(muxHeaders(ctx));
+    return reply.code(202).send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
 /** Status, content and cancel of a video job: the caller's key, and only its own jobs. Polls are not metered. */
 async function videoJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "content" | "cancel") {
   const who = authenticate(bearer(req));
@@ -490,6 +511,7 @@ export function registerGateway(app: FastifyInstance) {
   // Video: async jobs; a depth pass comes as base64 in the JSON, so the body may be up to 200 MB
   app.post("/v1/videos/generations", { bodyLimit: 200 * 1024 * 1024 }, videoCreate);
   app.post("/v1/videos/upscale", { bodyLimit: 200 * 1024 * 1024 }, videoUpscale);
+  app.post("/v1/videos/interpolate", { bodyLimit: 200 * 1024 * 1024 }, videoInterpolate);
   app.get("/v1/videos/:id", (req, reply) => videoJob(req, reply, "status"));
   app.get("/v1/videos/:id/content", (req, reply) => videoJob(req, reply, "content"));
   app.post("/v1/videos/:id/cancel", (req, reply) => videoJob(req, reply, "cancel"));
