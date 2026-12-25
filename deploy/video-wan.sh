@@ -7,14 +7,15 @@
 # label is burned into every frame (it cannot be turned off). Opt-in: a tenant needs "+video-wan"; adult LoRAs also need
 # "+adult-loras". No fallback route.
 #   ./deploy/video-wan.sh              mlx-video (pinned) in ~/.mux/video-wan-venv; the official T2V and I2V weights
-#                                      (pinned, 126 GB each, SHA-256 checked) onto the cold-storage drive, converted there
-#                                      to bf16 and then to int8 on the internal disk (~31 GB each, the text encoder and VAE
-#                                      shared), the Lightning 4-step LoRAs (4.9 GB), the agent, model, route, cold-storage
-#                                      folders, the adult LoRAs from Hugging Face (Civitai's with a key), a 2 s test clip of
-#                                      each mode, then the model goes out to the drive until it is asked for
+#                                      (pinned, 126 GB each, SHA-256 checked) downloaded to the external drive (h3_fetch)
+#                                      and converted there to bf16 and then int8 into the drive's cold folders (~31 GB each,
+#                                      the text encoder and VAE shared): the internal disk gets nothing until first use;
+#                                      the Lightning 4-step LoRAs (4.9 GB, also to the drive), the agent, model, route,
+#                                      cold-storage folders, the adult LoRAs from Hugging Face (Civitai's with a key), then
+#                                      the model is brought in for a 2 s test clip of each mode (cold storage sends it out
+#                                      again after an idle hour)
 #   --t2v-only      text to video only (skip the I2V download and conversion)
 #   --no-test       no test clips (nothing loaded)
-#   --keep-in       leave the model on the internal disk after the test
 #   --keep-source   keep the official weights and the bf16 conversion on the drive (252 + 114 GB)
 #   --no-adult      do not fetch the adult LoRAs
 #   --railway       also on Railway's mux: route video-wan → mac-studio/wan2.2-a14b for H3_TENANTS (default thread), and
@@ -44,10 +45,10 @@ TOK_REV=66cb9e7e85526fe440a945569e42c72fb6cbc0ad
 T2V="$M/wan2.2-t2v-a14b-mlx-q8"
 I2V="$M/wan2.2-i2v-a14b-mlx-q8"
 LIGHT="$M/wan2.2-lightning"
-T2V_ON=1 I2V_ON=1 TEST=1 KEEP_IN= KEEP_SRC= ADULT=1 RAILWAY=
+T2V_ON=1 I2V_ON=1 TEST=1 KEEP_SRC= ADULT=1 RAILWAY=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --t2v-only) I2V_ON= ;; --no-test) TEST= ;; --keep-in) KEEP_IN=1 ;; --keep-source) KEEP_SRC=1 ;; --no-adult) ADULT= ;;
+    --t2v-only) I2V_ON= ;; --no-test) TEST= ;; --keep-source) KEEP_SRC=1 ;; --no-adult) ADULT= ;;
     --railway) RAILWAY=1 ;; *) echo "unknown flag $1"; exit 2 ;;
   esac
   shift
@@ -75,65 +76,69 @@ hf download "$TOK_REPO" --revision "$TOK_REV" --include "tokenizer*" --include "
 HUB="${HF_HOME:-$HOME/.cache/huggingface}/hub/models--google--umt5-xxl"
 mkdir -p "$HUB/refs" && printf '%s' "$TOK_REV" > "$HUB/refs/main"   # "main" offline is the pinned revision
 
-# fetch_convert REPO REV OUT NAME: the official weights onto the drive (SHA-256 checked against the Hub's LFS records at
-# that revision), mlx-video's converter to bf16 on the drive, then its int8 quantizer onto the internal disk
+# fetch_convert REPO REV OUT NAME: owner, 2026-12-25: "we download to the external drive always". The official weights
+# go to the drive (h3_fetch; SHA-256 checked against the Hub's LFS records at that revision), mlx-video's converter
+# writes bf16 on the drive, and its int8 quantizer writes the drive's cold folder of OUT's name: the internal disk gets
+# nothing until the model is first used (cold storage brings OUT in on request, h3_in for the test)
 fetch_convert() {
   repo=$1 rev=$2 out=$3 name=$4
-  if [ -f "$out/high_noise_model.safetensors" ] && [ -f "$out/low_noise_model.safetensors" ] && grep -q '"bits": 8' "$out/config.json" 2>/dev/null; then
-    echo "  $name: int8 already in $out ($(du -sh "$out" | awk '{print $1}'))"; return 0
-  fi
-  drive_online || { echo "✗ the cold-storage drive ($DRIVE) is needed: the official $name is 126 GB, converted on the drive"; exit 1; }
-  src="$COLD/staging/$name-src" bf="$COLD/staging/$name-bf16"
-  mkdir -p "$src" "$bf"
-  have=$(du -sg "$src" "$bf" 2>/dev/null | awk '{s+=$1} END {print s+0}')
-  [ "$(free_gb "$DRIVE")" -ge $((126 + 58 - have + 20)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; $name needs ~$((126 + 58 - have)) GB more there and 20 kept free"; exit 1; }
-  echo "  $name: $repo @ ${rev%"${rev#????????}"} (126 GB) → $src"
-  hf download "$repo" --revision "$rev" --local-dir "$src" --include "high_noise_model/*" --include "low_noise_model/*" \
-    --include "models_t5_umt5-xxl-enc-bf16.pth" --include "Wan2.1_VAE.pth" --include "google/*" --include "configuration.json" --include "README.md" >/dev/null
+  for d in "$out" "$COLD/$(basename "$out")"; do
+    if [ -f "$d/high_noise_model.safetensors" ] && [ -f "$d/low_noise_model.safetensors" ] && grep -q '"bits": 8' "$d/config.json" 2>/dev/null; then
+      echo "  $name: int8 already in $d ($(du -sh "$d" | awk '{print $1}'))"; return 0
+    fi
+  done
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download and conversion goes to it"; exit 1; }
+  dst="$COLD/$(basename "$out")" bf="$COLD/$name-bf16"
+  have=$(du -sg "$COLD/$name-src" "$bf" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+  [ "$(free_gb "$DRIVE")" -ge $((126 + 58 + 31 - have + 20)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; $name needs ~$((126 + 58 + 31 - have)) GB more there and 20 kept free"; exit 1; }
+  echo "  $name: $repo @ ${rev%"${rev#????????}"} (126 GB)"
+  h3_fetch "$repo" "$rev" "$M/$name-src" --include "high_noise_model/*" --include "low_noise_model/*" \
+    --include "models_t5_umt5-xxl-enc-bf16.pth" --include "Wan2.1_VAE.pth" --include "google/*" --include "configuration.json" --include "README.md"
+  src=$FETCHED
   curl -sf "https://huggingface.co/api/models/$repo/revision/$rev?blobs=true" | node -e '
     let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const f of JSON.parse(s).siblings)if(f.lfs&&/^(high_noise_model|low_noise_model)\/|^models_t5|^Wan2\.1_VAE/.test(f.rfilename))console.log(f.lfs.sha256+"  "+f.rfilename)})' > "$src/SHA256SUMS"
   [ -s "$src/SHA256SUMS" ] || { echo "✗ could not read the Hub's SHA-256 records for $repo"; exit 1; }
   h3_sha_check "$src" "$src/SHA256SUMS"
   if [ ! -f "$bf/high_noise_model.safetensors" ] || [ ! -f "$bf/low_noise_model.safetensors" ] || [ ! -f "$bf/vae.safetensors" ]; then
     wait_mem 72 "converting $name to bf16"
-    echo "  $name: converting to bf16 on the drive (mlx-video's converter; tens of minutes)"
+    echo "  $name: converting to bf16 on the drive → $bf (mlx-video's converter; tens of minutes)"
+    mkdir -p "$bf"
     "$VENV/bin/python" -m mlx_video.models.wan_2.convert --checkpoint-dir "$src" --output-dir "$bf" --dtype bfloat16 --model-version 2.2 \
       > "$MUX_HOME/logs/video-wan-convert-$name.log" 2>&1 || { echo "✗ conversion failed: tail $MUX_HOME/logs/video-wan-convert-$name.log"; tail -5 "$MUX_HOME/logs/video-wan-convert-$name.log"; exit 1; }
   fi
-  h3_room 45
   wait_mem 40 "quantizing $name to int8"
-  echo "  $name: int8 (group 64) onto the internal disk → $out"
-  "$VENV/bin/python" -m mlx_video.models.wan_2.convert --checkpoint-dir "$bf" --output-dir "$out" --quantize-only --bits 8 --group-size 64 \
+  echo "  $name: int8 (group 64) on the drive → $dst"
+  "$VENV/bin/python" -m mlx_video.models.wan_2.convert --checkpoint-dir "$bf" --output-dir "$dst" --quantize-only --bits 8 --group-size 64 \
     >> "$MUX_HOME/logs/video-wan-convert-$name.log" 2>&1 || { echo "✗ quantizing failed: tail $MUX_HOME/logs/video-wan-convert-$name.log"; exit 1; }
-  grep -q '"bits": 8' "$out/config.json" || { echo "✗ $out/config.json does not say 8-bit"; exit 1; }
-  printf 'Converted from %s @ %s (Apache-2.0, Copyright Alibaba Wan Team) with Blaizzy/mlx-video @ %s, int8 group 64. Modified: converted and quantized.\n' "$repo" "$rev" "$MLXV_REV" > "$out/NOTICE.txt"
+  grep -q '"bits": 8' "$dst/config.json" || { echo "✗ $dst/config.json does not say 8-bit"; exit 1; }
+  printf 'Converted from %s @ %s (Apache-2.0, Copyright Alibaba Wan Team) with Blaizzy/mlx-video @ %s, int8 group 64. Modified: converted and quantized.\n' "$repo" "$rev" "$MLXV_REV" > "$dst/NOTICE.txt"
   if [ -z "$KEEP_SRC" ]; then rm -rf "$src" "$bf"; echo "  $name: the official weights and the bf16 copy deleted from the drive (--keep-source keeps them)"; fi
-  echo "  $name: $(du -sh "$out" | awk '{print $1}') in $out"
+  echo "  $name: $(du -sh "$dst" | awk '{print $1}') in $dst (comes in to $out on first use)"
 }
 
-echo "→ weights: official Wan 2.2 A14B, converted with mlx-video's own converter"
+echo "→ weights: official Wan 2.2 A14B, downloaded and converted on the external drive with mlx-video's own converter"
 fetch_convert "$T2V_REPO" "$T2V_REV" "$T2V" wan2.2-t2v-a14b
 if [ -n "$I2V_ON" ]; then
   fetch_convert "$I2V_REPO" "$I2V_REV" "$I2V" wan2.2-i2v-a14b
-  # The text encoder and the VAE are the same files in both (the same .pth upstream): one copy on disk
+  # The text encoder and the VAE are the same files in both (the same .pth upstream): one copy on the drive
+  a="$COLD/$(basename "$T2V")" b="$COLD/$(basename "$I2V")"
   for f in t5_encoder.safetensors vae.safetensors; do
-    if [ -f "$T2V/$f" ] && [ -f "$I2V/$f" ] && [ "$(stat -f %i "$T2V/$f")" != "$(stat -f %i "$I2V/$f")" ] && cmp -s "$T2V/$f" "$I2V/$f"; then
-      ln -f "$T2V/$f" "$I2V/$f" && echo "  $f shared between T2V and I2V"
+    if [ -f "$a/$f" ] && [ -f "$b/$f" ] && [ "$(stat -f %i "$a/$f")" != "$(stat -f %i "$b/$f")" ] && cmp -s "$a/$f" "$b/$f"; then
+      ln -f "$a/$f" "$b/$f" && echo "  $f shared between T2V and I2V on the drive"
     fi
   done
 fi
 
 echo "→ Lightning 4-step LoRAs ($LIGHT_REPO @ ${LIGHT_REV%"${LIGHT_REV#????????}"}, Apache-2.0; 4.9 GB)"
-h3_room 10
-h3_hf_fetch "$LIGHT_REPO" "$LIGHT_REV" "$LIGHT" --include "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0/*.safetensors" \
+h3_fetch "$LIGHT_REPO" "$LIGHT_REV" "$LIGHT" --include "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0/*.safetensors" \
   --include "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/*.safetensors" --include README.md
-cat > "$LIGHT/SHA256SUMS" <<'SUMS'
+cat > "$FETCHED/SHA256SUMS" <<'SUMS'
 78cc2c9b44aca9ded8f69c6619639edca7459308051161253c3aa04ac6169a58  Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0/high_noise_model.safetensors
 6bb498f926e71217106c3642e75273580c1de2dec0a6902cbae8e83d2402d5cf  Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0/low_noise_model.safetensors
 d176c808d6fc461999b68e321efcb7501b20b8c3797523ed0df14f7d1deff11e  Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/high_noise_model.safetensors
 024f21de095bc8fad9809ded3e9e49a2e170dcf27075da8145ba7d60d8aab7f9  Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/low_noise_model.safetensors
 SUMS
-h3_sha_check "$LIGHT" "$LIGHT/SHA256SUMS"
+h3_sha_check "$FETCHED" "$FETCHED/SHA256SUMS"
 
 echo "→ tests (stand-in mlx-video, no weights)"
 "$VENV/bin/python" "$ROOT/server/video/test_wan_server.py" 2>/dev/null | tail -1
@@ -161,11 +166,12 @@ echo "→ model $MODEL_ID (opt-in), route $ROUTE, cold storage"
 NOTES="Wan 2.2 A14B (Wan-AI, Apache-2.0; credit the Wan team) T2V and I2V, two-expert MoE, int8 MLX converted with Blaizzy/mlx-video @${MLXV_REV%"${MLXV_REV#???????}"} (MIT): 1-5 s at 16 fps, 1280x720 / 720x1280 / 832x480 / 480x832; speed lightning (lightx2v 4-step LoRAs, Apache-2.0) or full. LoRAs: wan22 family, high/low pairs; adult LoRAs only with +adult-loras, fictional adults only, a first frame needs first_frame_source. AI label always burned in. One mlx-video per job (com.mux.video-wan, :$PORT). Opt-in: +$ROUTE. docs/video-wan.md"
 h3_register "$MODEL_ID" "$PORT" "$ROUTE" "Wan 2.2 A14B (video-wan; opt-in)" 70000000000 "$NOTES" \
   "Video from Wan 2.2 A14B on the Mac (MLX int8): a prompt, or a first frame (image_b64), 1-5 s at 16 fps, 1280x720 / 720x1280 / 832x480 / 480x832, speed lightning (4 steps) or full; Wan 2.2 LoRAs (adult ones only for +adult-loras); the AI label burned in. Opt-in (+video-wan); no fallback. docs/video-wan.md"
-if [ -n "$I2V_ON" ] || [ -d "$I2V" ]; then h3_folders "$MODEL_ID" "$T2V" "$I2V" "$LIGHT"; else h3_folders "$MODEL_ID" "$T2V" "$LIGHT"; fi
+if [ -n "$I2V_ON" ]; then h3_folders "$MODEL_ID" "$T2V" "$I2V" "$LIGHT"; else h3_folders "$MODEL_ID" "$T2V" "$LIGHT"; fi
 
 if [ -n "$ADULT" ]; then
   echo "→ adult LoRAs for Wan 2.2 (pinned; docs/video-wan.md says why each passed): seen only by tenants with +adult-loras"
-  grep -q '^CIVITAI_TOKEN=.' "$MUX_HOME/mux.env" 2>/dev/null || echo "  (no CIVITAI_TOKEN in $MUX_HOME/mux.env: the DR34ML4Y pair waits; owner: add CIVITAI_TOKEN=<your Civitai API key> there, restart mux, run again)"
+  # mux reads CIVITAI_TOKEN from ~/.mux/civitai.env if it is there, else from its environment (mux.env); never printed
+  grep -qs '^CIVITAI_TOKEN=.' "$MUX_HOME/civitai.env" "$MUX_HOME/mux.env" || echo "  (no CIVITAI_TOKEN in $MUX_HOME/civitai.env: the DR34ML4Y pair waits; owner: put CIVITAI_TOKEN=<your Civitai API key> in ~/.mux/civitai.env (chmod 600) and run again)"
   api POST "/loras/builtins?set=wan-adult" | js 'for (const x of j.data) console.log("  "+x.id+": "+x.status)'
   for _ in $(seq 1 120); do
     left=$(api GET /loras | js 'const a=j.data.filter(l=>/^wan-(general-nsfw|dr34ml4y)-/.test(l.id));console.log(a.filter(l=>l.status==="fetching").length)')
@@ -218,18 +224,19 @@ if [ -n "$TEST" ]; then
     curl -sf -o "$out" "http://127.0.0.1:$PORT/v1/videos/$id/content"
     echo "  wrote $out in $(( $(date +%s) - t0 )) s — record it in docs/video-wan.md (Measured)"
   }
+  echo "→ bringing the model in from the external drive for the test (cold storage sends it out again after an idle hour)"
+  h3_room 85
+  h3_in "$MODEL_ID" "$T2V"
+  h3_in "$MODEL_ID" "$LIGHT"
+  if [ -n "$I2V_ON" ]; then h3_in "$MODEL_ID" "$I2V"; fi
   echo "→ test clips straight from the server (2 s, 832x480, Lightning 4 steps; load ~60 GB for the job: minutes)"
   printf '%s' '{"model":"video-wan","prompt":"A red bicycle leaning on a brick wall in soft morning light, the camera slowly pans right","seconds":2,"size":"832x480","seed":7}' > "$MUX_HOME/logs/video-wan-t2v.req"
   wan_clip video-wan-test-t2v "$MUX_HOME/logs/video-wan-t2v.req"
-  if [ -d "$I2V" ]; then
+  if [ -n "$I2V_ON" ]; then
     h3_reference
     node -e 'const fs=require("fs");console.log(JSON.stringify({model:"video-wan",prompt:"The woman lifts the kettlebell to her chest and smiles, static camera, bright gym",seconds:2,size:"480x832",seed:7,image_b64:fs.readFileSync(process.argv[1]).toString("base64")}))' "$REF" > "$MUX_HOME/logs/video-wan-i2v.req"
     wan_clip video-wan-test-i2v "$MUX_HOME/logs/video-wan-i2v.req"
   fi
 fi
 
-if [ -z "$KEEP_IN" ]; then
-  echo "→ the model to the cold-storage drive until a tenant asks for it (--keep-in keeps it here)"
-  if drive_online && api POST "/storage/models/$MODEL_ID/out" '{}' >/dev/null; then echo "  going out: GET /api/admin/storage shows the move"; else echo "  (cold storage did not take it now: it moves it when idle)"; fi
-fi
 echo "✓ video-wan: $MODEL_ID on :$PORT — POST /v1/videos/generations with model video-wan (opt-in tenants only)"

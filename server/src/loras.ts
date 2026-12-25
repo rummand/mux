@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { config } from "./config.js";
@@ -424,7 +424,16 @@ async function getJson<T>(url: string, headers: Record<string, string>): Promise
   return (await r.json()) as T;
 }
 const hfHeaders = (): Record<string, string> => (config.hfToken ? { authorization: `Bearer ${config.hfToken}` } : {});
-const civitaiHeaders = (): Record<string, string> => (process.env.CIVITAI_TOKEN ? { authorization: `Bearer ${process.env.CIVITAI_TOKEN}` } : {});
+// The Civitai key: ~/.mux/civitai.env (CIVITAI_TOKEN=…) if it is there, read on each use so the owner need not restart
+// mux; else the environment (mux.env). Never logged.
+export function civitaiToken(): string | undefined {
+  try {
+    const m = /^CIVITAI_TOKEN=["']?([^"'\s]+)/m.exec(readFileSync(join(config.home, "civitai.env"), "utf8"));
+    if (m) return m[1];
+  } catch { /* no file */ }
+  return process.env.CIVITAI_TOKEN || undefined;
+}
+const civitaiHeaders = (): Record<string, string> => { const t = civitaiToken(); return t ? { authorization: `Bearer ${t}` } : {}; };
 
 /** What a URL names, from the source's own API: the file to fetch, a pinned revision, and the words the refusals read. */
 export async function resolveSource(url: string, f: AddFields): Promise<Source> {
@@ -714,7 +723,7 @@ BUILTIN_LORAS.push(
     sha256: e === "high" ? "d9931756c202bd8d4946c0d163c1269231a6352b51bb4235f6a19894c9ad8c68" : "066ee4bfafb685c85f08174c8283cd11bc6d36f4845347f20d633ab44581601f",
     licence: DREAM_LICENCE, credit: "c0ur4ge and ERA5ER (DR34MSC4PE), civitai.com/models/1811313", adult: true,
     trigger_words: ["m15510n4ry", "bl0wj0b", "d0ubl3_bj", "d0gg1e", "c0wg1rl"], default_scale: 1,
-    notes: "Trained on Wan 2.2 I2V-A14B; on T2V a trial. Civitai asks for a key to download: CIVITAI_TOKEN in ~/.mux/mux.env. Its pair is added by mux. Name the position with its trigger word.",
+    notes: "Trained on Wan 2.2 I2V-A14B; on T2V a trial. Civitai asks for a key to download: CIVITAI_TOKEN in ~/.mux/civitai.env (or mux.env). Its pair is added by mux. Name the position with its trigger word.",
   })),
 );
 
@@ -722,7 +731,7 @@ BUILTIN_LORAS.push(
 export async function installBuiltins(set: Builtin["set"] = "ltx-camera"): Promise<{ id: string; status: string }[]> {
   const out: { id: string; status: string }[] = [];
   for (const b of BUILTIN_LORAS.filter((x) => x.set === set)) {
-    if (b.url.startsWith("https://civitai.com/") && !process.env.CIVITAI_TOKEN) { out.push({ id: b.id, status: "needs_civitai_token" }); continue; }
+    if (b.url.startsWith("https://civitai.com/") && !civitaiToken()) { out.push({ id: b.id, status: "needs_civitai_token" }); continue; }
     const r = rowOf(b.id);
     if (r && r.status === "ready" && r.sha256 === b.sha256 && existsSync(loraPath(r.family, r.id))) { out.push({ id: b.id, status: "ready" }); continue; }
     if (r?.status === "fetching" && fetching.has(b.id)) { out.push({ id: b.id, status: "fetching" }); continue; }

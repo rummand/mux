@@ -84,6 +84,14 @@ test("adult LoRAs: admin only, behind +adult-loras, pairs, prompt rules, the gat
       return f ? new Response(f) : new Response("no", { status: 404 });
     }) as typeof fetch);
     delete process.env.CIVITAI_TOKEN;
+    const { civitaiToken } = await import("../src/loras.js");
+    const { config } = await import("../src/config.js");
+    const { writeFileSync, rmSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    writeFileSync(join(config.home, "civitai.env"), "CIVITAI_TOKEN=abc123\n");
+    assert.equal(civitaiToken(), "abc123");
+    rmSync(join(config.home, "civitai.env"));
+    assert.equal(civitaiToken(), undefined);
     const started = await installBuiltins("wan-adult");
     assert.deepEqual(started.map((s) => s.status), ["fetching", "fetching", "needs_civitai_token", "needs_civitai_token"]);
     for (const s of started) await fetched(s.id);
