@@ -11,6 +11,8 @@
 #                                         cold-storage folder, a 22-frame 256x160 smoke straight from mere.run, then one
 #                                         4 s 512x320 clip through the server (~30 min)
 #   ./deploy/video-h3-base.sh --no-test   the same without the smoke and the clip
+#   ./deploy/video-h3-base.sh --download-only  only make room and fetch the weights (every SHA-256 checked): no mere.run
+#                                         build, no agent, no model or route, no test. Run again without it to finish.
 #   ./deploy/video-h3-base.sh --railway   also on Railway's mux: route video-h3-base → mac-studio/<model>, for the
 #                                         tenants in H3_TENANTS (default: thread)
 #   ./deploy/video-h3-base.sh --original  also download MiniMax's official BF16 Ref2VA (MiniMaxAI/MiniMax-H3, Ref2VA/
@@ -27,15 +29,17 @@ WEIGHTS_REV=61dc387ef1a7166425cdacd63c2340598dcc364f   # the revision mere.run 8
 WEIGHTS="$M/minimax-h3-ref2va-mlx-8bit"
 ORIGINAL_REPO=MiniMaxAI/MiniMax-H3
 ORIGINAL_REV=ec19cc6daf5d8add9417c18e86b6b58cc6c55027  # the source revision mere.run pins
-TEST=1 RAILWAY= ORIGINAL=
+TEST=1 RAILWAY= ORIGINAL= DOWNLOAD_ONLY=
 while [ $# -gt 0 ]; do
-  case "$1" in --no-test) TEST= ;; --railway) RAILWAY=1 ;; --original) ORIGINAL=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
+  case "$1" in --download-only) DOWNLOAD_ONLY=1 ;; --no-test) TEST= ;; --railway) RAILWAY=1 ;; --original) ORIGINAL=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
   shift
 done
 . "$(dirname "$0")/h3/mere-run.sh"   # MERE_REV, mere_build: builds ~/.mux/mere-run/bin/mere.run once per pin
 
-echo "→ mere.run at ${MERE_REV%"${MERE_REV#????????}"} (Apache-2.0)"
-mere_build
+if [ -z "$DOWNLOAD_ONLY" ]; then
+  echo "→ mere.run at ${MERE_REV%"${MERE_REV#????????}"} (Apache-2.0)"
+  mere_build
+fi
 
 echo "→ weights (pinned, 70.9 GB): $WEIGHTS_REPO"
 HAVE_GB=$(du -sg "$WEIGHTS" 2>/dev/null | awk '{ print $1 }')
@@ -43,6 +47,7 @@ h3_room $((71 - ${HAVE_GB:-0} + 25))
 h3_hf_fetch "$WEIGHTS_REPO" "$WEIGHTS_REV" "$WEIGHTS"
 h3_sha_check "$WEIGHTS" "$WEIGHTS/SHA256SUMS"
 echo "  $(du -sh "$WEIGHTS" | awk '{print $1}') on disk"
+[ -z "$DOWNLOAD_ONLY" ] || { echo "✓ H3 base weights downloaded and checked in $WEIGHTS (--download-only: nothing built, loaded or registered)"; exit 0; }
 
 PYBIN="$MUX_HOME/singularity-venv/bin/python"   # numpy and Pillow; any Python with both does
 [ -x "$PYBIN" ] || { PYBIN=/opt/homebrew/bin/python3.11; "$PYBIN" -c 'import numpy, PIL' 2>/dev/null || { echo "✗ numpy and Pillow are needed: run deploy/video-singularity.sh or deploy/video-h3.sh first"; exit 1; }; }
