@@ -14,12 +14,20 @@ mere_watch() {
   local what=$1; shift
   set -m   # the step gets a process group of its own, so a stop reaches swift's and clang's children too
   ( cd "$MERE_SRC" && exec "$@" ) >> "$LOG" 2>&1 &
-  local pid=$! quiet=0 last size t=0
+  local pid=$! quiet=0 last size t=0 holder
   set +m
   last=$(wc -c < "$LOG")
   while kill -0 "$pid" 2>/dev/null; do
     sleep 30; t=$((t + 30)); size=$(wc -c < "$LOG")
     if [ "$size" = "$last" ]; then quiet=$((quiet + 30)); else quiet=0; last=$size; fi
+    # a lock wait grows the log, so the quiet stop never fires: stop the lock's holder if it isn't this step's
+    if [ $((t % 120)) -eq 0 ]; then
+      holder="$(tail -n 3 "$LOG" | grep -o 'Another instance of SwiftPM (PID: [0-9]*)' | grep -o '[0-9]*' | tail -1)"
+      if [ -n "$holder" ] && [ "$(ps -o pgid= -p "$holder" 2>/dev/null | tr -d ' ')" != "$pid" ]; then
+        echo "  $what: SwiftPM pid $holder from an earlier run holds the lock, stopping it"
+        kill -TERM "$holder" 2>/dev/null || true; sleep 5; kill -KILL "$holder" 2>/dev/null || true
+      fi
+    fi
     [ $((t % 300)) -eq 0 ] && echo "  $what: $((t / 60)) min · $(tail -n 1 "$LOG" | cut -c1-110)"
     if [ $quiet -ge $(( ${MERE_QUIET_MIN:-15} * 60 )) ]; then
       echo "  ✗ $what: nothing new in the log for ${MERE_QUIET_MIN:-15} min, stopping it"
@@ -28,6 +36,26 @@ mere_watch() {
     fi
   done
   wait "$pid"
+}
+
+# mere_clear_stale: stop SwiftPM processes left in mere.run's tree by an earlier run that was cancelled (2026-12-25: a
+# swift-package from the cancelled hung install kept .build locked, and the next run waited on "Another instance of
+# SwiftPM (PID: …)"). The ops MCP runs one job at a time, so any SwiftPM working in $MERE_SRC now is a leftover.
+mere_clear_stale() {
+  local pids="" p cwd
+  pids="$(pgrep -f "$MERE_SRC" 2>/dev/null || true)"
+  for p in $(pgrep -x swift-build 2>/dev/null; pgrep -x swift-package 2>/dev/null; pgrep -x swift-frontend 2>/dev/null); do
+    cwd="$(lsof -a -d cwd -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
+    case "$cwd" in "$MERE_SRC"*) pids="$pids $p" ;; esac
+  done
+  [ -n "${LOG:-}" ] && [ -f "$LOG" ] && pids="$pids $(grep -o 'Another instance of SwiftPM (PID: [0-9]*)' "$LOG" | grep -o '[0-9]*' | sort -u)"
+  local mine=" $$ $PPID " kill_list=""
+  for p in $pids; do case "$mine" in *" $p "*) ;; *) kill -0 "$p" 2>/dev/null && kill_list="$kill_list $p" ;; esac; done
+  kill_list="$(echo $kill_list | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+  [ -n "${kill_list// /}" ] || return 0
+  echo "  stopping SwiftPM left over from an earlier run in mere.run's tree: pid $kill_list"
+  kill -TERM $kill_list 2>/dev/null || true; sleep 5; kill -KILL $kill_list 2>/dev/null || true
+  rm -f "$MERE_SRC/.build/.lock" 2>/dev/null || true
 }
 
 mere_build() {
@@ -50,10 +78,11 @@ mere_build() {
   # A package download can hang for hours without an error (2026-12-25: onnxruntime's xcframework zip, 2 h 17 min):
   # resolve the packages first, up to 3 tries, and stop any step whose log has been quiet for MERE_QUIET_MIN minutes.
   echo "  resolving mere.run's packages → $LOG"
+  mere_clear_stale
   local try=1
   until mere_watch "resolve" swift package --package-path "$MERE_SRC" resolve; do
     [ $try -lt 3 ] || { echo "✗ mere.run's packages did not resolve in 3 tries: ./deploy/log-tail.sh mere-run-build"; tail -15 "$LOG"; exit 1; }
-    try=$((try + 1)); echo "  resolve try $try"; sleep 20
+    try=$((try + 1)); echo "  resolve try $try"; sleep 20; mere_clear_stale
   done
   echo "  building (release; the first build takes a while) → $MERE"
   mere_watch "build" env MERERUN_INSTALL_BIN_DEST="$MERE" "$MERE_SRC/scripts/install-local.sh" \
