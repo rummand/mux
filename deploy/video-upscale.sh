@@ -110,8 +110,19 @@ if [ -n "$RAILWAY" ]; then
   echo "→ Railway mux"
   # shellcheck disable=SC1091
   . "$MUX_HOME/railway.env"
-  curl -sf "${MUX_GATEWAY_URL:-https://mux-production-0b55.up.railway.app}/health" | js 'process.exit((j.features||[]).includes("video-upscale")?0:1)' \
-    || { echo "✗ Railway's mux does not know POST /v1/videos/upscale yet: deploy main there first"; exit 1; }
+  GW="${MUX_GATEWAY_URL:-https://mux-production-0b55.up.railway.app}"
+  if ! curl -sf "$GW/health" | js 'process.exit((j.features||[]).includes("video-upscale")?0:1)'; then
+    # Railway's mux is deployed with `railway up`, not from GitHub: upload a clean worktree of origin/main
+    echo "  Railway's mux does not know POST /v1/videos/upscale yet: railway up of origin/main"
+    git -C "$ROOT" fetch -q origin main
+    WT=$(mktemp -d /tmp/mux-deploy.XXXXXX) && rmdir "$WT"
+    git -C "$ROOT" worktree add --detach "$WT" origin/main >/dev/null
+    (cd "$WT" && railway up --detach -p a5bf89be-0ec9-4d3d-afcc-40226c2a86f4 -e production -s mux) || { git -C "$ROOT" worktree remove --force "$WT"; echo "✗ railway up"; exit 1; }
+    git -C "$ROOT" worktree remove --force "$WT"
+    i=0; until curl -sf "$GW/health" | js 'process.exit((j.features||[]).includes("video-upscale")?0:1)' 2>/dev/null; do
+      i=$((i + 10)); [ $i -lt 900 ] || { echo "✗ Railway's mux still lacks video-upscale after 15 min"; exit 1; }; sleep 10; done
+    echo "  ✓ Railway's mux knows POST /v1/videos/upscale"
+  fi
   h3_railway "$MODEL_ID" "$ROUTE" "Video upscaling (Kandinsky VSR 2.0 on the Mac): POST /v1/videos/upscale, factor 2 or 4, sound kept, output at most 2560 on its long side. Opt-in (+video-upscale); no fallback. docs/video-upscale.md"
 fi
 
