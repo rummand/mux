@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-25 · (this commit) · **`video-wan.sh --free-memory`** (owner: *"Do that"*, on unloading qwen3.6 for about 40 minutes so Wan 2.2 can convert): before each bf16 conversion it unloads the models in `WAN_FREE_MODELS` (default `qwen3.6-35b-a3b`, 33 GB) and loads them again when the script ends; a chat request meanwhile loads it again as usual. **On the Mac:** nothing; it runs through the ops queue after the HunyuanVideo and add-on installs.
+
 - 2026-12-25 · (this commit) · **Two installer fixes from the queue's failures**: `video-hunyuan.sh` asked for `hunyuanvideo-community/HunyuanVideo-1.5-Diffusers`, which isn't a repo (the community publishes one per variant, `…-Diffusers-720p_t2v` etc.; same pinned revisions, every pinned SHA-256 rechecked against them), and passed several patterns after one `--include`, which `hf` reads as file names (the licence fetch too); `must-haves.sh --skip-gated` installs what is open while LTX-2.5's Pixel-Spatial-Upscaler gate waits (`detail: true` answers 400 until it is there). Wan 2.2's conversion still waits for 72 GB of free memory (36–43 GB free with qwen3.6 loaded). **On the Mac:** owner, accept https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Pixel-Spatial-Upscaler, then `./deploy/must-haves.sh --railway` again.
 
 - 2026-12-25 · (this commit) · **LTX-2.5 installed and measured**: `video-hq-25.sh --railway` passed (gate check, 22 files to the drive, route open for thread on Railway); the 2 s 768x1344 test clip took 116 s at 17.6 GB peak (`docs/video-hq-25.md`). Wan 2.2 is downloaded and waits for 72 GB of free memory to convert. **On the Mac:** nothing.

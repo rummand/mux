@@ -18,6 +18,9 @@
 #   --no-test       no test clips (nothing loaded)
 #   --keep-source   keep the official weights and the bf16 conversion on the drive (252 + 114 GB)
 #   --no-adult      do not fetch the adult LoRAs
+#   --free-memory   before each bf16 conversion (it wants 72 GB of memory), unload the chat models in WAN_FREE_MODELS
+#                   (default qwen3.6-35b-a3b, 33 GB) and load them again when the script ends (owner, 2026-12-25: "Do
+#                   that", on unloading qwen3.6 for about 40 minutes); a request meanwhile loads it again, as always
 #   --railway       also on Railway's mux: route video-wan → mac-studio/wan2.2-a14b for H3_TENANTS (default thread), and
 #                   "+adult-loras" for WAN_ADULT_TENANTS (default thread) there and for gateway-railway here
 # Keys and tokens are never printed.
@@ -45,11 +48,11 @@ TOK_REV=66cb9e7e85526fe440a945569e42c72fb6cbc0ad
 T2V="$M/wan2.2-t2v-a14b-mlx-q8"
 I2V="$M/wan2.2-i2v-a14b-mlx-q8"
 LIGHT="$M/wan2.2-lightning"
-T2V_ON=1 I2V_ON=1 TEST=1 KEEP_SRC= ADULT=1 RAILWAY=
+T2V_ON=1 I2V_ON=1 TEST=1 KEEP_SRC= ADULT=1 RAILWAY= FREE_MEM=
 while [ $# -gt 0 ]; do
   case "$1" in
     --t2v-only) I2V_ON= ;; --no-test) TEST= ;; --keep-source) KEEP_SRC=1 ;; --no-adult) ADULT= ;;
-    --railway) RAILWAY=1 ;; *) echo "unknown flag $1"; exit 2 ;;
+    --free-memory) FREE_MEM=1 ;; --railway) RAILWAY=1 ;; *) echo "unknown flag $1"; exit 2 ;;
   esac
   shift
 done
@@ -61,6 +64,20 @@ wait_mem() {
   for _ in $(seq 1 180); do [ "$(avail_gb)" -ge "$1" ] && return 0; printf '  %s wants %s GB free, %s GB now: waiting\n' "$2" "$1" "$(avail_gb)"; sleep 10; done
   echo "✗ $2: only $(avail_gb) GB free after 30 minutes; run again when the Mac is quieter"; exit 1
 }
+# free_mem: unload the chat models named in WAN_FREE_MODELS for a conversion; the EXIT trap loads them again
+FREED=
+free_mem() {
+  [ -n "$FREE_MEM" ] || return 0
+  for id in ${WAN_FREE_MODELS:-qwen3.6-35b-a3b}; do
+    if api POST "/models/$id/unload" '{}' | grep -q '"ok":true'; then
+      echo "  unloaded $id for the conversion (--free-memory; loaded again when this ends)"
+      case " $FREED " in *" $id "*) ;; *) FREED="$FREED $id" ;; esac
+    fi
+  done
+  sleep 5
+}
+reload_freed() { for id in $FREED; do api POST "/models/$id/load" '{}' >/dev/null && echo "  loaded $id again" || echo "  $id: load it again by hand (POST /models/$id/load)"; done; }
+trap reload_freed EXIT
 feature() { curl -sf "$1/health" | js 'process.exit((j.features||[]).includes("video-wan")?0:1)'; }
 
 echo "→ mlx-video at ${MLXV_REV%"${MLXV_REV#????????}"} (MIT) in $CODE, its locked packages in $VENV (+ torch $TORCH_VER for the converter)"
@@ -100,6 +117,7 @@ fetch_convert() {
   [ -s "$src/SHA256SUMS" ] || { echo "✗ could not read the Hub's SHA-256 records for $repo"; exit 1; }
   h3_sha_check "$src" "$src/SHA256SUMS"
   if [ ! -f "$bf/high_noise_model.safetensors" ] || [ ! -f "$bf/low_noise_model.safetensors" ] || [ ! -f "$bf/vae.safetensors" ]; then
+    free_mem
     wait_mem 72 "converting $name to bf16"
     echo "  $name: converting to bf16 on the drive → $bf (mlx-video's converter; tens of minutes)"
     mkdir -p "$bf"
