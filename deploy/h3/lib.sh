@@ -59,6 +59,11 @@ h3_room() {
 # already on the internal disk (an earlier, unfinished download) is finished in place. Sets FETCHED to where it went.
 h3_fetch() {
   repo=$1 rev=$2 dir=$3; shift 3
+  if [ -d "$dir" ] && ! ls "$dir"/.mux-sha-ok-* >/dev/null 2>&1 && [ ! -e "$COLD/$(basename "$dir")" ] && drive_online; then
+    # an unfinished download on the internal disk (from before the rule): moved to the drive and finished there
+    echo "  moving an unfinished download to the external drive: $dir ($(du -sh "$dir" | awk '{print $1}'))"
+    mv "$dir" "$COLD/$(basename "$dir")"
+  fi
   if [ -d "$dir" ]; then
     FETCHED="$dir"; echo "  already on the internal disk, finished in place: $dir"
   else
