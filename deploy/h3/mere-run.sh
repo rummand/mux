@@ -8,6 +8,28 @@ MERE_HOME="$MUX_HOME/mere-run"
 MERE="$MERE_HOME/bin/mere.run"
 MERE_MODELS="$MERE_HOME/models"   # mere.run's own model store: mux never pulls into it (the weights are passed by path)
 
+# mere_watch <what> <command…>: run it in mere.run's source tree, its output appended to $LOG; print a line every 5 min
+# with the log's newest line; kill it (its whole process group) if the log has not grown for MERE_QUIET_MIN (15) minutes.
+mere_watch() {
+  local what=$1; shift
+  set -m   # the step gets a process group of its own, so a stop reaches swift's and clang's children too
+  ( cd "$MERE_SRC" && exec "$@" ) >> "$LOG" 2>&1 &
+  local pid=$! quiet=0 last size t=0
+  set +m
+  last=$(wc -c < "$LOG")
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 30; t=$((t + 30)); size=$(wc -c < "$LOG")
+    if [ "$size" = "$last" ]; then quiet=$((quiet + 30)); else quiet=0; last=$size; fi
+    [ $((t % 300)) -eq 0 ] && echo "  $what: $((t / 60)) min · $(tail -n 1 "$LOG" | cut -c1-110)"
+    if [ $quiet -ge $(( ${MERE_QUIET_MIN:-15} * 60 )) ]; then
+      echo "  ✗ $what: nothing new in the log for ${MERE_QUIET_MIN:-15} min, stopping it"
+      kill -TERM -- "-$pid" 2>/dev/null || true; sleep 5; kill -KILL -- "-$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true; return 1
+    fi
+  done
+  wait "$pid"
+}
+
 mere_build() {
   if [ -x "$MERE" ] && [ -f "$MERE_HOME/bin/.built-$MERE_REV" ]; then echo "  built before: $MERE"; return 0; fi
   command -v xcodebuild >/dev/null || { echo "✗ Xcode is needed to build mere.run (App Store, then: sudo xcode-select -s /Applications/Xcode.app)"; exit 1; }
@@ -17,18 +39,25 @@ mere_build() {
   if [ "$(git -C "$MERE_SRC" rev-parse HEAD)" != "$MERE_REV" ]; then git -C "$MERE_SRC" fetch -q origin; git -C "$MERE_SRC" checkout -q "$MERE_REV"; fi
   git -C "$MERE_SRC" lfs install --local >/dev/null && git -C "$MERE_SRC" lfs pull
   mkdir -p "$MERE_HOME/bin" "$MERE_MODELS"
+  LOG="$MUX_HOME/logs/mere-run-build.log"; : > "$LOG"
+  # SwiftPM finds Metal through Xcode's toolchain list (as mere.run's scripts/check.sh sets it up)
+  if metal_component="$(xcodebuild -showComponent MetalToolchain -json 2>/dev/null)" &&
+     metal_dir="$(printf '%s' "$metal_component" | plutil -extract toolchainSearchPath raw -o - -)" &&
+     metal_id="$(printf '%s' "$metal_component" | plutil -extract toolchainIdentifier raw -o - -)"; then
+    export EXTERNAL_TOOLCHAINS_DIR="$metal_dir"
+    export TOOLCHAINS="$metal_id,${TOOLCHAINS:-com.apple.dt.toolchain.XcodeDefault}"
+  fi
+  # A package download can hang for hours without an error (2026-12-25: onnxruntime's xcframework zip, 2 h 17 min):
+  # resolve the packages first, up to 3 tries, and stop any step whose log has been quiet for MERE_QUIET_MIN minutes.
+  echo "  resolving mere.run's packages → $LOG"
+  local try=1
+  until mere_watch "resolve" swift package --package-path "$MERE_SRC" resolve; do
+    [ $try -lt 3 ] || { echo "✗ mere.run's packages did not resolve in 3 tries: ./deploy/log-tail.sh mere-run-build"; tail -15 "$LOG"; exit 1; }
+    try=$((try + 1)); echo "  resolve try $try"; sleep 20
+  done
   echo "  building (release; the first build takes a while) → $MERE"
-  (
-    cd "$MERE_SRC"
-    # SwiftPM finds Metal through Xcode's toolchain list (as mere.run's scripts/check.sh sets it up)
-    if metal_component="$(xcodebuild -showComponent MetalToolchain -json 2>/dev/null)" &&
-       metal_dir="$(printf '%s' "$metal_component" | plutil -extract toolchainSearchPath raw -o - -)" &&
-       metal_id="$(printf '%s' "$metal_component" | plutil -extract toolchainIdentifier raw -o - -)"; then
-      export EXTERNAL_TOOLCHAINS_DIR="$metal_dir"
-      export TOOLCHAINS="$metal_id,${TOOLCHAINS:-com.apple.dt.toolchain.XcodeDefault}"
-    fi
-    MERERUN_INSTALL_BIN_DEST="$MERE" ./scripts/install-local.sh
-  ) > "$MUX_HOME/logs/mere-run-build.log" 2>&1 || { echo "✗ the mere.run build failed: tail $MUX_HOME/logs/mere-run-build.log"; tail -15 "$MUX_HOME/logs/mere-run-build.log"; exit 1; }
+  mere_watch "build" env MERERUN_INSTALL_BIN_DEST="$MERE" "$MERE_SRC/scripts/install-local.sh" \
+    || { echo "✗ the mere.run build failed: ./deploy/log-tail.sh mere-run-build"; tail -15 "$LOG"; exit 1; }
   "$MERE" --version >/dev/null || { echo "✗ the built mere.run does not run"; exit 1; }
   rm -f "$MERE_HOME/bin"/.built-*; touch "$MERE_HOME/bin/.built-$MERE_REV"
   echo "  $("$MERE" --version 2>/dev/null | head -1)"
