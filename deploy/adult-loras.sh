@@ -19,6 +19,14 @@ say_loras() {
 }
 
 echo "→ Civitai key"
+# a key handed in through the job's env (run_deploy env, masked in the log) is saved once, never printed
+if [ -n "${CIVITAI_TOKEN_NEW:-}" ]; then
+  printf '%s' "$CIVITAI_TOKEN_NEW" | grep -Eq '^[A-Za-z0-9]{20,80}$' || { echo "  ✗ the key handed in doesn't look like a Civitai key"; exit 1; }
+  umask 077; printf 'CIVITAI_TOKEN=%s\n' "$CIVITAI_TOKEN_NEW" > "$MUX_HOME/civitai.env"; chmod 600 "$MUX_HOME/civitai.env"
+  ok=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $CIVITAI_TOKEN_NEW" "https://civitai.com/api/v1/me" || true)
+  echo "  saved to $MUX_HOME/civitai.env (600); Civitai answered $ok to it"
+  unset CIVITAI_TOKEN_NEW
+fi
 if grep -qs '^CIVITAI_TOKEN=.' "$MUX_HOME/civitai.env" "$MUX_HOME/mux.env"; then echo "  present (not shown)"
 else echo "  ✗ none: put CIVITAI_TOKEN=<your Civitai API key> in $MUX_HOME/civitai.env (chmod 600) and run again"; CHECK=1; fi
 

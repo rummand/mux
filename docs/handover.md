@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · `adult-loras.sh` saves a Civitai key handed in as the job env `CIVITAI_TOKEN_NEW` (masked; written to `~/.mux/civitai.env`, 600, checked against Civitai). **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · `adult-loras.sh`: its model and tenant lines read plain arrays too. Ran `--check`: WAN General NSFW high/low ready; DR34ML4Y waits for `CIVITAI_TOKEN`. **On the Mac:** put `CIVITAI_TOKEN` in `~/.mux/civitai.env`, then this runs.
 
 - 2026-12-26 · (this commit) · **A deploy script no longer narrows a tenant to one route**: on Railway `thread` held only "+name" grants (everything plus opt-ins) and `scene-render.sh --railway` appended a plain `scene-render`, which made its list restrictive (`mayUse`: any plain entry restricts), so Thread's key lost image edits, images and chat. Fixed on Railway by hand (`scene-render` → `+scene-render`); `scene-render.sh`, `image-edit-hq.sh`, `video-camera.sh`, `speech-en.sh` and `convert.sh` now append a plain name only when the list already has one. **On the Mac:** nothing.
