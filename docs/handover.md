@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`deploy/remove-h3-base.sh`** deletes the H3 base weights (~78 GB, never installed) from the drive (owner: *"Yes delete the H3 base"*), to make room for Wan 2.2 I2V. Its add-ons (Turbo, prompt rewriter, Turbo fusion) stay; Singularity V3 (on hold) would download the base again. **On the Mac:** nothing; run through the ops queue.
+
 - 2026-12-26 · (this commit) · **`video-hunyuan.sh` says when its server dies mid-job** instead of a JSON error: the test clip's process loaded i2v-480 in 21 s and then ended with no traceback (most likely macOS ending it for memory; the Mac sits at ~37 GB of swap). Wan's test found no room on the internal disk (73 GB free, 85 wanted, after HunyuanVideo's 66 GB came in). **On the Mac:** owner, see what holds memory outside mux; a restart of the Mac would clear the swap.
 
 - 2026-12-26 · (this commit) · **The LoRA library adds `notes` to an older table** (the Mac's table predates it: the wan-adult set failed with "table loras has no column named notes"; `test/loras-migrate.test.ts` fails without the fix), and **`video-hunyuan.sh` waits for its server before the test job and prints the server's answer** (the job went to a server still starting). Wan T2V is installed and routed (thread on Railway, adult LoRAs for thread); its test clip was stopped by the swap guard: the Mac sat at 37 GB of swap before it started. **On the Mac:** `./deploy/cold-storage.sh` (restart for the migration; queued). Owner: what holds ~40 GB of memory outside mux (37 GB swap)?
