@@ -60,5 +60,19 @@ if [ "${1:-}" = "--render" ]; then
   cat "$WORK/notes.txt"
   exit 0
 fi
+if [ "${1:-}" = "--export" ]; then
+  # the Performer's head for Thread (same mesh and ARKit keys as --render), gzip+base64 in the log; read it whole
+  # with the ops tool job_log (64 kB at a time)
+  PK="/Volumes/PortableSSD/mux-cold/makehuman-packs"; [ -d /Volumes/PortableSSD ] || PK="$HOME/.mux/makehuman-packs"
+  echo "→ faceunits01 licence and readme"
+  unzip -Z1 "$PK/faceunits01.zip" | grep -i -v '\.target$' | head -10 | sed 's/^/  file: /'
+  for f in $(unzip -Z1 "$PK/faceunits01.zip" | grep -i -E 'licen|readme|\.json$' | head -4); do unzip -p "$PK/faceunits01.zip" "$f" | head -c 600 | sed "s|^|  $f: |"; echo; done
+  OUT="$HOME/.mux/rig/performer-head.glb"; mkdir -p "$(dirname "$OUT")"
+  "$BLENDER" -b --python "$ROOT/server/rig/export_head.py" -- "$OUT" "${2:-0.24}" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | head -40
+  [ -s "$OUT" ] || { echo "✗ no glb"; exit 1; }
+  echo "  sha256 $(shasum -a 256 "$OUT" | cut -d' ' -f1)"
+  echo "B64GZ-BEGIN"; gzip -9 -c "$OUT" | base64 | fold -w 160; echo "B64GZ-END"
+  exit 0
+fi
 echo "→ probe"
 "$BLENDER" -b --online-mode --python "$ROOT/server/rig/probe_mpfb.py" 2>&1 | grep -E '^MUX|Error|Traceback' | sed 's/^MUX /  /' | head -80

@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`face-rig.sh --export`**: the Performer's head for Thread as a GLB (the same MPFB head and 52 ARKit face units `--render` uses; cut at the chest, helper geometry removed, macro keys baked), gzip+base64 in the log for `job_log`. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · Face rig render: the eyes (MPFB names them `high-poly`) get the dark material, and tongueOut goes to 3 (at 1 it stays in the mouth). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · `render_performance.py`: AgX and gentler lights (the first render was blown white), a face close-up, face units scaled by `gain` 1.6 (MakeHuman's are gentler than a phone's), dark eyes and brows, light teeth, a darker tongue. **On the Mac:** nothing.
