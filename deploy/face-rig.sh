@@ -29,7 +29,8 @@ if [ "${1:-}" = "--render" ]; then
   unzip -p "$PK/faceunits01.zip" '*LICENSE*' '*license*' 2>/dev/null | head -5 | sed 's/^/  licence: /' || true
   WORK="$HOME/.mux/rig/$(date +%Y%m%d-%H%M%S)"; mkdir -p "$WORK"
   MARK="$HOME/.mux/rig/.packs-installed"
-  if [ -f "$MARK" ]; then PACKS='[]'; else PACKS="[\"$PK/makehuman_system_assets_cc0.zip\", \"$PK/faceunits01.zip\"]"; fi
+  # always offered; the render installs a pack only when MPFB doesn't already see it
+  PACKS="[\"$PK/makehuman_system_assets_cc0.zip\", \"$PK/faceunits01.zip\"]"
   python3 -c "import json,sys;j=json.load(open('$JOB'));j['out']='$WORK';j['packs']=$PACKS;json.dump(j,open('$WORK/job.json','w'))"
   echo "→ render in Blender (MPFB human, ARKit face units, clay)"
   t0=$(date +%s)

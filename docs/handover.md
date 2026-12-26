@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · `face-rig.sh --render` installs the MakeHuman packs whenever MPFB does not see them (the first run marked them installed when they were not), and prints what MPFB sees. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · `face-rig.sh --render` puts a 384-px copy in the log and repeats its notes after it (the ops log returns only its last 400 lines). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · **`deploy/face-rig.sh --render`**: a real Blender face-rig performance, grey like a viewport: MPFB's MakeHuman head with the faceunits01 pack's ARKit face shapes (the same 52 names Thread's Performer keys), keyed from `server/rig/*.json` (snarl, tongue out, neutral), Eevee on the Mac, an mp4 printed base64 in the log. Downloads MakeHuman system assets (CC0) and faceunits01 to the drive. **On the Mac:** nothing.

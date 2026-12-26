@@ -15,13 +15,27 @@ AssetService = import_module(M + ".services.assetservice").AssetService
 LocationService = import_module(M + ".services.locationservice").LocationService
 
 # packs (zips downloaded by the deploy script) into MPFB's user data, once
+def installed():
+    try: sysok = AssetService.system_assets_pack_is_installed()
+    except Exception as e: sysok = f"? {e!r}"[:80]
+    try: fu = FaceService.is_faceunits01_installed(force_recheck=True)
+    except Exception as e: fu = f"? {e!r}"[:80]
+    return sysok, fu
+say("installed before (system assets, faceunits01):", *installed(), "user data:", LocationService.get_user_data())
+have_sys, have_fu = installed()
 for z in job.get("packs", []):
-    try:
-        ok, msg, *_ = AssetService.install_asset_pack_zip(z, LocationService.get_user_data(), "FIX")
-        say("pack", os.path.basename(z), ok, (msg or "")[:200])
-    except Exception as e: say("pack failed", os.path.basename(z), repr(e)[:300])
+    if ("system_assets" in z and have_sys is True) or ("faceunits" in z and have_fu is True): continue
+    for mode in ("FIX", "INSTALL"):
+        try:
+            r = AssetService.install_asset_pack_zip(z, LocationService.get_user_data(), mode)
+            say("pack", os.path.basename(z), mode, str(r)[:300])
+            if r and r[0]: break
+        except Exception as e: say("pack failed", os.path.basename(z), mode, repr(e)[:300])
 try: AssetService.rescan_pack_metadata()
 except Exception: pass
+say("installed after:", *installed())
+for sub in ("eyes", "teeth", "tongue", "targets"):
+    say("user data", sub, len(glob.glob(os.path.join(LocationService.get_user_data(), sub, "**", "*"), recursive=True)))
 
 for o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)
 macro = job.get("macro")  # e.g. {"gender": 0.0}
