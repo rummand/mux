@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **The Mac restarted through mux** (`restart-mac.sh`, 13:48 UTC, back by itself in ~2 min, swap 28 GB → 0); `restart-mac.sh --check` now also prints vm_stat's breakdown (wired, compressed, file-backed): after the restart the video servers still counted only 20–31 GB free with qwen3.6 unloaded, so Wan (64 GB) and HunyuanVideo (48 GB) tests still refuse. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · **`deploy/restart-mac.sh`** (owner: *"Use mux to restart the Mac"*, to clear ~37 GB of swap): restarts in 60 s through System Events only if mux will come back by itself (automatic login set, FileVault off) and no model job is busy; `--check` only reports, with swap and the biggest processes. **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · **LTX-2.5 measured at 5 s**: a 768x1344 training clip through Railway took 300 s at 24.7 GB peak (`docs/video-hq-25.md`). **On the Mac:** nothing.

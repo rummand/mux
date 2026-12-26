@@ -27,8 +27,9 @@ pmset -g | grep -q "autorestart *1" && echo "  restarts after a power failure: o
 echo "→ swap and memory now"
 sysctl -n vm.swapusage | sed 's/^/  /'
 vm_stat | awk '/page size of/ {ps=$8} /Pages free/ {f=$3} /Pages inactive/ {i=$3} END {printf "  free + inactive: %.0f GB\n", (f+i)*ps/1073741824}'
+vm_stat | awk '/page size of/ {ps=$8} /Pages (free|active|inactive|speculative|wired down|purgeable|occupied by compressor)|File-backed pages|Anonymous pages/ {k=$0; sub(/:.*/,"",k); v=$NF; sub(/\./,"",v); printf "  %-32s %6.1f GB\n", k, v*ps/1073741824}' 2>/dev/null
 echo "  biggest processes (memory):"
-ps -Ao rss,comm | sort -rn | head -8 | awk '{printf "    %5.1f GB  %s\n", $1/1048576, $2}'
+ps -Ao rss,comm | sort -rn | head -12 | awk '{printf "    %5.1f GB  %s\n", $1/1048576, $2}'
 
 if [ -z "$ok" ]; then
   echo "✗ not restarting: mux would stay down until someone logs in at the Mac. Owner: restart it yourself, or turn on"
