@@ -106,24 +106,39 @@ fetch_convert() {
   done
   drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download and conversion goes to it"; exit 1; }
   dst="$COLD/$(basename "$out")" bf="$COLD/$name-bf16"
-  have=$(du -sg "$COLD/$name-src" "$bf" 2>/dev/null | awk '{s+=$1} END {print s+0}')
-  [ "$(free_gb "$DRIVE")" -ge $((126 + 58 + 31 - have + 20)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; $name needs ~$((126 + 58 + 31 - have)) GB more there and 20 kept free"; exit 1; }
-  echo "  $name: $repo @ ${rev%"${rev#????????}"} (126 GB)"
-  h3_fetch "$repo" "$rev" "$M/$name-src" --include "high_noise_model/*" --include "low_noise_model/*" \
-    --include "models_t5_umt5-xxl-enc-bf16.pth" --include "Wan2.1_VAE.pth" --include "google/*" --include "configuration.json" --include "README.md"
-  src=$FETCHED
-  curl -sf "https://huggingface.co/api/models/$repo/revision/$rev?blobs=true" | node -e '
-    let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const f of JSON.parse(s).siblings)if(f.lfs&&/^(high_noise_model|low_noise_model)\/|^models_t5|^Wan2\.1_VAE/.test(f.rfilename))console.log(f.lfs.sha256+"  "+f.rfilename)})' > "$src/SHA256SUMS"
-  [ -s "$src/SHA256SUMS" ] || { echo "✗ could not read the Hub's SHA-256 records for $repo"; exit 1; }
-  h3_sha_check "$src" "$src/SHA256SUMS"
-  if [ ! -f "$bf/high_noise_model.safetensors" ] || [ ! -f "$bf/low_noise_model.safetensors" ] || [ ! -f "$bf/vae.safetensors" ]; then
-    free_mem
-    wait_mem 45 "converting $name to bf16"
-    echo "  $name: converting to bf16 on the drive → $bf (mlx-video's converter, one shard at a time; tens of minutes)"
-    mkdir -p "$bf"
-    # deploy/wan/lowmem_convert.py: the same converter with a loader that casts shard by shard (peak ~40 GB, not ~72)
-    "$VENV/bin/python" -I "$ROOT/deploy/wan/lowmem_convert.py" "$src" "$bf" \
-      > "$MUX_HOME/logs/video-wan-convert-$name.log" 2>&1 || { echo "✗ conversion failed: tail $MUX_HOME/logs/video-wan-convert-$name.log"; tail -5 "$MUX_HOME/logs/video-wan-convert-$name.log"; exit 1; }
+  have_src=$(du -sg "$COLD/$name-src" 2>/dev/null | awk '{print $1+0}'); have_bf=$(du -sg "$bf" 2>/dev/null | awk '{print $1+0}')
+  # at most on the drive at once: the official weights (126 GB) and the bf16 copy (58); the official weights go before
+  # the int8 (31) is written, unless --keep-source keeps everything (then all three)
+  if [ -n "$KEEP_SRC" ]; then need=$((126 + 58 + 31 - ${have_src:-0} - ${have_bf:-0})); else need=$((126 + 58 - ${have_src:-0} - ${have_bf:-0})); fi
+  [ "$need" -gt 0 ] || need=0
+  if [ -f "$bf/high_noise_model.safetensors" ] && [ -f "$bf/low_noise_model.safetensors" ] && [ -f "$bf/vae.safetensors" ] && [ -z "$KEEP_SRC" ]; then
+    need=31   # bf16 done: only the int8 is still to be written (the official weights are deleted first)
+  fi
+  [ "$(free_gb "$DRIVE")" -ge $((need + 20)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; $name needs ~$need GB more there and 20 kept free"; exit 1; }
+  src="$COLD/$name-src"
+  if [ -f "$bf/high_noise_model.safetensors" ] && [ -f "$bf/low_noise_model.safetensors" ] && [ -f "$bf/vae.safetensors" ]; then
+    echo "  $name: bf16 already on the drive ($bf): no download"
+  else
+    echo "  $name: $repo @ ${rev%"${rev#????????}"} (126 GB)"
+    h3_fetch "$repo" "$rev" "$M/$name-src" --include "high_noise_model/*" --include "low_noise_model/*" \
+      --include "models_t5_umt5-xxl-enc-bf16.pth" --include "Wan2.1_VAE.pth" --include "google/*" --include "configuration.json" --include "README.md"
+    src=$FETCHED
+    curl -sf "https://huggingface.co/api/models/$repo/revision/$rev?blobs=true" | node -e '
+      let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const f of JSON.parse(s).siblings)if(f.lfs&&/^(high_noise_model|low_noise_model)\/|^models_t5|^Wan2\.1_VAE/.test(f.rfilename))console.log(f.lfs.sha256+"  "+f.rfilename)})' > "$src/SHA256SUMS"
+    [ -s "$src/SHA256SUMS" ] || { echo "✗ could not read the Hub's SHA-256 records for $repo"; exit 1; }
+    h3_sha_check "$src" "$src/SHA256SUMS"
+    if [ ! -f "$bf/high_noise_model.safetensors" ] || [ ! -f "$bf/low_noise_model.safetensors" ] || [ ! -f "$bf/vae.safetensors" ]; then
+      free_mem
+      wait_mem 45 "converting $name to bf16"
+      echo "  $name: converting to bf16 on the drive → $bf (mlx-video's converter, one shard at a time; tens of minutes)"
+      mkdir -p "$bf"
+      # deploy/wan/lowmem_convert.py: the same converter with a loader that casts shard by shard (peak ~40 GB, not ~72)
+      "$VENV/bin/python" -I "$ROOT/deploy/wan/lowmem_convert.py" "$src" "$bf" \
+        > "$MUX_HOME/logs/video-wan-convert-$name.log" 2>&1 || { echo "✗ conversion failed: tail $MUX_HOME/logs/video-wan-convert-$name.log"; tail -5 "$MUX_HOME/logs/video-wan-convert-$name.log"; exit 1; }
+    fi
+  fi
+  if [ -z "$KEEP_SRC" ] && [ -f "$bf/high_noise_model.safetensors" ] && [ -f "$bf/low_noise_model.safetensors" ]; then
+    rm -rf "$src"; echo "  $name: the official weights deleted from the drive now that bf16 is there (room for the int8)"
   fi
   wait_mem 40 "quantizing $name to int8"
   echo "  $name: int8 (group 64) on the drive → $dst"

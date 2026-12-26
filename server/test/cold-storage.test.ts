@@ -226,3 +226,16 @@ test("making room for an install: idle folders go out least recently used first,
     assert.equal(storage.folders().find((f) => f.path.endsWith(first))!.state, "external");
   } finally { saveSettings({ coldKeepInternal: [] }); }
 });
+
+test("a copy matches with times up to 2 s apart (exFAT rounds), never with another size, and says what differs", () => {
+  const a = new Map([["m.safetensors", { size: 10, mtime: 1000 }], ["l", { size: 0, mtime: 0, link: "x" }]]);
+  const b = (f: Record<string, unknown>) => new Map([["m.safetensors", { size: 10, mtime: 1000, ...f }], ["l", { size: 0, mtime: 0, link: "x" }]]);
+  assert.equal(storage.manifestDiff(a, b({ mtime: 1001 })), null, "a second off is the drive's rounding");
+  assert.equal(storage.manifestDiff(a, b({ mtime: 998 })), null);
+  assert.match(storage.manifestDiff(a, b({ mtime: 1003 })) ?? "", /time differs by 3 s/);
+  assert.match(storage.manifestDiff(a, b({ size: 9 })) ?? "", /9 bytes, not 10/);
+  assert.match(storage.manifestDiff(a, new Map([["m.safetensors", { size: 10, mtime: 1000 }]])) ?? "", /^l is missing/);
+  const extra = b({}); extra.set("new", { size: 1, mtime: 1 });
+  assert.match(storage.manifestDiff(a, extra) ?? "", /^new is extra/);
+  assert.ok(!storage.sameManifest(a, b({ size: 11 })));
+});

@@ -150,11 +150,21 @@ export async function manifest(dir: string): Promise<Manifest> {
   return out;
 }
 
-export function sameManifest(a: Manifest, b: Manifest): boolean {
-  if (a.size !== b.size) return false;
-  for (const [k, v] of a) { const w = b.get(k); if (!w || w.size !== v.size || w.mtime !== v.mtime || w.link !== v.link) return false; }
-  return true;
+/** The first difference between two manifests, in words, or null when they match. Times may differ by up to 2 s: a
+ *  drive formatted exFAT or FAT keeps coarser times than APFS and rounds some (12.996 s is kept as 13.00 s), so an exact
+ *  second turned a good copy of fasth3-omni-8step into "does not match" on every try (2026-12-25). Sizes stay exact. */
+export function manifestDiff(a: Manifest, b: Manifest): string | null {
+  for (const [k, v] of a) {
+    const w = b.get(k);
+    if (!w) return `${k} is missing`;
+    if (w.link !== v.link) return `${k}: the link differs`;
+    if (w.size !== v.size) return `${k}: ${w.size} bytes, not ${v.size}`;
+    if (Math.abs(w.mtime - v.mtime) > 2) return `${k}: its time differs by ${Math.abs(w.mtime - v.mtime)} s`;
+  }
+  for (const k of b.keys()) if (!a.has(k)) return `${k} is extra`;
+  return null;
 }
+export const sameManifest = (a: Manifest, b: Manifest): boolean => manifestDiff(a, b) === null;
 const totals = (m: Manifest) => ({ bytes: [...m.values()].reduce((a, v) => a + v.size, 0), files: m.size });
 
 export class Aborted extends Error {}
@@ -287,7 +297,8 @@ async function doOut(mv: Move) {
     const part = `${cold}.partial`;
     await fsp.rm(part, { recursive: true, force: true });
     await copyTree(src, part, (n) => { mv.done += n; }, () => mv.abort);
-    if (!sameManifest(here, await manifest(part))) { await fsp.rm(part, { recursive: true, force: true }); throw new Error("the copy on the drive does not match"); }
+    const diff = manifestDiff(here, await manifest(part));
+    if (diff) { await fsp.rm(part, { recursive: true, force: true }); throw new Error(`the copy on the drive does not match (${diff})`); }
     await fsp.rm(cold, { recursive: true, force: true });
     await fsp.rename(part, cold);
     measured(mv);
@@ -317,7 +328,8 @@ async function doIn(mv: Move) {
   const part = `${f.path}.partial-in`;
   await fsp.rm(part, { recursive: true, force: true });
   await copyTree(cold, part, (n) => { mv.done += n; }, () => false);
-  if (!sameManifest(there, await manifest(part))) { await fsp.rm(part, { recursive: true, force: true }); throw new Error("the copy on the internal disk does not match the drive's"); }
+  const diff = manifestDiff(there, await manifest(part));
+  if (diff) { await fsp.rm(part, { recursive: true, force: true }); throw new Error(`the copy on the internal disk does not match the drive's (${diff})`); }
   if (existsSync(f.path)) await fsp.rm(f.path, { recursive: true, force: true }); // a leftover of an interrupted delete
   await fsp.rename(part, f.path);
   measured(mv);
