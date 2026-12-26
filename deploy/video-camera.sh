@@ -219,7 +219,7 @@ if [ -n "$RAILWAY" ]; then
   git -C "$ROOT" worktree remove --force "$WT"
   i=0; until gw GET /routes | js 'process.exit(j.some(r=>r.name==="video-camera")?0:1)' 2>/dev/null; do i=$((i + 10)); [ $i -lt 900 ] || { echo "✗ the gateway has no route video-camera after 15 min"; exit 1; }; sleep 10; done
   i=0; until gw GET /models | js 'process.exit(j.some(m=>m.id==="mac-studio/'$MODEL_ID'"&&m.enabled)?0:1)' 2>/dev/null; do i=$((i + 5)); [ $i -lt 180 ] || { echo "✗ the gateway has not synced mac-studio/$MODEL_ID"; exit 1; }; sleep 5; done
-  gw GET /tenants | js 'for (const t of j) if (t.id === "thread" && t.allowed.length && !t.allowed.includes("video-camera")) console.log(JSON.stringify({ allowed: [...t.allowed, "video-camera"] }))' > "$MUX_HOME/logs/video-camera-tenant.json"
+  gw GET /tenants | js 'for (const t of j) if (t.id === "thread" && t.allowed.some((x) => !x.startsWith("+")) && !t.allowed.includes("video-camera")) console.log(JSON.stringify({ allowed: [...t.allowed, "video-camera"] }))' > "$MUX_HOME/logs/video-camera-tenant.json"
   [ -s "$MUX_HOME/logs/video-camera-tenant.json" ] && gw PUT /tenants/thread "$(cat "$MUX_HOME/logs/video-camera-tenant.json")" >/dev/null && echo "  thread: video-camera allowed"
   echo "  ✓ Railway mux: route video-camera → mac-studio/$MODEL_ID"
 fi

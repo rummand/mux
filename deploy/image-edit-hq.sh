@@ -92,7 +92,7 @@ if [ -n "$RAILWAY" ]; then
   gw() { curl -sf -X "$1" -H "Authorization: Bearer $MUX_GATEWAY_ADMIN_TOKEN" -H "content-type: application/json" ${3:+-d "$3"} "$GW/api/admin$2"; }
   i=0; until gw GET /models | js 'process.exit(j.some(m=>m.id==="mac-studio/'$HQ_ID'"&&m.enabled)?0:1)' 2>/dev/null; do i=$((i + 5)); [ $i -lt 180 ] || { echo "✗ the gateway has not synced mac-studio/$HQ_ID"; exit 1; }; sleep 5; done
   gw PUT /routes/image-edit-hq '{"kind":"image","strategy":"priority","candidates":["mac-studio/'$HQ_ID'","mac-studio/flux2-klein-4b-q4"]}' >/dev/null
-  gw GET /tenants | js 'for (const t of j) if (t.id === "thread" && t.allowed.length && !t.allowed.includes("image-edit-hq")) console.log(JSON.stringify({ allowed: [...t.allowed, "image-edit-hq"] }))' > "$MUX_HOME/logs/image-edit-hq-tenant.json"
+  gw GET /tenants | js 'for (const t of j) if (t.id === "thread" && t.allowed.some((x) => !x.startsWith("+")) && !t.allowed.includes("image-edit-hq")) console.log(JSON.stringify({ allowed: [...t.allowed, "image-edit-hq"] }))' > "$MUX_HOME/logs/image-edit-hq-tenant.json"
   [ -s "$MUX_HOME/logs/image-edit-hq-tenant.json" ] && gw PUT /tenants/thread "$(cat "$MUX_HOME/logs/image-edit-hq-tenant.json")" >/dev/null && echo "  thread: image-edit-hq allowed"
   echo "  ✓ Railway mux: route image-edit-hq"
 fi

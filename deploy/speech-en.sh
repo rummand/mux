@@ -55,7 +55,7 @@ api GET /routes > "$T/routes.json"
 R=$(node -e 'const j=require(process.argv[1]);const r=j.find(x=>x.name==="speak");const c=r?r.candidates:[];for(const id of ["piper-da","bloom-kokoro-en"])if(!c.includes(id))c.push(id);console.log(JSON.stringify({kind:"speech",strategy:r?r.strategy:"priority",candidates:c,description:r?r.description:"Text to speech: OpenAI'"'"'s /v1/audio/speech"}))' "$T/routes.json")
 api PUT /routes/speak "$R" >/dev/null && echo "  speak: $(echo "$R" | js 'console.log(j.candidates.join(" → "))')"
 # bloom's test tenant on this Mac lists its routes: speak is added (the owner approved this one change)
-api GET /tenants | js 'for (const t of j) if (t.id === "bloom-design-composer-test" && t.allowed.length && !t.allowed.includes("speak")) console.log(JSON.stringify({ allowed: [...t.allowed, "speak"] }))' > "$T/tenant.json"
+api GET /tenants | js 'for (const t of j) if (t.id === "bloom-design-composer-test" && t.allowed.some((x) => !x.startsWith("+")) && !t.allowed.includes("speak")) console.log(JSON.stringify({ allowed: [...t.allowed, "speak"] }))' > "$T/tenant.json"
 if [ -s "$T/tenant.json" ]; then api PUT /tenants/bloom-design-composer-test "$(cat "$T/tenant.json")" >/dev/null && echo "  bloom-design-composer-test: speak allowed"; fi
 
 if [ -n "$TEST" ]; then

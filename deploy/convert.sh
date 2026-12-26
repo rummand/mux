@@ -67,7 +67,7 @@ M=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"LibreO
 api POST /models "$M" >/dev/null 2>&1 || api PATCH "/models/$MODEL_ID" "$M" >/dev/null
 api PUT /routes/convert '{"kind":"document","strategy":"priority","candidates":["'$MODEL_ID'"]}' >/dev/null
 # bloom's test tenant on this Mac lists its routes: convert is added (the owner approved this one change)
-api GET /tenants | js 'for (const t of j) if (t.id === "bloom-design-composer-test" && t.allowed.length && !t.allowed.includes("convert")) console.log(JSON.stringify({ allowed: [...t.allowed, "convert"] }))' > "$MUX_HOME/logs/convert-tenant.json"
+api GET /tenants | js 'for (const t of j) if (t.id === "bloom-design-composer-test" && t.allowed.some((x) => !x.startsWith("+")) && !t.allowed.includes("convert")) console.log(JSON.stringify({ allowed: [...t.allowed, "convert"] }))' > "$MUX_HOME/logs/convert-tenant.json"
 if [ -s "$MUX_HOME/logs/convert-tenant.json" ]; then api PUT /tenants/bloom-design-composer-test "$(cat "$MUX_HOME/logs/convert-tenant.json")" >/dev/null && echo "  bloom-design-composer-test: convert allowed"; fi
 api GET /settings | js 'console.log("  settings.convertTenants: " + JSON.stringify(j.convertTenants))' || true
 
