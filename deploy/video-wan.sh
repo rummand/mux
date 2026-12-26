@@ -69,14 +69,17 @@ FREED=
 free_mem() {
   [ -n "$FREE_MEM" ] || return 0
   for id in ${WAN_FREE_MODELS:-qwen3.6-35b-a3b}; do
-    if api POST "/models/$id/unload" '{}' | grep -q '"ok":true'; then
-      echo "  unloaded $id for the conversion (--free-memory; loaded again when this ends)"
+    # switched off first, then unloaded: a chat request would otherwise load it straight back (2026-12-26: the test
+    # found 31 GB free just after the unload); its routes use their next candidate meanwhile (owner: "1")
+    api PATCH "/models/$id" '{"enabled":false}' >/dev/null || true
+    if api POST "/models/$id/unload" '{}' | grep -q '"ok":true' || true; then
+      echo "  $id switched off and unloaded for the conversion or test (--free-memory; back on when this ends)"
       case " $FREED " in *" $id "*) ;; *) FREED="$FREED $id" ;; esac
     fi
   done
   sleep 5
 }
-reload_freed() { for id in $FREED; do api POST "/models/$id/load" '{}' >/dev/null && echo "  loaded $id again" || echo "  $id: load it again by hand (POST /models/$id/load)"; done; }
+reload_freed() { for id in $FREED; do api PATCH "/models/$id" '{"enabled":true}' >/dev/null || echo "  ✗ $id: switch it on by hand (PATCH /models/$id {enabled:true})"; api POST "/models/$id/load" '{}' >/dev/null && echo "  $id on and loaded again" || echo "  $id: on; load it by hand (POST /models/$id/load)"; done; }
 # hold_cold: cold storage's automatic moves wait while a conversion writes to the drive (they would take its room:
 # 2026-12-26, ~160 GB of idle folders were going out to a drive with 96 GB free); the EXIT trap turns them back on
 HELD=

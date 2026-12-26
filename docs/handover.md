@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`--free-memory` switches qwen3.6 off as well as unloading it** (`video-wan.sh`, `video-hunyuan.sh`; owner chose "1": off during each test, its routes use their next candidate meanwhile), and back on and loaded when the script ends: after the restart chat requests loaded it straight back and the tests found 21–31 GB free. **On the Mac:** nothing; the two tests run next.
+
 - 2026-12-26 · (this commit) · **The Mac restarted through mux** (`restart-mac.sh`, 13:48 UTC, back by itself in ~2 min, swap 28 GB → 0); `restart-mac.sh --check` now also prints vm_stat's breakdown (wired, compressed, file-backed): after the restart the video servers still counted only 20–31 GB free with qwen3.6 unloaded, so Wan (64 GB) and HunyuanVideo (48 GB) tests still refuse. **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · **`deploy/restart-mac.sh`** (owner: *"Use mux to restart the Mac"*, to clear ~37 GB of swap): restarts in 60 s through System Events only if mux will come back by itself (automatic login set, FileVault off) and no model job is busy; `--check` only reports, with swap and the biggest processes. **On the Mac:** nothing.

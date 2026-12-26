@@ -148,9 +148,12 @@ for f in $FOLDERS; do h3_in "$MODEL_ID" "$f"; done
 FREED=
 if [ -n "$FREE_MEM" ]; then
   for id in ${HUNYUAN_FREE_MODELS:-qwen3.6-35b-a3b}; do
-    api POST "/models/$id/unload" '{}' | grep -q '"ok":true' && { FREED="$FREED $id"; echo "  unloaded $id for the test (--free-memory; loaded again when this ends)"; }
+    # switched off, then unloaded: a chat request would load it straight back otherwise (owner, 2026-12-26: "1")
+    api PATCH "/models/$id" '{"enabled":false}' >/dev/null || true
+    api POST "/models/$id/unload" '{}' >/dev/null || true
+    FREED="$FREED $id"; echo "  $id switched off and unloaded for the test (--free-memory; back on when this ends)"
   done
-  trap 'for id in $FREED; do api POST "/models/$id/load" "{}" >/dev/null && echo "  loaded $id again"; done' EXIT
+  trap 'for id in $FREED; do api PATCH "/models/$id" "{\"enabled\":true}" >/dev/null || echo "  ✗ $id: switch it on by hand"; api POST "/models/$id/load" "{}" >/dev/null && echo "  $id on and loaded again"; done' EXIT
 fi
 REF="$MUX_HOME/logs/hunyuan-reference.png"
 [ -s "$REF" ] || curl -sf -H "content-type: application/json" \
