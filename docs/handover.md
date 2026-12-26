@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`deploy/face-rig.sh --render`**: a real Blender face-rig performance, grey like a viewport: MPFB's MakeHuman head with the faceunits01 pack's ARKit face shapes (the same 52 names Thread's Performer keys), keyed from `server/rig/*.json` (snarl, tongue out, neutral), Eevee on the Mac, an mp4 printed base64 in the log. Downloads MakeHuman system assets (CC0) and faceunits01 to the drive. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · **`deploy/face-rig.sh --probe`**: installs MPFB 2 (MakeHuman for Blender, GPL-3.0 code, CC0 assets) into the Mac's Blender and prints what it offers headless, the first step of a real Blender face rig for Thread's Performer (owner: "thought u used blender"; the first transfer test used a generated clay clip). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · **Performance transfer works on `video-hq-25` with Layout-To-Render** (Thread's Character and performance proposal, owner: "Go"): a grey clay head clip drives a fictional character through a snarl and a tongue-out, 5 s 768×1344 in 771 s at 40.5 GB peak; the face drifts from the portrait (`docs/video-hq-25.md`). Video yield (191a29f) deployed with `cold-storage.sh`. **On the Mac:** kickstart `com.mux.video-wan` and `com.mux.video-hunyuan` while idle so they report `need_gb`.

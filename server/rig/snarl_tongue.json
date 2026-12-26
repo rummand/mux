@@ -1,0 +1,11 @@
+{"frames": 120, "fps": 24, "size": "768x1344",
+ "keys": {
+  "1":   {},
+  "18":  {},
+  "32":  {"noseSneerLeft": 1, "noseSneerRight": 1, "mouthUpperUpLeft": 0.9, "mouthUpperUpRight": 0.9, "browDownLeft": 0.9, "browDownRight": 0.9, "cheekSquintLeft": 0.6, "cheekSquintRight": 0.6, "eyeSquintLeft": 0.5, "eyeSquintRight": 0.5, "mouthStretchLeft": 0.4, "mouthStretchRight": 0.4, "mouthLowerDownLeft": 0.5, "mouthLowerDownRight": 0.5, "jawOpen": 0.12},
+  "52":  {"noseSneerLeft": 1, "noseSneerRight": 1, "mouthUpperUpLeft": 0.9, "mouthUpperUpRight": 0.9, "browDownLeft": 0.9, "browDownRight": 0.9, "cheekSquintLeft": 0.6, "cheekSquintRight": 0.6, "eyeSquintLeft": 0.5, "eyeSquintRight": 0.5, "mouthStretchLeft": 0.4, "mouthStretchRight": 0.4, "mouthLowerDownLeft": 0.5, "mouthLowerDownRight": 0.5, "jawOpen": 0.12},
+  "68":  {"jawOpen": 0.55, "tongueOut": 1, "browDownLeft": 0.6, "browDownRight": 0.6, "noseSneerLeft": 0.4, "noseSneerRight": 0.4, "mouthUpperUpLeft": 0.5, "mouthUpperUpRight": 0.5},
+  "92":  {"jawOpen": 0.55, "tongueOut": 1, "browDownLeft": 0.6, "browDownRight": 0.6, "noseSneerLeft": 0.4, "noseSneerRight": 0.4, "mouthUpperUpLeft": 0.5, "mouthUpperUpRight": 0.5},
+  "110": {},
+  "120": {}
+ }}

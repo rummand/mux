@@ -3,6 +3,8 @@
 # "thought u used blender"). MPFB 2 (MakeHuman for Blender; code GPL-3.0, MakeHuman assets CC0) installed into the
 # Mac's Blender from extensions.blender.org, then probed headless.
 #   ./deploy/face-rig.sh --probe     install MPFB if missing and print what it offers headless
+#   ./deploy/face-rig.sh --render [job.json]   render a performance (default server/rig/snarl_tongue.json) grey, as an mp4
+#                                     and print it base64 between B64-BEGIN/B64-END so it can be fetched from the log
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BLENDER="${MUX_SCENE_BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}"
@@ -14,5 +16,31 @@ if ! "$BLENDER" -b --command extension list 2>/dev/null | grep -qi mpfb; then
   "$BLENDER" -b --online-mode --command extension install --enable mpfb 2>&1 | tail -4 | sed 's/^/  /' || true
 fi
 "$BLENDER" -b --command extension list 2>/dev/null | grep -i -A2 mpfb | sed 's/^/  /' || echo "  ✗ MPFB not installed"
+if [ "${1:-}" = "--render" ]; then
+  JOB="${2:-$ROOT/server/rig/snarl_tongue.json}"
+  # MakeHuman asset packs: system assets (CC0) and faceunits01 (ARKit face units); downloaded to the drive (owner's rule)
+  PK="/Volumes/PortableSSD/mux-cold/makehuman-packs"; [ -d /Volumes/PortableSSD ] || PK="$HOME/.mux/makehuman-packs"
+  mkdir -p "$PK"
+  for u in https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/makehuman_system_assets_cc0.zip https://files.makehumancommunity.org/functional/faceunits01.zip; do
+    f="$PK/$(basename "$u")"; [ -s "$f" ] || { curl -sfL -o "$f.part" "$u" && mv "$f.part" "$f"; }
+    echo "  pack $(basename "$f"): $(du -h "$f" | cut -f1)"
+  done
+  unzip -l "$PK/faceunits01.zip" | grep -i -E "licen|readme" | sed 's/^/  /' || true
+  unzip -p "$PK/faceunits01.zip" '*LICENSE*' '*license*' 2>/dev/null | head -5 | sed 's/^/  licence: /' || true
+  WORK="$HOME/.mux/rig/$(date +%Y%m%d-%H%M%S)"; mkdir -p "$WORK"
+  MARK="$HOME/.mux/rig/.packs-installed"
+  if [ -f "$MARK" ]; then PACKS='[]'; else PACKS="[\"$PK/makehuman_system_assets_cc0.zip\", \"$PK/faceunits01.zip\"]"; fi
+  python3 -c "import json,sys;j=json.load(open('$JOB'));j['out']='$WORK';j['packs']=$PACKS;json.dump(j,open('$WORK/job.json','w'))"
+  echo "→ render in Blender (MPFB human, ARKit face units, clay)"
+  t0=$(date +%s)
+  "$BLENDER" -b --python "$ROOT/server/rig/render_performance.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | head -80
+  ls "$WORK"/f_*.png >/dev/null 2>&1 || { echo "✗ no frames"; exit 1; }
+  touch "$MARK"
+  FPS=$(python3 -c "import json;print(json.load(open('$WORK/job.json')).get('fps',24))")
+  ffmpeg -v error -y -framerate "$FPS" -pattern_type glob -i "$WORK/f_*.png" -c:v libx264 -crf 20 -pix_fmt yuv420p "$WORK/performer.mp4"
+  echo "  rendered in $(( $(date +%s) - t0 )) s: $WORK/performer.mp4 ($(du -h "$WORK/performer.mp4" | cut -f1))"
+  echo "B64-BEGIN"; base64 -i "$WORK/performer.mp4" | fold -w 120; echo "B64-END"
+  exit 0
+fi
 echo "→ probe"
 "$BLENDER" -b --online-mode --python "$ROOT/server/rig/probe_mpfb.py" 2>&1 | grep -E '^MUX|Error|Traceback' | sed 's/^MUX /  /' | head -80
