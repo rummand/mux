@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **HunyuanVideo's sliced attention takes `query=`/`key=`/`value=`** (diffusers calls it by keyword; the first test clip on the Mac failed with "sdpa() missing 3 required positional arguments"; tested both ways), and **`video-wan.sh --free-memory` also unloads qwen3.6 before the test clip** (it wanted 64 GB and found 37). Wan I2V still waits for ~32 GB more on the drive (162 free, 194 wanted). **On the Mac:** nothing; queued.
+
 - 2026-12-26 · (this commit) · **Wan 2.2 T2V converted** (bf16 in 12 min, int8 40 GB on the drive) and three installer fixes: `video-wan.sh` stopped when mux's answer to the wan-adult LoRA set came back empty under `curl -f` (now it prints mux's code and body and goes on); its drive check keeps 10 GB, not 20, since cold storage waits during the conversion (I2V wants 184 GB at once; the drive has ~163 + 40 when T2V comes in); `video-hunyuan.sh --free-memory` unloads qwen3.6 for the test clip (HunyuanVideo wants 48 GB free and waited 15 min at 28 GB). **On the Mac:** nothing; queued. Owner decision pending: big video jobs (HunyuanVideo 48 GB, Wan) don't fit beside qwen3.6 (33 GB) and the ~40 GB other apps hold.
 
 - 2026-12-26 · (this commit) · **`video-wan.sh` holds cold storage's automatic moves while it converts on the drive**, and turns them back on when the conversions end (or the script exits): idle folders going out would otherwise take the room its bf16 copy needs. The Omni folder went out after the 2 s fix (the drive's time rounding was the cause). **On the Mac:** nothing.

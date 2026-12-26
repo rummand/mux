@@ -298,7 +298,10 @@ whole = attn(q, k, v, attn_mask=mask)
 sliced = hs.chunked_attention(attn, lambda xs, d: np.concatenate(xs, axis=d), budget=2 * 37 * 4 * 5)(q, k, v, attn_mask=mask)   # 5 rows a slice
 assert np.allclose(whole, sliced), np.abs(whole - sliced).max()
 assert np.allclose(hs.chunked_attention(attn, None, budget=10**9)(q, k, v, attn_mask=mask), whole)   # under budget: whole
+by_name = hs.chunked_attention(attn, lambda xs, d: np.concatenate(xs, axis=d), budget=2 * 37 * 4 * 5)(query=q, key=k, value=v, attn_mask=mask)
+assert np.allclose(whole, by_name)   # diffusers passes query=, key=, value= (the Mac's first run failed on that, 2026-12-26)
 ok("attention in slices of queries (the mask's rows cut with them) equals attention whole")
+ok("the same when called with query=, key=, value= as diffusers does")
 
 # ── with PyTorch (the Mac's venv): conv3d by frames and sliced SDPA against PyTorch's own ──────────────────────────
 try:

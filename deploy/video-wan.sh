@@ -282,6 +282,7 @@ if [ -n "$TEST" ]; then
   h3_in "$MODEL_ID" "$T2V"
   h3_in "$MODEL_ID" "$LIGHT"
   if [ -n "$I2V_ON" ]; then h3_in "$MODEL_ID" "$I2V"; fi
+  free_mem   # the test clip wants up to 64 GB of memory (--free-memory: qwen3.6 waits until this ends)
   echo "→ test clips straight from the server (2 s, 832x480, Lightning 4 steps; load ~60 GB for the job: minutes)"
   printf '%s' '{"model":"video-wan","prompt":"A red bicycle leaning on a brick wall in soft morning light, the camera slowly pans right","seconds":2,"size":"832x480","seed":7}' > "$MUX_HOME/logs/video-wan-t2v.req"
   wan_clip video-wan-test-t2v "$MUX_HOME/logs/video-wan-t2v.req"

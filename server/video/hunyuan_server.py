@@ -215,7 +215,11 @@ def chunked_attention(orig, cat, budget=None, applies=lambda q: True):
     """scaled_dot_product_attention in slices of queries when the scores would pass `budget` bytes. Each slice is the
     same sum as the whole (softmax runs over keys, which are never cut), so the result is equal. `cat` joins the slices
     on the query axis (torch.cat); `applies(q)` says whether to slice (only on MPS)."""
-    def sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, **kw):
+    def sdpa(q=None, k=None, v=None, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, **kw):
+        # diffusers calls it with keywords (query=, key=, value=), as torch names them: both spellings are taken
+        q = kw.pop("query") if q is None else q
+        k = kw.pop("key") if k is None else k
+        v = kw.pop("value") if v is None else v
         limit = ATTN_BUDGET if budget is None else budget
         if is_causal or len(q.shape) != 4 or not applies(q):
             return orig(q, k, v, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal, scale=scale, **kw)
