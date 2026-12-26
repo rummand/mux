@@ -61,6 +61,9 @@ db.exec(`CREATE TABLE IF NOT EXISTS loras (
   sha256 TEXT NOT NULL DEFAULT '', owner TEXT, tenants TEXT, status TEXT NOT NULL DEFAULT 'ready', error TEXT, added_at INTEGER NOT NULL, notes TEXT NOT NULL DEFAULT '')`);
 // 2026-12-25: adult LoRAs (video-wan), behind "+adult-loras"
 try { db.exec("ALTER TABLE loras ADD COLUMN adult INTEGER NOT NULL DEFAULT 0"); } catch { /* there already */ }
+// 2026-12-26: notes came with the CREATE above, so a table made before it lacked the column ("table loras has no column
+// named notes" on the Mac when the wan-adult set was added)
+try { db.exec("ALTER TABLE loras ADD COLUMN notes TEXT NOT NULL DEFAULT ''"); } catch { /* there already */ }
 
 export interface Lora {
   id: string; name: string; family: LoraFamily; routes: string[]; kind: LoraKind; licence: string; credit: string; source_url: string;

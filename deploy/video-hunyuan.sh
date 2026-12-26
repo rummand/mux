@@ -159,7 +159,12 @@ REF="$MUX_HOME/logs/hunyuan-reference.png"
 [ -s "$REF" ] || { echo "✗ no reference picture from the image server (:8312)"; exit 1; }
 BODY="$MUX_HOME/logs/video-hunyuan-test.json"
 node -e 'const fs=require("fs");fs.writeFileSync(process.argv[2],JSON.stringify({model:"video-hunyuan",prompt:"The woman smiles, turns her head toward the passing traffic and brushes her hair back; the camera slowly pushes in",seconds:2,size:"848x480",seed:7,image_b64:fs.readFileSync(process.argv[1]).toString("base64")}))' "$REF" "$BODY"
-ID=$(curl -sf -H "content-type: application/json" --data-binary "@$BODY" "http://127.0.0.1:$PORT/v1/videos/generations" | js 'console.log(j.id)')
+# the agent was just (re)started above: wait for it to answer before sending the job (2026-12-26 the job went to a
+# server still starting, the empty answer stopped the script with a JSON error)
+n=0; until curl -sf "http://127.0.0.1:$PORT/v1/models" >/dev/null; do n=$((n + 1)); [ $n -lt 60 ] || { echo "✗ the server on :$PORT did not answer in 5 minutes: tail $MUX_HOME/logs/video-hunyuan.log"; exit 1; }; sleep 5; done
+ANS=$(curl -s -H "content-type: application/json" --data-binary "@$BODY" -w '\n%{http_code}' "http://127.0.0.1:$PORT/v1/videos/generations")
+case "$(printf '%s' "$ANS" | tail -1)" in 2*) ;; *) echo "✗ the server answered $(printf '%s' "$ANS" | tail -1): $(printf '%s' "$ANS" | sed '$d' | head -c 400)"; rm -f "$BODY"; exit 1 ;; esac
+ID=$(printf '%s' "$ANS" | sed '$d' | js 'console.log(j.id)')
 rm -f "$BODY"
 T0=$(date +%s)
 while :; do
