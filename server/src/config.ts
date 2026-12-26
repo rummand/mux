@@ -48,6 +48,9 @@ export const defaultSettings = {
   /** Free memory the Mac keeps for everything else; a load that would go below it is refused. */
   memoryHeadroomGb: 10,
   diskReserveGb: 25,
+  /** GB the external drive keeps free: a folder goes out only if the drive has its size and this left (2026-12-26: the
+   *  drive was at 96 GB free with 160 GB of idle folders queued to go out while Wan 2.2 converted on it). */
+  coldDriveReserveGb: 30,
   /**
    * Catalog ids the owner removed: the autopilot never downloads them again (LFM2.5 24B came back on 2026-12-16, eight
    * days after the owner had it deleted, because nothing remembered that). Removing a model adds its catalog id; to let

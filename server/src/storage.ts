@@ -293,6 +293,8 @@ async function doOut(mv: Move) {
   mv.total = t.bytes;
   let copied = existsSync(cold) && sameManifest(here, await manifest(cold));
   if (!copied) {
+    const room = freeGb(coldRoot()), keep = settings().coldDriveReserveGb;
+    if (room < t.bytes / GB + keep) throw new Error(`the drive has ${room.toFixed(0)} GB free; ${(t.bytes / GB).toFixed(0)} GB with ${keep} GB kept free does not fit`);
     mv.phase = "copying";
     const part = `${cold}.partial`;
     await fsp.rm(part, { recursive: true, force: true });

@@ -27,7 +27,7 @@ const { acquire, release, ModelUnavailable } = await import("../src/runtime/mana
 const { asTenant, enterModel, leaveModel, resetActivityForTests } = await import("../src/activity.js");
 const { registerGateway } = await import("../src/api/gateway.js");
 
-saveSettings({ coldStorageDir: COLD, coldWaitInlineS: 600, diskReserveGb: 0 });
+saveSettings({ coldStorageDir: COLD, coldWaitInlineS: 600, diskReserveGb: 0, coldDriveReserveGb: 0 });
 
 /** A model folder with a few files, a subfolder and a symlink, its files dated in the past. */
 function makeFolder(name: string, mb = 2) {
@@ -238,4 +238,16 @@ test("a copy matches with times up to 2 s apart (exFAT rounds), never with anoth
   const extra = b({}); extra.set("new", { size: 1, mtime: 1 });
   assert.match(storage.manifestDiff(a, extra) ?? "", /^new is extra/);
   assert.ok(!storage.sameManifest(a, b({ size: 11 })));
+});
+
+test("a folder does not go out when the drive would keep less than its reserve, and says why", async () => {
+  const p = join(config.modelsDir, "org--Full-Drive-GGUF"); mkdirSync(p, { recursive: true });
+  writeFileSync(join(p, "model.gguf"), "x".repeat(1024));
+  upsertModel({ id: "full-drive", backend: "llamacpp", kind: "chat", path: join(p, "model.gguf") });
+  saveSettings({ coldDriveReserveGb: 1e9 });
+  try {
+    await assert.rejects(Promise.all(storage.moveModel("full-drive", "out").map((x) => x.promise)), /the drive has \d+ GB free/);
+    assert.ok(existsSync(join(p, "model.gguf")), "still on the internal disk");
+    assert.ok(!existsSync(join(COLD, "org--Full-Drive-GGUF")), "nothing written to the drive");
+  } finally { saveSettings({ coldDriveReserveGb: 0 }); }
 });
