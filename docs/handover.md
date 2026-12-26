@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`video-wan.sh` holds cold storage's automatic moves while it converts on the drive**, and turns them back on when the conversions end (or the script exits): idle folders going out would otherwise take the room its bf16 copy needs. The Omni folder went out after the 2 s fix (the drive's time rounding was the cause). **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · **Cold storage keeps 30 GB free on the drive** (`coldDriveReserveGb`, PATCH /settings): a folder goes out only if the drive has its size and the reserve left, otherwise it stays in and its error says so (tested). The drive had 96–120 GB free with ~160 GB of idle folders queued to go out while Wan 2.2 converts there. **On the Mac:** `./deploy/cold-storage.sh` (queued); then decide what can leave the drive for good (the H3 base, 78 GB, is the biggest thing on it not in use).
 
 - 2026-12-26 · (this commit) · **Wan's shard-by-shard converter casts on the CPU, one tensor at a time**: the first run on the Mac died with Metal's GPU timeout (`kIOGPUCommandBufferCallbackErrorTimeout`) evaluating a whole 10 GB shard in one batch. Still bit-equal on the synthetic test. **On the Mac:** nothing; Wan runs again in the queue.

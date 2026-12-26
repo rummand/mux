@@ -77,7 +77,17 @@ free_mem() {
   sleep 5
 }
 reload_freed() { for id in $FREED; do api POST "/models/$id/load" '{}' >/dev/null && echo "  loaded $id again" || echo "  $id: load it again by hand (POST /models/$id/load)"; done; }
-trap reload_freed EXIT
+# hold_cold: cold storage's automatic moves wait while a conversion writes to the drive (they would take its room:
+# 2026-12-26, ~160 GB of idle folders were going out to a drive with 96 GB free); the EXIT trap turns them back on
+HELD=
+hold_cold() {
+  [ -z "$HELD" ] || return 0
+  if [ "$(api GET /settings | js 'console.log(j.coldStorageAuto ? 1 : 0)')" = 1 ] && api PATCH /settings '{"coldStorageAuto":false}' >/dev/null; then
+    HELD=1; echo "  cold storage's automatic moves wait while the conversion writes to the drive"
+  fi
+}
+release_cold() { [ -z "$HELD" ] || { api PATCH /settings '{"coldStorageAuto":true}' >/dev/null && echo "  cold storage's automatic moves on again"; }; }
+trap 'reload_freed; release_cold' EXIT
 feature() { curl -sf "$1/health" | js 'process.exit((j.features||[]).includes("video-wan")?0:1)'; }
 
 echo "→ mlx-video at ${MLXV_REV%"${MLXV_REV#????????}"} (MIT) in $CODE, its locked packages in $VENV (+ torch $TORCH_VER for the converter)"
@@ -114,6 +124,7 @@ fetch_convert() {
   if [ -f "$bf/high_noise_model.safetensors" ] && [ -f "$bf/low_noise_model.safetensors" ] && [ -f "$bf/vae.safetensors" ] && [ -z "$KEEP_SRC" ]; then
     need=31   # bf16 done: only the int8 is still to be written (the official weights are deleted first)
   fi
+  hold_cold
   [ "$(free_gb "$DRIVE")" -ge $((need + 20)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; $name needs ~$need GB more there and 20 kept free"; exit 1; }
   src="$COLD/$name-src"
   if [ -f "$bf/high_noise_model.safetensors" ] && [ -f "$bf/low_noise_model.safetensors" ] && [ -f "$bf/vae.safetensors" ]; then
@@ -163,6 +174,7 @@ if [ -n "$I2V_ON" ]; then
   done
 fi
 
+release_cold; HELD=   # the conversions are done: cold storage may move again (the test below needs it)
 echo "→ Lightning 4-step LoRAs ($LIGHT_REPO @ ${LIGHT_REV%"${LIGHT_REV#????????}"}, Apache-2.0; 4.9 GB)"
 h3_fetch "$LIGHT_REPO" "$LIGHT_REV" "$LIGHT" --include "Wan2.2-T2V-A14B-4steps-lora-rank64-Seko-V2.0/*.safetensors" \
   --include "Wan2.2-I2V-A14B-4steps-lora-rank64-Seko-V1/*.safetensors" --include README.md
