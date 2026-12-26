@@ -41,6 +41,8 @@ for o in [o for o in bpy.data.objects if o.type == "MESH"]:
                         for k2 in kbs:
                             if k2 is not kb: k2.data[i].co += d
                 o.shape_key_remove(kb)
+        # bmesh reads mesh.vertices, not the basis key: copy the baked basis there, or to_mesh undoes the bake
+        for i, v in enumerate(o.data.vertices): v.co = basis.data[i].co
     bm = bmesh.new(); bm.from_mesh(o.data)
     dl = bm.verts.layers.deform.active
     gi = o.vertex_groups[keep_group[0]].index if keep_group and keep_group[0] in o.vertex_groups else None
