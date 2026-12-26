@@ -125,7 +125,7 @@ fetch_convert() {
     need=31   # bf16 done: only the int8 is still to be written (the official weights are deleted first)
   fi
   hold_cold
-  [ "$(free_gb "$DRIVE")" -ge $((need + 20)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; $name needs ~$need GB more there and 20 kept free"; exit 1; }
+  [ "$(free_gb "$DRIVE")" -ge $((need + 10)) ] || { echo "✗ the drive has $(free_gb "$DRIVE") GB free; $name needs ~$need GB more there and 10 kept free"; exit 1; }   # 10: cold storage waits meanwhile (hold_cold)
   src="$COLD/$name-src"
   if [ -f "$bf/high_noise_model.safetensors" ] && [ -f "$bf/low_noise_model.safetensors" ] && [ -f "$bf/vae.safetensors" ]; then
     echo "  $name: bf16 already on the drive ($bf): no download"
@@ -218,12 +218,16 @@ if [ -n "$ADULT" ]; then
   echo "→ adult LoRAs for Wan 2.2 (pinned; docs/video-wan.md says why each passed): seen only by tenants with +adult-loras"
   # mux reads CIVITAI_TOKEN from ~/.mux/civitai.env if it is there, else from its environment (mux.env); never printed
   grep -qs '^CIVITAI_TOKEN=.' "$MUX_HOME/civitai.env" "$MUX_HOME/mux.env" || echo "  (no CIVITAI_TOKEN in $MUX_HOME/civitai.env: the DR34ML4Y pair waits; owner: put CIVITAI_TOKEN=<your Civitai API key> in ~/.mux/civitai.env (chmod 600) and run again)"
-  api POST "/loras/builtins?set=wan-adult" | js 'for (const x of j.data) console.log("  "+x.id+": "+x.status)'
+  # mux's answer is shown either way: a refusal printed its body nowhere and stopped the install at 2026-12-26 02:05
+  ans=$(curl -s -X POST -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" -d '{"set":"wan-adult"}' -w '\n%{http_code}' "$MUX/loras/builtins")
+  code=$(printf '%s' "$ans" | tail -1); body=$(printf '%s' "$ans" | sed '$d')
+  if [ "$code" = 202 ]; then printf '%s' "$body" | js 'for (const x of j.data||[]) console.log("  "+x.id+": "+x.status)'
+  else echo "  ✗ mux answered $code to the wan-adult set: $(printf '%s' "$body" | head -c 400); the rest of the install goes on"; fi
   for _ in $(seq 1 120); do
-    left=$(api GET /loras | js 'const a=j.data.filter(l=>/^wan-(general-nsfw|dr34ml4y)-/.test(l.id));console.log(a.filter(l=>l.status==="fetching").length)')
+    left=$(api GET /loras | js 'const a=j.data.filter(l=>/^wan-(general-nsfw|dr34ml4y)-/.test(l.id));console.log(a.filter(l=>l.status==="fetching").length)' || echo 0)
     [ "$left" = 0 ] && break; sleep 10
   done
-  api GET /loras | js 'for (const l of j.data.filter(l=>/^wan-(general-nsfw|dr34ml4y)-/.test(l.id))) console.log("  "+l.id+": "+l.status+(l.error?" ("+l.error+")":"")+(l.status==="ready"?" "+l.family+", adult "+l.adult:""))'
+  api GET /loras | js 'for (const l of j.data.filter(l=>/^wan-(general-nsfw|dr34ml4y)-/.test(l.id))) console.log("  "+l.id+": "+l.status+(l.error?" ("+l.error+")":"")+(l.status==="ready"?" "+l.family+", adult "+l.adult:""))' || echo "  (mux did not list its LoRAs: GET /loras)"
 fi
 
 if [ -n "$RAILWAY" ]; then

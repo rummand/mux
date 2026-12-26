@@ -15,6 +15,8 @@
 #                                             ~/.mux/civitai.env has CIVITAI_TOKEN; one 2 s 480p image-to-video test clip
 #   ./deploy/video-hunyuan.sh --with-i2v-720  also 720p I2V CFG-distilled (33 GB, 17 after bf16)
 #   ./deploy/video-hunyuan.sh --no-test       without the test clip
+#   ./deploy/video-hunyuan.sh --free-memory   unload qwen3.6 (HUNYUAN_FREE_MODELS) for the test clip, which wants 48 GB
+#                                             free, and load it again when the script ends
 #   ./deploy/video-hunyuan.sh --railway       also on Railway: route video-hunyuan for the tenants in H3_TENANTS (default
 #                                             thread), and the adult LoRAs opened to thread (+adult-loras)
 # Adult LoRAs (Civitai needs an account key to download): owner, put CIVITAI_TOKEN=<your key> in ~/.mux/civitai.env
@@ -36,9 +38,9 @@ REV_720p_t2v=f4dbc4a1efa4ac8ea56680cdf79d9f455105e814
 REV_480p_t2v_distilled=1abb14f06518f37448dcf3a6917dd086dd7045c7
 REV_480p_i2v_step_distilled=854c04a4c8a53d990b418c7478f0802c0fc8c726
 REV_720p_i2v_distilled=a1d10cf3af7978bf090b0ab3d8cd79b143444e23
-TEST=1 RAILWAY= I2V720=
+TEST=1 RAILWAY= I2V720= FREE_MEM=
 while [ $# -gt 0 ]; do
-  case "$1" in --no-test) TEST= ;; --railway) RAILWAY=1 ;; --with-i2v-720) I2V720=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
+  case "$1" in --no-test) TEST= ;; --railway) RAILWAY=1 ;; --with-i2v-720) I2V720=1 ;; --free-memory) FREE_MEM=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
   shift
 done
 
@@ -143,6 +145,13 @@ fi
 echo "→ one 2 s 480p image-to-video clip (step-distilled, 8 steps; estimated ~10 min plus loading)"
 h3_room 75
 for f in $FOLDERS; do h3_in "$MODEL_ID" "$f"; done
+FREED=
+if [ -n "$FREE_MEM" ]; then
+  for id in ${HUNYUAN_FREE_MODELS:-qwen3.6-35b-a3b}; do
+    api POST "/models/$id/unload" '{}' | grep -q '"ok":true' && { FREED="$FREED $id"; echo "  unloaded $id for the test (--free-memory; loaded again when this ends)"; }
+  done
+  trap 'for id in $FREED; do api POST "/models/$id/load" "{}" >/dev/null && echo "  loaded $id again"; done' EXIT
+fi
 REF="$MUX_HOME/logs/hunyuan-reference.png"
 [ -s "$REF" ] || curl -sf -H "content-type: application/json" \
   -d '{"model":"flux2-klein-4b-q4","prompt":"A woman in her thirties with short dark hair in a denim jacket stands on a sunny city street, looking at the camera, natural light","size":"848x480","seed":11}' \
