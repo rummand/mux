@@ -82,9 +82,11 @@ for o in objs:
     for arkit in used:
         kb = find(o, arkit)
         if not kb: continue
-        hit += 1; kb.slider_max = 2.0
+        # the tongue unit barely leaves the mouth at 1: tongueOut alone goes to 3
+        top = 3.0 if arkit == "tongueOut" else 2.0; g = 3.0 if arkit == "tongueOut" else gain
+        hit += 1; kb.slider_max = top
         for f in sorted(frames):
-            kb.value = min(2.0, gain * float(frames[f].get(arkit, 0.0))); kb.keyframe_insert("value", frame=f)
+            kb.value = min(top, g * float(frames[f].get(arkit, 0.0))); kb.keyframe_insert("value", frame=f)
     say("keyed", o.name, hit, "of", len(used), "shape keys", len(keys_of(o)))
 scn = bpy.context.scene; scn.frame_start = 1; scn.frame_end = job.get("frames", 120); scn.render.fps = job.get("fps", 24)
 
@@ -98,7 +100,7 @@ dark = mat("eyes", (0.06, 0.06, 0.065), 0.25); teeth = mat("teeth", (0.7, 0.7, 0
 for o in objs:
     o.data.materials.clear()
     n = o.name.lower()
-    o.data.materials.append(dark if ("eye" in n and "brow" not in n and "lash" not in n) else teeth if "teeth" in n else tongue if "tongue" in n else dark if ("brow" in n or "lash" in n) else clay)
+    o.data.materials.append(dark if (("eye" in n or "high-poly" in n or "low-poly" in n) and "brow" not in n and "lash" not in n) else teeth if "teeth" in n else tongue if "tongue" in n else dark if ("brow" in n or "lash" in n) else clay)
     for m in [m for m in o.modifiers if m.type == "MASK"]: pass
 # frame the head and shoulders
 ws = [h.matrix_world @ v.co for v in h.data.vertices]
