@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { db, now } from "../db.js";
 import { getModel, getRoute, listModels, type Kind } from "../models.js";
-import { acquire, ModelUnavailable, release, upstreamFor } from "../runtime/manager.js";
+import { acquire, attachVideoYield, claimVideoYield, dropVideoYield, ModelUnavailable, release, upstreamFor } from "../runtime/manager.js";
 import type { Tenant } from "../tenants.js";
 import { later, MuxError, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
@@ -129,6 +129,9 @@ async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "up
     }
     ctx.modelId = m.id;
     const tu = performance.now();
+    // A big video job may have switched chat models off for its memory (runtime/videoYield.ts): back on when it ends
+    const hold = claimVideoYield(m.id);
+    let held = false;
     try {
       // The route the caller named goes on as the model's own name; video-depth's control and video-camera's camera
       // are checked above
@@ -142,6 +145,7 @@ async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "up
         if (typeof job.id !== "string") throw new Error("the video server answered without an id");
         const id = `video_${randomBytes(12).toString("hex")}`;
         db.prepare("INSERT INTO video_jobs(id, tenant_id, model_id, upstream_id, created_at) VALUES(?, ?, ?, ?, ?)").run(id, ctx.tenant.id, m.id, job.id, now());
+        if (hold) { attachVideoYield(hold, { url: `${up.baseUrl}/videos/${encodeURIComponent(job.id)}`, headers: up.headers }); held = true; }
         recordSuccess(m.id, null, null);
         return { ...job, id, model: job.model ?? m.id };
       }
@@ -159,6 +163,7 @@ async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "up
       last = `${m.id}: ${(e as Error).message}`;
     } finally {
       release(m.id);
+      if (hold && !held) dropVideoYield(hold, "its job was not accepted");
     }
   }
   if (mismatch) throw new MuxError(400, "lora_family_mismatch", mismatch);

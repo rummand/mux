@@ -95,6 +95,20 @@ export const defaultSettings = {
    * the margin kept free doubles in either.
    */
   governorMeter: "macos" as "macos" | "pages",
+  /**
+   * Video yield (runtime/videoYield.ts, docs/memory.md; owner, 2026-12-26): a video job on this Mac that needs at least
+   * `videoYieldMinGb` and does not fit beside these models (as they are, or loaded back by a chat request) switches them
+   * off and unloads them first (pinned or not, never with a request in flight, never one the owner switched off), and
+   * switches them back on and loads them again when the job ends or fails. Their routes use their next candidate
+   * meanwhile. `videoYieldDrainS`: how long a model's requests in flight are waited for (none new start); past it the
+   * model is kept. `videoYieldWaitS`: how long the freed memory is waited for before the job goes on. A hold lasts at
+   * most `videoYieldMaxMin`. [] turns it off.
+   */
+  videoYieldModels: ["qwen3.6-35b-a3b"] as string[],
+  videoYieldMinGb: 40,
+  videoYieldDrainS: 30,
+  videoYieldWaitS: 30,
+  videoYieldMaxMin: 180,
   retentionDays: 90,
   /** Unload idle models when macOS reports memory pressure (warn or critical). */
   pressureGuard: true,

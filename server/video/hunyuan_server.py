@@ -588,6 +588,7 @@ def _view(self):
 
 vs.Job.__init__, vs.Job.view = _init, _view
 vs.validate, vs.load_pipeline, vs.let_go, vs.render = validate, load_pipeline, let_go, render
+vs.NEED_GB = MIN_FREE_GB   # mux sees what a first clip waits for (48 GB), not the 72 GB on disk
 
 
 def start(port=PORT):

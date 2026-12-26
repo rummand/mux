@@ -18,7 +18,7 @@ import { inflightNow } from "../router/limits.js";
 import { coldRoot, driveOnline, folders, freeGb, moveModel, moving, plan, setFolders, tick as storageTick } from "../storage.js";
 import { inUseNow } from "../activity.js";
 import { live } from "../router/metering.js";
-import { estimateGb, failures, governorUnloadNow, isLoaded, memoryReport, status, unload, warm } from "../runtime/manager.js";
+import { estimateGb, failures, governorUnloadNow, isLoaded, memoryReport, status, unload, videoYield, warm } from "../runtime/manager.js";
 import { live as liveSystem } from "../runtime/live.js";
 import { systemStats } from "../runtime/system.js";
 import { createKey, deleteTenant, getTenant, listKeys, listTenants, revokeKey, upsertTenant } from "../tenants.js";
@@ -109,6 +109,8 @@ export function registerAdmin(app: FastifyInstance) {
       if (!prev) return reply.code(404).send({ error: "no such model" });
       const b = req.body as Partial<Model>;
       if (b.api_key === "••••") delete b.api_key;
+      // The owner's (or a deploy script's) word on enabled stands: a model the video yield switched off is his again
+      if ("enabled" in b) videoYield.ownerSet(id);
       const next = upsertModel({ ...prev, ...b, id });
       const changed = Object.keys(b).filter((k) => JSON.stringify((b as Record<string, unknown>)[k]) !== JSON.stringify((prev as unknown as Record<string, unknown>)[k]));
       if (changed.length) journal({ kind: "model", ref: id, title: `Model ${id}: ${changed.join(", ")}`, before: Object.fromEntries(changed.map((k) => [k, (prev as unknown as Record<string, unknown>)[k]])), after: Object.fromEntries(changed.map((k) => [k, (b as Record<string, unknown>)[k]])) });

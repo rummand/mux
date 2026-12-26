@@ -14,6 +14,7 @@ import type { Priority } from "../priority.js";
 import { QueueTimeout, SlotGate } from "./slots.js";
 import { currentTenant, enterModel, leaveModel, noteWait, statusUrl, usage } from "../activity.js";
 import { ensureInternal, setBusyCheck, StorageWait } from "../storage.js";
+import { VideoYield, type YieldJob } from "./videoYield.js";
 
 const GB = 1024 ** 3;
 const RUN_DIR = join(config.home, "run");
@@ -192,9 +193,16 @@ async function roomForService(m: Model): Promise<void> {
   const own = serviceId(portOf(m));
   const except = new Set<string>(st.loaded ? [own] : []);   // its own model is what is asked for: never unload it for itself
   if (settings().governorMode !== "swap") for (const b of currentBackends()) if (b.kind === "service") except.add(b.id);
+  // A big video job: the chat models in videoYieldModels are switched off and unloaded first (videoYield.ts), and the
+  // freed memory waited for, so the room below and the video server's own check (vm_stat) both see it
+  const hold = VIDEO_KINDS.has(m.kind) ? await videoYield.yieldFor(m, need, await governorFree(), governorPolicy().marginGb) : null;
   const r = await gov.makeRoom({ id: `${own}/${m.id}`, name: m.id, needGb: need }, except);
-  if (!r.ok) throw new ModelUnavailable(`${config.name} is busy: ${r.why}`, 503, "memory_busy", r.retryAfterS);
+  if (!r.ok) {
+    if (hold) { videoYield.claim(m.id); videoYield.drop(hold, "refused for memory even after the yield"); }
+    throw new ModelUnavailable(`${config.name} is busy: ${r.why}`, 503, "memory_busy", r.retryAfterS);
+  }
 }
+const VIDEO_KINDS = new Set(["video", "video-camera", "video-subject"]);
 
 /** Make room for `needGb`: unload idle models, least recently used first. Returns whether it fits. */
 async function makeRoom(needGb: number, except: string): Promise<{ ok: boolean; why: string }> {
@@ -577,6 +585,11 @@ function reapOrphans() {
 
 export function startRuntime() {
   reapOrphans();
+  // Nothing a video job switched off stays off after a crash or a restart (before the pinned models are warmed below)
+  if (config.role !== "gateway") {
+    videoYield.restoreAtStart();
+    setInterval(() => void videoYield.tick().catch((e) => event("error", "memory", `video yield: ${e.message}`)), 15_000).unref();
+  }
   if (config.role !== "gateway") setInterval(() => void refreshServices().catch(() => undefined), 15_000).unref();
   setInterval(() => void sweep().catch((e) => event("error", "runtime", `sweep: ${e.message}`)), 30_000).unref();
   // Pinned models are wanted warm: load them once mux is up.
@@ -734,6 +747,45 @@ export const gov = new Governor({
   log: (d) => { if (d.action !== "unload") event(d.action === "refuse" ? "warn" : "info", "memory", `${d.action} ${d.id}: ${d.why}`); },
 });
 
+/** Video yield (videoYield.ts): the chat models a big video job switches off, and back on after it. */
+export const videoYield = new VideoYield({
+  isLocal,
+  busy: (id) => pending.has(id) || (!!instances.get(id) && (instances.get(id)!.inflight > 0 || instances.get(id)!.state === "loading")),
+  loaded: (id) => !!instances.get(id) && instances.get(id)!.state !== "failed",
+  sizeGb: (id) => instances.get(id)?.estimateGb ?? (getModel(id) ? estimateGb(getModel(id)!) : 0),
+  unload: (id, why) => unload(id, why),
+  load: async (id) => {
+    const m = getModel(id);
+    if (!m || !m.enabled || !isLocal(m)) return;
+    await acquire(m, { noSlot: true });
+    release(id, null, false);
+  },
+  meter: governorFree,
+  jobState: async (job: YieldJob) => {
+    try {
+      const r = await fetch(job.url, { headers: job.headers, signal: AbortSignal.timeout(10_000) });
+      if (r.status === 404) return "ended";
+      if (!r.ok) return null;
+      const st = String(((await r.json()) as { status?: unknown }).status ?? "");
+      return ["queued", "running", "in_progress", "warming"].includes(st) ? "running" : "ended";
+    } catch { return null; }
+  },
+  freeVideo: async (models) => {
+    await refreshServices(true);
+    for (const b of currentBackends()) {
+      if (b.kind !== "service" || b.state !== "hot" || !b.models.some((id) => models.includes(id))) continue;
+      const went = await governorUnload(b, "its video job ended: room for the models the video yield switches on again");
+      gov.note({ action: went ? "unload" : "keep", id: b.id, why: went ? "video job ended: room for the yielded chat models" : "video job ended, but it is busy" });
+    }
+  },
+  note: (action, id, why) => gov.note({ action, id, why }),
+});
+
+/** The job path (router/video.ts): the hold this model's acquire took, if any, is tied to the job it started. */
+export const claimVideoYield = (modelId: string) => videoYield.claim(modelId);
+export const attachVideoYield = (token: string, job: YieldJob) => videoYield.attach(token, job);
+export const dropVideoYield = (token: string, why: string) => videoYield.drop(token, why);
+
 /** GET /api/admin/memory: each model's class, state, memory and last use, the Mac's memory, and the governor's last decisions. */
 export async function memoryReport() {
   await refreshServices(true);
@@ -765,6 +817,7 @@ export async function memoryReport() {
         ...(b.kind === "service" ? { up: services.get(Number(b.id.split(":")[1]))?.up ?? false } : {}),
       };
     }),
+    videoYield: videoYield.report(),
     decisions: gov.decisions.slice(-50).reverse(),
   };
 }

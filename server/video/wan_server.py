@@ -84,6 +84,7 @@ REFUSED_WITH_ADULT = ["loli", "lolicon", "shota", "shotacon", "underage", "prete
                       "asleep", "drugged", "forced", "bestiality", "zoophilia", "snuff", "necrophilia", "pedo", "pedophile", "paedophile"]
 
 vs.MODEL, vs.NAMES, vs.SIZES = MODEL, NAMES, SIZES
+vs.NEED_GB = MIN_FREE_GB_LORA   # mux sees what a clip at the default speed (lightning) waits for, not the 70 GB on disk
 vs.DEVICE = "mlx"   # the work is in a child process: video_server's PyTorch housekeeping does not apply
 
 

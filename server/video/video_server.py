@@ -38,6 +38,9 @@ MODEL_PATH = os.path.expanduser(os.environ.get("MUX_VIDEO_MODEL_PATH", "~/.mux/m
 DEVICE = os.environ.get("MUX_VIDEO_DEVICE", "mps")
 IDLE_MIN = float(os.environ.get("MUX_VIDEO_IDLE_MIN", "10"))
 KEEP_S = float(os.environ.get("MUX_VIDEO_KEEP_S", "3600"))
+# What a job needs free while nothing is loaded, said to mux as `need_gb` (its memory governor and video yield,
+# docs/memory.md); a server built on this one (wan_server.py, hunyuan_server.py) sets it to its own check. None: not said.
+NEED_GB = None
 MAX_QUEUE = int(os.environ.get("MUX_VIDEO_QUEUE", "6"))
 MAX_BODY = 200 * 1024 * 1024
 SIZES = {"832x480": (832, 480), "1280x720": (1280, 720)}
@@ -771,6 +774,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("", "/health", "/v1/models"):
             return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "loaded": loaded(), "busy": bool(active_jobs()) or _gpu.locked(),
                                                                 "queued": sum(1 for j in list(_jobs.values()) if j.status == "queued"),
+                                                                **({"need_gb": NEED_GB} if NEED_GB and not loaded() else {}),
                                                                 **mux_governed.health(_last_used, active_jobs())}]})
         parts = path.split("/")  # ["", "v1", "videos", id, ("content")]
         if len(parts) in (4, 5) and parts[1:3] == ["v1", "videos"]:

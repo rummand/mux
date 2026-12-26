@@ -76,6 +76,44 @@ curl -s -X POST -H "authorization: Bearer $T" localhost:7070/api/admin/memory/un
   (`/v1/images/jobs`, `/v1/videos`) refuse at submit the same way; an accepted job shows `queued` / `in_progress`, with
   `phase: warming` while its model loads.
 
+## Video yield: the chat model steps aside for a big video job
+
+Owner, 2026-12-26: when a big video job arrives, mux switches the chat model off and back on after the job, so the video
+servers get the memory they need. Wan 2.2 (64 GB free for a clip) and HunyuanVideo 1.5 (48 GB) refused clips because
+qwen3.6-35b-a3b (~29–33 GB, pinned) kept being loaded back by chat requests. Code: `server/src/runtime/videoYield.ts`,
+wired in `runtime/manager.ts` (`roomForService`) and `router/video.ts` (the job path). Test: `test/video-yield.test.ts`.
+
+- **When:** a video job (kinds `video`, `video-camera`, `video-subject`) for a model server on this Mac whose need
+  (`need_gb` from its `/v1/models`, else its `size_bytes` when nothing is loaded) is at least `videoYieldMinGb` (40) and
+  does not fit beside the models in `videoYieldModels` (`["qwen3.6-35b-a3b"]`): free memory is short of the need plus
+  the margin plus what those models would take if a chat request loaded them back.
+- **What:** each such model is written to the `video_yield` table, then switched off (`enabled: false`: its routes use
+  their next candidate, the healer and the pinned warm-up leave it alone, nothing loads it back), its requests in flight
+  are waited for (`videoYieldDrainS`, 30 s; none new start), and it is unloaded, pinned or not. A model still busy after
+  the wait is switched on again and kept (never unloaded mid-request). Then the freed memory is waited for
+  (`videoYieldWaitS`, 30 s: macOS shows it late, and the video servers check `vm_stat` themselves) and the governor's
+  usual room check runs before the job is forwarded. Refused even so: the hold ends at once and the model comes back.
+- **Back on:** the hold lasts while its job runs (its status is asked every 15 s); when the job succeeds, fails, is
+  cancelled or is gone, or was never accepted, or after `videoYieldMaxMin` (180), it ends. When no hold is left, the idle
+  video server is asked to let go (`POST /admin/unload`), and each yielded model is switched on and loaded again if it was
+  loaded (or is pinned). Several big jobs share one yield.
+- **Crash or restart:** mux's start switches on every model in `video_yield` before the pinned models are warmed.
+- **The owner's word stands:** a model the owner switched off is never touched. Setting `enabled` on a yielded model by
+  hand during a hold (`PATCH /api/admin/models/<id>`, as `--free-memory` in `video-wan.sh` / `video-hunyuan.sh` does)
+  takes it out of the yield: mux does not switch it on afterwards; the script's own exit does. `--free-memory` keeps working.
+- **Seen in** `GET /api/admin/memory` → `videoYield`: the settings, `yielded` (model, since, for which video model, whether
+  it was loaded), `holds` (per job) and the last steps; each switch-off and switch-on is also in `decisions`.
+- **The video servers say their need:** `wan_server.py` reports `need_gb` 64 (`MUX_WAN_MIN_FREE_GB_LORA`, a clip at the
+  default lightning speed) and `hunyuan_server.py` 48 (`MUX_HUNYUAN_MIN_FREE_GB`) while nothing is loaded, so mux plans
+  with their own check rather than the 70/72 GB on disk (each needs its server restarted to say it).
+
+```sh
+# off: no model yields; or another list, a higher threshold
+curl -s -X PATCH -H "authorization: Bearer $T" -H 'content-type: application/json' localhost:7070/api/admin/settings -d '{"videoYieldModels": []}'
+curl -s -X PATCH -H "authorization: Bearer $T" -H 'content-type: application/json' localhost:7070/api/admin/settings -d '{"videoYieldModels": ["qwen3.6-35b-a3b"], "videoYieldMinGb": 40}'
+curl -s -H "authorization: Bearer $T" localhost:7070/api/admin/memory | jq .videoYield
+```
+
 ## Modes and the meter (settings, `PATCH /api/admin/settings`)
 
 | Setting | Default | |
