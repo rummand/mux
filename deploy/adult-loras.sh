@@ -11,9 +11,8 @@
 #   ./deploy/adult-loras.sh --check    only report
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
-MUX_HOME="${MUX_HOME:-$HOME/.mux}"
+h3_setup
 CHECK=""; [ "${1:-}" = "--check" ] && CHECK=1
-DRIVE="/Volumes/PortableSSD/mux-cold"
 
 say_loras() {
   api GET /loras | js 'for (const l of j.data.filter(l=>/dr34ml4y|general-nsfw/.test(l.id))) console.log("  "+l.id+": "+l.status+(l.error?" ("+l.error+")":"")+(l.status==="ready"?" · "+l.family+" · adult "+l.adult+" · "+Math.round((l.size||0)/1048576)+" MB":""))' || echo "  (mux did not list its LoRAs)"
@@ -26,16 +25,16 @@ else echo "  ✗ none: put CIVITAI_TOKEN=<your Civitai API key> in $MUX_HOME/civ
 echo "→ where LoRA files live"
 L="$MUX_HOME/loras"
 if [ -L "$L" ]; then echo "  $L → $(readlink "$L")"
-elif [ -z "$CHECK" ] && [ -d "$DRIVE" ]; then
+elif [ -z "$CHECK" ] && [ -d "$COLD" ]; then
   busy=$(api GET /loras | js 'console.log(j.data.filter(l=>l.status==="fetching").length)' || echo 1)
   if [ "$busy" = 0 ]; then
-    mkdir -p "$DRIVE/loras"
-    [ -d "$L" ] && rsync -a "$L/" "$DRIVE/loras/" && mv "$L" "$L.internal-old"
-    ln -s "$DRIVE/loras" "$L"
-    echo "  moved to the drive: $L → $DRIVE/loras"
+    mkdir -p "$COLD/loras"
+    [ -d "$L" ] && rsync -a "$L/" "$COLD/loras/" && mv "$L" "$L.internal-old"
+    ln -s "$COLD/loras" "$L"
+    echo "  moved to the drive: $L → $COLD/loras"
     [ -d "$L.internal-old" ] && rm -rf "$L.internal-old"
   else echo "  a LoRA is still downloading: left on the internal disk this time"; fi
-else echo "  $L (internal; the drive is not mounted, or --check)"; fi
+else echo "  $L (internal; $( [ -d "$COLD" ] && echo "moved on a run with the key" || echo "the drive is not mounted"))"; fi
 
 if [ -z "$CHECK" ]; then
   for set in ltx-adult wan-adult; do

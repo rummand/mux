@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · `adult-loras.sh` calls `h3_setup` (its first run had no admin address). **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · **`deploy/adult-loras.sh`** (owner: "Let's have DR34ML4Y ready"): fetches the built-in sets `ltx-adult` (DR34ML4Y v3, LTX-2.3 `video-hq`) and `wan-adult` (DR34ML4Y v2 + WAN General NSFW, `video-wan`) with the Civitai key, moves `~/.mux/loras` to the external drive once (linked back; drive rule), reports each LoRA and who may use them. Access unchanged: `+adult-loras` stays off for every tenant. **On the Mac:** nothing beyond the run (needs `CIVITAI_TOKEN` in `~/.mux/civitai.env`).
 
 - 2026-12-26 · (this commit) · **`face-rig.sh --export-body`**: the Performer's whole human for Thread (owner: "The 3d sculptor needs to be more human like and accept human physics and limitations"): MPFB's MakeHuman body with the game_engine skeleton, skinned, the 52 ARKit face units on the head, its bone list and rest positions printed for Thread's joint limits. Runs once the Mac's checkout pulls again (local edits in `server/scene/` block `git pull`). **On the Mac:** stash or commit the local edits in `server/scene/scene_server.py`, `test_scene_server.py`, `docs/scene-render.md`.
