@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`video-hunyuan.sh` says when its server dies mid-job** instead of a JSON error: the test clip's process loaded i2v-480 in 21 s and then ended with no traceback (most likely macOS ending it for memory; the Mac sits at ~37 GB of swap). Wan's test found no room on the internal disk (73 GB free, 85 wanted, after HunyuanVideo's 66 GB came in). **On the Mac:** owner, see what holds memory outside mux; a restart of the Mac would clear the swap.
+
 - 2026-12-26 · (this commit) · **The LoRA library adds `notes` to an older table** (the Mac's table predates it: the wan-adult set failed with "table loras has no column named notes"; `test/loras-migrate.test.ts` fails without the fix), and **`video-hunyuan.sh` waits for its server before the test job and prints the server's answer** (the job went to a server still starting). Wan T2V is installed and routed (thread on Railway, adult LoRAs for thread); its test clip was stopped by the swap guard: the Mac sat at 37 GB of swap before it started. **On the Mac:** `./deploy/cold-storage.sh` (restart for the migration; queued). Owner: what holds ~40 GB of memory outside mux (37 GB swap)?
 
 - 2026-12-26 · (this commit) · **HunyuanVideo's sliced attention takes `query=`/`key=`/`value=`** (diffusers calls it by keyword; the first test clip on the Mac failed with "sdpa() missing 3 required positional arguments"; tested both ways), and **`video-wan.sh --free-memory` also unloads qwen3.6 before the test clip** (it wanted 64 GB and found 37). Wan I2V still waits for ~32 GB more on the drive (162 free, 194 wanted). **On the Mac:** nothing; queued.

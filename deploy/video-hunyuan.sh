@@ -168,7 +168,8 @@ ID=$(printf '%s' "$ANS" | sed '$d' | js 'console.log(j.id)')
 rm -f "$BODY"
 T0=$(date +%s)
 while :; do
-  S=$(curl -sf "http://127.0.0.1:$PORT/v1/videos/$ID" | js 'console.log(j.status+" "+Math.round(j.progress*100)+"%"+(j.error?" "+j.error.message:"")+(j.stats?" — "+Object.entries(j.stats).map(([k,v])=>k+" "+v).join(", "):""))')
+  J=$(curl -sf "http://127.0.0.1:$PORT/v1/videos/$ID") || { echo "✗ the server stopped answering mid-job (it died: on 2026-12-26 the clip's process ended with no traceback, most likely macOS taking it for memory): tail $MUX_HOME/logs/video-hunyuan.log"; exit 1; }
+  S=$(printf '%s' "$J" | js 'console.log(j.status+" "+Math.round(j.progress*100)+"%"+(j.error?" "+j.error.message:"")+(j.stats?" — "+Object.entries(j.stats).map(([k,v])=>k+" "+v).join(", "):""))')
   case "$S" in succeeded*) echo "  $S"; break ;; failed*|cancelled*) echo "✗ $S"; exit 1 ;; esac
   [ $(( $(date +%s) - T0 )) -lt 10800 ] || { echo "✗ not done after 3 hours ($S)"; exit 1; }
   printf '  %s, %s s\n' "$S" "$(( $(date +%s) - T0 ))"; sleep 30
