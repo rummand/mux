@@ -33,13 +33,16 @@ if [ "${1:-}" = "--render" ]; then
   python3 -c "import json,sys;j=json.load(open('$JOB'));j['out']='$WORK';j['packs']=$PACKS;json.dump(j,open('$WORK/job.json','w'))"
   echo "→ render in Blender (MPFB human, ARKit face units, clay)"
   t0=$(date +%s)
-  "$BLENDER" -b --python "$ROOT/server/rig/render_performance.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | head -80
+  "$BLENDER" -b --python "$ROOT/server/rig/render_performance.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | head -80 > "$WORK/notes.txt"; cat "$WORK/notes.txt"
   ls "$WORK"/f_*.png >/dev/null 2>&1 || { echo "✗ no frames"; exit 1; }
   touch "$MARK"
   FPS=$(python3 -c "import json;print(json.load(open('$WORK/job.json')).get('fps',24))")
   ffmpeg -v error -y -framerate "$FPS" -pattern_type glob -i "$WORK/f_*.png" -c:v libx264 -crf 20 -pix_fmt yuv420p "$WORK/performer.mp4"
   echo "  rendered in $(( $(date +%s) - t0 )) s: $WORK/performer.mp4 ($(du -h "$WORK/performer.mp4" | cut -f1))"
-  echo "B64-BEGIN"; base64 -i "$WORK/performer.mp4" | fold -w 120; echo "B64-END"
+  # a small copy for the log (the ops log returns its last 400 lines): 384 px wide; the full one stays in $WORK
+  ffmpeg -v error -y -i "$WORK/performer.mp4" -vf scale=384:-2 -c:v libx264 -crf 30 -pix_fmt yuv420p "$WORK/small.mp4"
+  echo "B64-BEGIN"; base64 -i "$WORK/small.mp4" | fold -w 160; echo "B64-END"
+  echo "→ notes again (after the clip, for the log's tail)"; cat "$WORK/notes.txt"
   exit 0
 fi
 echo "→ probe"
