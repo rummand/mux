@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **LTX-2.5 measured at 5 s**: a 768x1344 training clip through Railway took 300 s at 24.7 GB peak (`docs/video-hq-25.md`). **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · **`deploy/remove-h3-base.sh`** deletes the H3 base weights (~78 GB, never installed) from the drive (owner: *"Yes delete the H3 base"*), to make room for Wan 2.2 I2V. Its add-ons (Turbo, prompt rewriter, Turbo fusion) stay; Singularity V3 (on hold) would download the base again. **On the Mac:** nothing; run through the ops queue.
 
 - 2026-12-26 · (this commit) · **`video-hunyuan.sh` says when its server dies mid-job** instead of a JSON error: the test clip's process loaded i2v-480 in 21 s and then ended with no traceback (most likely macOS ending it for memory; the Mac sits at ~37 GB of swap). Wan's test found no room on the internal disk (73 GB free, 85 wanted, after HunyuanVideo's 66 GB came in). **On the Mac:** owner, see what holds memory outside mux; a restart of the Mac would clear the swap.

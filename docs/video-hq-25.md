@@ -117,7 +117,11 @@ python3 server/video/test_hq_server.py   # both servers (2.3 and 2.5) with a sta
 
 - 2026-12-25, install test: a 2 s portrait clip at 768x1344, 24 fps (distilled, 8-bit pack, label burned) took
   **116 s on the server (121 s end to end), peak 17.6 GB**, with the model brought in from the external drive first.
-  Clip: `~/.mux/logs/video-hq-25-test-portrait.mp4` on the Mac. 1080p, 5 s and detail (DFR) are still unmeasured.
+  Clip: `~/.mux/logs/video-hq-25-test-portrait.mp4` on the Mac. 1080p and detail (DFR) are still unmeasured.
+- 2026-12-26, through Railway as thread: a **5 s** goblet-squat clip at 768x1344, 24 fps, from a FLUX.2 klein first frame
+  (the training film's made-up woman), took **300 s at 24.7 GB peak**, after ~3 min bringing the 43 GB in from the drive
+  (the first request answered 503 `moving_in` with `retry_after_s`). The squat itself is clean and the body stays
+  whole; the kettlebell stayed on the floor and she held a small weight instead.
 
 ## Detail (DFR), 48 fps and the diffusion decoder (must-haves, 2026-12-25)
 
