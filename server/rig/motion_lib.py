@@ -366,7 +366,7 @@ def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_
         raise BadInput(f"the clip's window ({s0:.2f}–{s1:.2f} s) is empty")
     if not 0.5 <= rate <= 2.0:
         raise BadInput("rate must be from 0.5 to 2")
-    n = int(math.floor((s1 - s0) * fps / rate + 1e-6))
+    n = int(math.floor((s1 - s0) * fps / rate + 1e-3))
     lu, ll, lf = (b.index(x) for x in ("LeftUpLeg", "LeftLeg", "LeftFoot"))
     leg = (vlen(b.offset[ll]) + vlen(b.offset[lf])) * unit_m
     hips, rots = [], {k: [] for k in mapping}
