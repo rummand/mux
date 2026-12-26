@@ -25,9 +25,9 @@ def load_by_shard(path):
     for sf in sorted(p.glob("*.safetensors")):
         shard = mx.load(str(sf))
         names = list(shard)
-        for k in names:
-            out[k] = shard[k].astype(mx.bfloat16)
-        mx.eval([out[k] for k in names])
+        for k in names:   # one tensor at a time on the CPU: a whole shard in one GPU batch hit Metal's GPU timeout
+            out[k] = shard[k].astype(mx.bfloat16, stream=mx.cpu)
+            mx.eval(out[k])
         del shard
         mx.clear_cache()
         print(f"  {sf.parent.name}/{sf.name}: {len(names)} tensors in bf16", flush=True)
@@ -35,6 +35,7 @@ def load_by_shard(path):
 
 
 conv.load_safetensors_weights = load_by_shard
+mx.set_default_device(mx.cpu)   # the rest of the converter (sanitize, the casts, T5, VAE) on the CPU too: no GPU timeouts
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
