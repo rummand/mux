@@ -74,26 +74,38 @@ frames = {int(f): v for f, v in job["keys"].items()}
 used = sorted({k for v in frames.values() for k in v})
 missing = [k for k in used if not find(h, k)]
 say("keys", len(frames), "controls", len(used), "missing on body", missing)
+# Thread's weights are 0..1 like ARKit; MakeHuman's face units are gentler than a phone's, so `gain` (default 1.6)
+# scales them, with the slider opened to 2
+gain = float(job.get("gain", 1.6))
 for o in objs:
+    hit = 0
     for arkit in used:
         kb = find(o, arkit)
         if not kb: continue
+        hit += 1; kb.slider_max = 2.0
         for f in sorted(frames):
-            kb.value = float(frames[f].get(arkit, 0.0)); kb.keyframe_insert("value", frame=f)
+            kb.value = min(2.0, gain * float(frames[f].get(arkit, 0.0))); kb.keyframe_insert("value", frame=f)
+    say("keyed", o.name, hit, "of", len(used), "shape keys", len(keys_of(o)))
 scn = bpy.context.scene; scn.frame_start = 1; scn.frame_end = job.get("frames", 120); scn.render.fps = job.get("fps", 24)
 
 # clay
 clay = bpy.data.materials.new("clay"); clay.use_nodes = True
-b = clay.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (0.55, 0.55, 0.56, 1); b.inputs["Roughness"].default_value = 0.55
+b = clay.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (0.42, 0.42, 0.43, 1); b.inputs["Roughness"].default_value = 0.6
+def mat(name, rgb, rough):
+    m = bpy.data.materials.new(name); m.use_nodes = True; p = m.node_tree.nodes["Principled BSDF"]
+    p.inputs["Base Color"].default_value = (*rgb, 1); p.inputs["Roughness"].default_value = rough; return m
+dark = mat("eyes", (0.06, 0.06, 0.065), 0.25); teeth = mat("teeth", (0.7, 0.7, 0.68), 0.35); tongue = mat("tongue", (0.36, 0.3, 0.3), 0.5)
 for o in objs:
-    o.data.materials.clear(); o.data.materials.append(clay)
+    o.data.materials.clear()
+    n = o.name.lower()
+    o.data.materials.append(dark if ("eye" in n and "brow" not in n and "lash" not in n) else teeth if "teeth" in n else tongue if "tongue" in n else dark if ("brow" in n or "lash" in n) else clay)
     for m in [m for m in o.modifiers if m.type == "MASK"]: pass
 # frame the head and shoulders
 ws = [h.matrix_world @ v.co for v in h.data.vertices]
 top = max(w.z for w in ws); height = top - min(w.z for w in ws)
-head = [w for w in ws if w.z > top - 0.16 * height]
+head = [w for w in ws if w.z > top - 0.13 * height]
 cx = sum(w.x for w in head) / len(head); fy = min(w.y for w in head)
-span = 0.27 * height; cz = top - span * 0.52
+span = float(job.get('span', 0.2)) * height; cz = top - span * 0.5
 W, H = [int(x) for x in job.get("size", "768x1344").split("x")]
 cam = bpy.data.cameras.new("cam"); cam.lens = 85; cam.sensor_fit = "VERTICAL"; cam.sensor_height = 24
 dist = (span / 2) / math.tan(math.atan(12 / 85))
@@ -103,7 +115,7 @@ def light(name, energy, loc, size=0.6):
     l = bpy.data.lights.new(name, "AREA"); l.energy = energy; l.size = size
     lo = bpy.data.objects.new(name, l); scn.collection.objects.link(lo); lo.location = loc
     d = Vector((cx, fy, cz)) - lo.location; lo.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
-light("key", 60, (cx - 0.6, fy - 0.9, cz + 0.5)); light("fill", 18, (cx + 0.8, fy - 0.8, cz)); light("rim", 30, (cx + 0.2, fy + 0.6, cz + 0.6))
+light("key", 14, (cx - 0.6, fy - 0.9, cz + 0.5)); light("fill", 4, (cx + 0.8, fy - 0.8, cz)); light("rim", 8, (cx + 0.2, fy + 0.6, cz + 0.6))
 w = scn.world or bpy.data.worlds.new("w"); scn.world = w; w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0.045, 0.05, 0.06, 1)
 scn.render.resolution_x, scn.render.resolution_y = W, H
@@ -114,7 +126,9 @@ if scn.render.engine == "CYCLES":
     scn.cycles.samples = 24; scn.cycles.use_denoising = True
     try: bpy.context.preferences.addons["cycles"].preferences.compute_device_type = "METAL"; scn.cycles.device = "GPU"
     except Exception: pass
-scn.view_settings.view_transform = "Standard"
+for vt in ("AgX", "Filmic", "Standard"):
+    try: scn.view_settings.view_transform = vt; break
+    except Exception: continue
 out = job["out"]; os.makedirs(out, exist_ok=True)
 scn.render.filepath = os.path.join(out, "f_"); scn.render.image_settings.file_format = "PNG"
 say("render", scn.render.engine, f"{W}x{H}", scn.frame_end, "frames")

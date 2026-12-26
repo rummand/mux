@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · `render_performance.py`: AgX and gentler lights (the first render was blown white), a face close-up, face units scaled by `gain` 1.6 (MakeHuman's are gentler than a phone's), dark eyes and brows, light teeth, a darker tongue. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · `face-rig.sh --render` unzips the MakeHuman packs into MPFB's user data itself (the installed MPFB has no pack installer in its services). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · `face-rig.sh --render` installs the MakeHuman packs whenever MPFB does not see them (the first run marked them installed when they were not), and prints what MPFB sees. **On the Mac:** nothing.
