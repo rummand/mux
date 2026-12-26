@@ -11,18 +11,31 @@ AGE_FLOOR = 0.34375          # MakeHuman age dial for 18 years (0.1875 = 11 y, 0
 MACROS = ("gender", "age", "muscle", "weight", "height", "proportions", "cupsize", "firmness")
 RACES = ("african", "asian", "caucasian")
 
-# Region targets the fit and the handles use: name -> (decr target, incr target); a value v in [-1, 1] puts |v| on one
-# of them. These are MakeHuman's own measurement targets, each made to move one tape measure.
-FIT_TARGETS = {
-    "shoulder": ("torso/measure-shoulder-dist-decr", "torso/measure-shoulder-dist-incr"),
+# Region targets: name -> (decr target, incr target); a value v in [-1, 1] puts |v| on one of them. MakeHuman's own
+# measurement targets, each made to move one tape measure. The first eight are Thread's body handles (named as Thread
+# names them); the length ones are what the fit adjusts besides the girths.
+TARGETS = {
+    "shoulders": ("torso/measure-shoulder-dist-decr", "torso/measure-shoulder-dist-incr"),
+    "chest": ("torso/measure-bust-circ-decr", "torso/measure-bust-circ-incr"),
     "waist": ("torso/measure-waist-circ-decr", "torso/measure-waist-circ-incr"),
     "hips": ("torso/measure-hips-circ-decr", "torso/measure-hips-circ-incr"),
-    "upperleg": ("legs/measure-upperleg-height-decr", "legs/measure-upperleg-height-incr"),
-    "lowerleg": ("legs/measure-lowerleg-height-decr", "legs/measure-lowerleg-height-incr"),
-    "upperarm": ("arms/measure-upperarm-length-decr", "arms/measure-upperarm-length-incr"),
-    "lowerarm": ("arms/measure-lowerarm-length-decr", "arms/measure-lowerarm-length-incr"),
-    "neck": ("neck/measure-neck-height-decr", "neck/measure-neck-height-incr"),
+    "thighs": ("legs/measure-thigh-circ-decr", "legs/measure-thigh-circ-incr"),
+    "calves": ("legs/measure-calf-circ-decr", "legs/measure-calf-circ-incr"),
+    "upperArms": ("arms/measure-upperarm-circ-decr", "arms/measure-upperarm-circ-incr"),
+    "neck": ("neck/measure-neck-circ-decr", "neck/measure-neck-circ-incr"),
+    "upperLegLength": ("legs/measure-upperleg-height-decr", "legs/measure-upperleg-height-incr"),
+    "lowerLegLength": ("legs/measure-lowerleg-height-decr", "legs/measure-lowerleg-height-incr"),
+    "upperArmLength": ("arms/measure-upperarm-length-decr", "arms/measure-upperarm-length-incr"),
+    "lowerArmLength": ("arms/measure-lowerarm-length-decr", "arms/measure-lowerarm-length-incr"),
+    "neckHeight": ("neck/measure-neck-height-decr", "neck/measure-neck-height-incr"),
 }
+HANDLES = ("shoulders", "chest", "waist", "hips", "thighs", "calves", "upperArms", "neck")
+# what the photo fit searches besides the macros (girths under clothes are left to the macros and the handles)
+FIT_TARGETS = ("shoulders", "waist", "hips", "upperLegLength", "lowerLegLength", "upperArmLength", "lowerArmLength", "neckHeight")
+# Thread's dial names -> MakeHuman's macro names
+THREAD_DIALS = {"sex": "gender", "age": "age", "height": "height", "weight": "weight", "muscle": "muscle",
+                "proportions": "proportions", "bustSize": "cupsize", "firmness": "firmness"}
+THREAD_RACES = {"african": "african", "asian": "asian", "european": "caucasian"}
 
 
 class AgeFloorError(ValueError):
@@ -67,6 +80,7 @@ def clean_macros(m, *, refuse_young=True):
 def clean_targets(t):
     out = {}
     for k, v in (t or {}).items():
+        if k not in TARGETS: raise ValueError(f"unknown target {k}")
         f = float(v)
         if not math.isfinite(f): raise ValueError(f"{k}: not a number")
         out[k] = min(1.0, max(-1.0, f))
@@ -116,8 +130,8 @@ def macro_stack(md, cfg, cutoff=0.01):
 def target_stack(targets):
     out = []
     for k, v in targets.items():
-        if k not in FIT_TARGETS or abs(v) < 1e-4: continue
-        out.append((FIT_TARGETS[k][1] if v > 0 else FIT_TARGETS[k][0], abs(v)))
+        if abs(v) < 1e-4: continue
+        out.append((TARGETS[k][1] if v > 0 else TARGETS[k][0], abs(v)))
     return out
 
 
@@ -283,6 +297,13 @@ class Body:
     def measure(self, V):
         """Tape measurements of a rest-pose shape in cm: height, shoulder breadth, chest, waist and hip girths, inseam."""
         return measure(V[:self.nb], self.arm_vert, self.joints(V))
+
+
+def iou(a, b):
+    """Intersection over union of two boolean masks (0 when both are empty)."""
+    a = np.asarray(a, bool); b = np.asarray(b, bool)
+    u = np.logical_or(a, b).sum()
+    return float(np.logical_and(a, b).sum() / u) if u else 0.0
 
 
 def cross2(a, b):

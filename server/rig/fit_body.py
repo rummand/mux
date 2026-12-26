@@ -63,11 +63,6 @@ def raster(shape, uv, tris):
     return cv2.morphologyEx(m, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))   # sub-pixel triangles leave pinholes
 
 
-def iou(a, b):
-    u = np.logical_or(a, b).sum()
-    return float(np.logical_and(a, b).sum() / u) if u else 0.0
-
-
 class Photo:
     def __init__(self, run, name, weight):
         d = json.load(open(os.path.join(run, name + ".json")))
@@ -168,13 +163,13 @@ class Fit:
         uv = np.stack([s * X[:, 0] + t[0], -s * X[:, 1] + t[1]], 1) * ph.f
         rig = raster(ph.mask.shape, uv, self.b.tris) > 0
         up = slice(0, max(1, ph.band))
-        iu = iou(rig[up], ph.mask[up])
+        iu = bm.iou(rig[up], ph.mask[up])
         lo = rig[ph.band:]
         out = float((lo & ~ph.mask[ph.band:]).sum() / max(1, lo.sum())) if lo.any() else 0.0
         loss = (je / 0.012) ** 2 + (1 - iu) / 0.04 + out / 0.04
         res = {"loss": loss, "joint_err": je, "joint_err_px": je * s * Hdm, "iou_upper": iu, "outside_lower": out, "scale": s}
         if keep:
-            res.update(X=X, heads=heads, s=s, t=t, P=P, Q=Q, Wt=Wt, uv=uv, rig=rig, iou_all=iou(rig, ph.mask))
+            res.update(X=X, heads=heads, s=s, t=t, P=P, Q=Q, Wt=Wt, uv=uv, rig=rig, iou_all=bm.iou(rig, ph.mask))
         return res
 
     def loss(self, z):
@@ -230,7 +225,7 @@ def shade(img_shape, uv, X, tris, yaw, bg=(60, 60, 64)):
 
 def draw(ph, r, run, b):
     img = ph.img.copy()
-    rig = cv2.resize(r["rig"].astype(np.uint8) * 255, (ph.W, ph.H), interpolation=cv2.INTER_NEAREST)
+    rig = raster((ph.H, ph.W), r["uv"] / ph.f, b.tris) * 255          # full resolution for the picture
     cs, _ = cv2.findContours(rig, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     tint = img.copy(); tint[rig > 0] = (0.55 * tint[rig > 0] + 0.45 * np.array([255, 200, 60])).astype(np.uint8)
     img = cv2.addWeighted(tint, 0.6, img, 0.4, 0)
