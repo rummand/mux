@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **DR34ML4Y ready**: `adult-loras.sh` saved the owner's Civitai key (Civitai 200), moved `~/.mux/loras` to `/Volumes/PortableSSD/mux-cold/loras` (linked back), fetched `ltx-dr34ml4y` (ltx2) and `wan-dr34ml4y-high/-low` (wan22); with `wan-general-nsfw-high/-low` all five are `ready`, adult. No tenant has `+adult-loras`. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · `adult-loras.sh` saves a Civitai key handed in as the job env `CIVITAI_TOKEN_NEW` (masked; written to `~/.mux/civitai.env`, 600, checked against Civitai). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · `adult-loras.sh`: its model and tenant lines read plain arrays too. Ran `--check`: WAN General NSFW high/low ready; DR34ML4Y waits for `CIVITAI_TOKEN`. **On the Mac:** put `CIVITAI_TOKEN` in `~/.mux/civitai.env`, then this runs.
