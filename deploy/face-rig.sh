@@ -27,10 +27,21 @@ if [ "${1:-}" = "--render" ]; then
   done
   unzip -l "$PK/faceunits01.zip" | grep -i -E "licen|readme" | sed 's/^/  /' || true
   unzip -p "$PK/faceunits01.zip" '*LICENSE*' '*license*' 2>/dev/null | head -5 | sed 's/^/  licence: /' || true
+  # MPFB 2 of 2026-10-10 has no pack installer in its services: a pack is a zip of asset folders (eyes/, teeth/,
+  # targets/...), unzipped into MPFB's user data. A zip with one wrapper folder is unzipped from inside it.
+  UD="$HOME/Library/Application Support/Blender/5.3/extensions/.user/blender_org/mpfb/data"; mkdir -p "$UD"
+  for z in "$PK/makehuman_system_assets_cc0.zip" "$PK/faceunits01.zip"; do
+    tops=$(unzip -Z1 "$z" | cut -d/ -f1 | sort -u | tr '\n' ' ')
+    echo "  $(basename "$z") top folders: $tops"
+    if [ "$(echo "$tops" | wc -w)" -eq 1 ] && ! echo "$tops" | grep -qE '^(eyes|teeth|tongue|targets|eyebrows|eyelashes|skins|hair|clothes|proxymeshes) $'; then
+      T=$(mktemp -d); unzip -q -o "$z" -d "$T"; cp -R "$T/$(echo $tops)/." "$UD/"; rm -rf "$T"
+    else unzip -q -o "$z" -d "$UD"; fi
+  done
+  for d in eyes eyebrows eyelashes teeth tongue targets; do echo "  user data $d: $(find "$UD/$d" -type f 2>/dev/null | wc -l | tr -d ' ') files"; done
   WORK="$HOME/.mux/rig/$(date +%Y%m%d-%H%M%S)"; mkdir -p "$WORK"
   MARK="$HOME/.mux/rig/.packs-installed"
   # always offered; the render installs a pack only when MPFB doesn't already see it
-  PACKS="[\"$PK/makehuman_system_assets_cc0.zip\", \"$PK/faceunits01.zip\"]"
+  PACKS="[]"
   python3 -c "import json,sys;j=json.load(open('$JOB'));j['out']='$WORK';j['packs']=$PACKS;json.dump(j,open('$WORK/job.json','w'))"
   echo "→ render in Blender (MPFB human, ARKit face units, clay)"
   t0=$(date +%s)
@@ -43,7 +54,10 @@ if [ "${1:-}" = "--render" ]; then
   # a small copy for the log (the ops log returns its last 400 lines): 384 px wide; the full one stays in $WORK
   ffmpeg -v error -y -i "$WORK/performer.mp4" -vf scale=384:-2 -c:v libx264 -crf 30 -pix_fmt yuv420p "$WORK/small.mp4"
   echo "B64-BEGIN"; base64 -i "$WORK/small.mp4" | fold -w 160; echo "B64-END"
-  echo "→ notes again (after the clip, for the log's tail)"; cat "$WORK/notes.txt"
+  echo "→ notes again (after the clip, for the log's tail)"
+  for d in eyes eyebrows eyelashes teeth tongue targets; do echo "  user data $d: $(find "$UD/$d" -type f 2>/dev/null | wc -l | tr -d ' ') files"; done
+  find "$UD/targets" -maxdepth 2 -type d 2>/dev/null | sed "s|$UD/||" | head -12 | sed 's/^/  dir /'
+  cat "$WORK/notes.txt"
   exit 0
 fi
 echo "→ probe"

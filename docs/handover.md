@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · `face-rig.sh --render` unzips the MakeHuman packs into MPFB's user data itself (the installed MPFB has no pack installer in its services). **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · `face-rig.sh --render` installs the MakeHuman packs whenever MPFB does not see them (the first run marked them installed when they were not), and prints what MPFB sees. **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · `face-rig.sh --render` puts a 384-px copy in the log and repeats its notes after it (the ops log returns only its last 400 lines). **On the Mac:** nothing.
