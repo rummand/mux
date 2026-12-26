@@ -45,6 +45,15 @@ GET /v1/videos/{id} · /content · POST /cancel — as video-hq (stats {seconds,
   layout when the IC-LoRA isn't installed (gate not accepted); 1080p longer than `MUX_HQ_MAX_SECONDS_1080` (5).
 - Memory: 32 GB free to start (`MUX_HQ_MIN_FREE_GB`; Gemma 4 12B int8 loads first, 16 GB), the same swap guard.
 
+### Performance transfer with Layout-To-Render (2026-12-26, Thread's Character and performance proposal, phase 0)
+
+A grey clay head clip (itself made on `video-hq-25`: 5 s, 768×1344, 371 s, 23.3 GB peak) as `control: {type: "layout"}`,
+and a fictional portrait made on `image-qwen` as `image_b64`. Prompt: the finished shot in two sentences, no "clay".
+**5 s at 768×1344 in 771 s, 40.5 GB peak.** The character follows the clay frame by frame: snarl with a wrinkled nose
+and bared teeth, tongue out, back to neutral, head still. The face is like the portrait but not the same person: hair,
+earrings, top and light hold; the face drifts. Next: a Character reference sheet and higher `strength` on the look, and
+the Performer's own render (Thread, phase 1) in place of a generated clay clip.
+
 ## 4K and "how big" (checked upstream 2026-12-25)
 
 - Native 1080p works on 2.5: upstream measured `--distilled` I2V **1088×1920×121 (5 s) at 53 GB peak, 15–19 min** on a
