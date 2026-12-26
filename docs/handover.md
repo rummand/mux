@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`deploy/restart-mac.sh`** (owner: *"Use mux to restart the Mac"*, to clear ~37 GB of swap): restarts in 60 s through System Events only if mux will come back by itself (automatic login set, FileVault off) and no model job is busy; `--check` only reports, with swap and the biggest processes. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · **LTX-2.5 measured at 5 s**: a 768x1344 training clip through Railway took 300 s at 24.7 GB peak (`docs/video-hq-25.md`). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · **`deploy/remove-h3-base.sh`** deletes the H3 base weights (~78 GB, never installed) from the drive (owner: *"Yes delete the H3 base"*), to make room for Wan 2.2 I2V. Its add-ons (Turbo, prompt rewriter, Turbo fusion) stay; Singularity V3 (on hold) would download the base again. **On the Mac:** nothing; run through the ops queue.
