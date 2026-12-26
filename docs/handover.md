@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **Performer renders: `POST /v1/scenes/performances`** (Thread's Character and performance): a take `{fps, seconds, tracks}` (52 ARKit units 0..1, `head.yaw/pitch/roll` ±45°, `gaze.x/y` ±1; eases linear/easeIn/easeOut/easeInOut/hold, sampled every frame in `server/rig/performance_lib.py`) rendered grey by `render_performance.py` (MPFB MakeHuman + faceunits01, Eevee clay, head turned on a two-bone neck armature of our own) as an H.264 mp4, in the scene server's queue and memory gate (`perf_…` ids, `/video`, `/cancel`, 1 h); routed by the gateway on `scene-render` (no new route, model or tenant grant). Gain mapping min(2, 1.6·w), tongueOut min(3, 3·w) in one place; Thread must match it (`docs/performer-render.md`). **On the Mac:** `git pull --ff-only && ./deploy/performer-render.sh --railway` (builds and restarts mux, reloads com.mux.scene-render, renders the 5 s test take and prints time and peak GB); then put the numbers in `docs/performer-render.md`.
+
 - 2026-12-26 · (this commit) · **A real Blender face rig drives the character and the face holds** (`face-rig.sh --render` as the layout clip on `video-hq-25`, 833 s, 42.4 GB; `docs/video-hq-25.md`). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · **`face-rig.sh --export`**: the Performer's head for Thread as a GLB (the same MPFB head and 52 ARKit face units `--render` uses; cut at the chest, helper geometry removed, macro keys baked), gzip+base64 in the log for `job_log`. **On the Mac:** nothing.

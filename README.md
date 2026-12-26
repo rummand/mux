@@ -535,6 +535,11 @@ model: "scene-render"}`; poll `GET /v1/scenes/renders/{id}` (`stats: {seconds, p
 become PBR materials, a ground, a physical sky, metered exposure and CC0 plants; Cycles on Metal. The house: 4 s draft,
 13 s final for two 1600 × 900 cameras, ~6 GB. `--measure` for the numbers, `--railway` for the gateway and `thread`.
 
+Performer renders (2026-12-26, `docs/performer-render.md`; Thread's Character and performance): the same scene server
+renders a take `{fps, seconds, tracks}` of the grey MakeHuman Performer (52 ARKit face units, head yaw/pitch/roll, gaze)
+with Eevee as an mp4: `POST /v1/scenes/performances` → 202, `GET …/{id}`, `…/{id}/video`, `POST …/{id}/cancel`, on the
+route `scene-render`. `./deploy/performer-render.sh` reloads it and renders a 5 s test take.
+
 The Mac for Ask mux: `./deploy/computer.sh` installs Peekaboo (CLI and the signed Peekaboo.app, whose Bridge holds
 the Screen Recording and Accessibility grants) so Ask mux can look at the screen and apps (`computer_look`,
 `computer_list`, at once) and act in them (`computer_act`, each action approved in the dashboard). Only the owner's Ask

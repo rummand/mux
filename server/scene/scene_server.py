@@ -26,6 +26,15 @@ Contract (Thread is built against it):
   GET  /v1/scenes/renders/{id}/colour?camera=<id> → image/png
   GET  /v1/scenes/renders/{id}/depth?camera=<id>  → image/png, 16-bit, Z in mm (0 none)
   POST /v1/scenes/renders/{id}/cancel → {id, status}
+
+Performer renders (Thread's Character and performance: a take of the grey Performer as a clip) share this server's
+queue, memory gate, watchdog and expiry: one Blender at a time on the Mac, whichever kind of job. Blender runs
+server/rig/render_performance.py (MPFB's MakeHuman human with the CC0 faceunits01 ARKit units, Eevee, clay) without
+--factory-startup, since MPFB is a user extension. docs/performer-render.md.
+  POST /v1/scenes/performances {take: {fps, seconds, tracks}, size, framing, quality} → 202 {id, status, model}
+  GET  /v1/scenes/performances/{id} → {id, status, progress, error?, stats?: {seconds, peak_gb, frames, …}}
+  GET  /v1/scenes/performances/{id}/video → video/mp4 (H.264, yuv420p)
+  POST /v1/scenes/performances/{id}/cancel → {id, status}
 """
 import ctypes, ctypes.util, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +43,8 @@ from urllib.parse import parse_qs, urlsplit
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import scene_lib as L  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(here), "rig"))
+import performance_lib as PL  # noqa: E402
 
 home = os.path.expanduser
 PORT = int(os.environ.get("MUX_SCENE_PORT", "8319"))
@@ -54,6 +65,10 @@ TIMEOUT_S = float(os.environ.get("MUX_SCENE_TIMEOUT_S", "3600"))
 STATES_FACTOR = os.environ.get("MUX_SCENE_STATES_FACTOR", "0.25")
 MAX_BODY = 210 * 1024 * 1024
 SAMPLE_RE = re.compile(r"Sample (\d+)/(\d+)")
+PERF_SCRIPT = os.environ.get("MUX_PERF_SCRIPT", os.path.join(os.path.dirname(here), "rig", "render_performance.py"))
+PERF_NEED_GB = float(os.environ.get("MUX_PERF_NEED_GB", "6"))
+FFMPEG = os.environ.get("MUX_SCENE_FFMPEG", "ffmpeg")
+MAX_PERF_BODY = 8 * 1024 * 1024
 
 
 class Cancelled(Exception):
@@ -61,15 +76,17 @@ class Cancelled(Exception):
 
 
 class Job:
-    def __init__(self, req):
-        self.id = "scene_" + secrets.token_hex(12)
+    def __init__(self, req, kind="render"):
+        self.kind = kind  # "render" (a set) or "performance" (a Performer take)
+        self.id = ("scene_" if kind == "render" else "perf_") + secrets.token_hex(12)
         self.req = req  # validated request; the GLB goes to disk when the job starts, then this is dropped
         self.status = "queued"
         self.progress = 0.0
         self.error = None
         self.stats = None
-        self.cameras = [c["id"] for c in req["cameras"]]
-        self.passes = list(req["passes"])
+        self.cameras = [c["id"] for c in req["cameras"]] if kind == "render" else []
+        self.passes = list(req["passes"]) if kind == "render" else []
+        self.need_gb = NEED_GB if kind == "render" else PERF_NEED_GB
         self.dir = os.path.join(WORK, self.id)
         self.created = time.time()
         self.finished = None
@@ -77,8 +94,10 @@ class Job:
         self.proc = None
 
     def view(self):
-        out = {"id": self.id, "object": "scene.render", "status": self.status, "progress": round(self.progress, 3), "model": ROUTE,
-               "cameras": self.cameras, "passes": self.passes, "created_at": int(self.created)}
+        out = {"id": self.id, "object": "scene.render" if self.kind == "render" else "scene.performance", "status": self.status,
+               "progress": round(self.progress, 3), "model": ROUTE, "created_at": int(self.created)}
+        if self.kind == "render":
+            out.update(cameras=self.cameras, passes=self.passes)
         if self.error:
             out["error"] = self.error
         if self.stats:
@@ -144,16 +163,17 @@ def has_room(need):
     return not need or have is None or have >= need, have
 
 
-def busy_reason():
+def busy_reason(need=None, what="a scene render"):
     """Why a new job cannot be taken now, in words, or None. Only when nothing runs or waits: a job already accepted
     means the room was there, and the queue holds the rest."""
+    need = NEED_GB if need is None else need
     with _jobs_lock:
         if any(j.status in ("queued", "running") for j in _jobs.values()):
             return None
-    ok, have = has_room(NEED_GB)
+    ok, have = has_room(need)
     if ok:
         return None
-    return (f"the Mac is busy: it has {have:.0f} GB of memory free and a scene render needs about {NEED_GB:g} GB; "
+    return (f"the Mac is busy: it has {have:.0f} GB of memory free and {what} needs about {need:g} GB; "
             "try again when it is less busy")
 
 
@@ -176,20 +196,9 @@ def stop(proc):
         pass
 
 
-def render(job, req):
-    """Run Blender on the job; returns stats. Progress: the dressing to 0.08, the colour passes to 0.93, depth after."""
-    os.makedirs(job.dir, exist_ok=True)
-    with open(os.path.join(job.dir, "set.glb"), "wb") as f:
-        f.write(req["glb"])
-    spec = L.job_spec(req, job.dir, ASSETS)
-    with open(os.path.join(job.dir, "job.json"), "w") as f:
-        json.dump(spec, f)
-    n = len(req["cameras"])
-    has_colour, has_depth = "colour" in req["passes"], "depth" in req["passes"]
-    w_colour = 0.85 if has_colour and has_depth else 0.92 if has_colour else 0.0
-    w_depth = 0.92 - w_colour
-    cmd = [BLENDER, "-b", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python", SCRIPT, "--", os.path.join(job.dir, "job.json")]
-    env = {**os.environ, "PYTHONNOUSERSITE": "1", "CYCLES_CONCURRENT_STATES_FACTOR": STATES_FACTOR}
+def blender(job, cmd, env, on_line):
+    """Run one Blender for the job, watched: its footprint (peak, cap), cancel, stall and timeout. `on_line` gets every
+    line. Returns (state, seconds); raises Cancelled, MemoryError or RuntimeError (Blender's reason, never content)."""
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, cwd=job.dir, env=env, start_new_session=True)
     job.proc = proc
@@ -201,7 +210,7 @@ def render(job, req):
             if fp is not None:
                 state["peak"] = max(state["peak"], fp)
                 if fp > MAX_GB:
-                    state["killed"] = f"Blender used {fp:.0f} GB, over this server's cap of {MAX_GB:g} GB: the set is too big for one render here"
+                    state["killed"] = f"Blender used {fp:.0f} GB, over this server's cap of {MAX_GB:g} GB: the job is too big for one render here"
                     stop(proc)
                     return
             if job.cancel.is_set():
@@ -222,6 +231,39 @@ def render(job, req):
         state["last"] = time.time()
         line = line.rstrip()
         state["tail"] = (state["tail"] + [line])[-30:]
+        if line.startswith("MUX done"):
+            state["done"] = True
+        on_line(line, state)
+    proc.wait()
+    if job.cancel.is_set():
+        raise Cancelled()
+    if state.get("killed"):
+        err = MemoryError if "GB" in state["killed"] else RuntimeError
+        raise err(state["killed"])
+    if proc.returncode != 0 or not state["done"]:
+        # The reason Blender gave, never a line about the job itself (Blender's errors name operators and files)
+        why = (next((ln for ln in reversed(state["tail"]) if re.match(r"^\w+(Error|Exception): ", ln)), "")
+               or next((ln for ln in reversed(state["tail"]) if "Error" in ln or "error" in ln), "") or f"Blender exited with {proc.returncode}")
+        raise RuntimeError(why[:300])
+    return state, time.time() - t0
+
+
+def render(job, req):
+    """Run Blender on the job; returns stats. Progress: the dressing to 0.08, the colour passes to 0.93, depth after."""
+    os.makedirs(job.dir, exist_ok=True)
+    with open(os.path.join(job.dir, "set.glb"), "wb") as f:
+        f.write(req["glb"])
+    spec = L.job_spec(req, job.dir, ASSETS)
+    with open(os.path.join(job.dir, "job.json"), "w") as f:
+        json.dump(spec, f)
+    n = len(req["cameras"])
+    has_colour, has_depth = "colour" in req["passes"], "depth" in req["passes"]
+    w_colour = 0.85 if has_colour and has_depth else 0.92 if has_colour else 0.0
+    w_depth = 0.92 - w_colour
+    cmd = [BLENDER, "-b", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python", SCRIPT, "--", os.path.join(job.dir, "job.json")]
+    env = {**os.environ, "PYTHONNOUSERSITE": "1", "CYCLES_CONCURRENT_STATES_FACTOR": STATES_FACTOR}
+
+    def on_line(line, state):
         if line.startswith("MUX "):
             parts = line.split()
             if parts[1] == "camera":
@@ -232,24 +274,13 @@ def render(job, req):
                 job.progress = max(job.progress, 0.08)
             elif parts[1] == "stage" and parts[2] == "plants":
                 job.progress = max(job.progress, 0.03)
-            elif parts[1] == "done":
-                state["done"] = True
-            continue
+            return
         m = SAMPLE_RE.search(line)
         if m and state["phase"] == "colour":
             k, total = int(m.group(1)), max(1, int(m.group(2)))
             job.progress = max(job.progress, 0.08 + w_colour * (state["cam"] + k / total) / n)
-    proc.wait()
-    if job.cancel.is_set():
-        raise Cancelled()
-    if state.get("killed"):
-        err = MemoryError if "GB" in state["killed"] else RuntimeError
-        raise err(state["killed"])
-    if proc.returncode != 0 or not state["done"]:
-        # The reason Blender gave, never a line about the set itself (Blender's errors name operators and files)
-        why = (next((ln for ln in reversed(state["tail"]) if re.match(r"^\w+(Error|Exception): ", ln)), "")
-               or next((ln for ln in reversed(state["tail"]) if "Error" in ln or "error" in ln), "") or f"Blender exited with {proc.returncode}")
-        raise RuntimeError(why[:300])
+
+    state, took = blender(job, cmd, env, on_line)
     try:
         stats = json.load(open(os.path.join(job.dir, "stats.json")))
     except (OSError, ValueError):
@@ -258,8 +289,46 @@ def render(job, req):
         for p in req["passes"]:
             if not os.path.isfile(os.path.join(job.dir, f"{p}-{i}.png")):
                 raise RuntimeError(f"Blender wrote no {p} picture for camera {cid}")
-    return {"seconds": round(time.time() - t0, 1), "peak_gb": round(state["peak"], 2), "samples": req["samples"], "quality": req["quality"],
+    return {"seconds": round(took, 1), "peak_gb": round(state["peak"], 2), "samples": req["samples"], "quality": req["quality"],
             "size": "x".join(map(str, req["size"])), **{k: v for k, v in stats.items() if k in ("triangles", "device", "plants", "plant_source", "sky", "exposure", "interior_lights", "cameras")}}
+
+
+def perform(job, req):
+    """A Performer take: Blender renders every frame (progress to 0.95), ffmpeg makes the mp4 (H.264, yuv420p)."""
+    os.makedirs(job.dir, exist_ok=True)
+    spec = PL.job_spec(req, job.dir)
+    with open(os.path.join(job.dir, "job.json"), "w") as f:
+        json.dump(spec, f)
+    n = req["frames"]
+    # Not --factory-startup: MPFB and its asset packs are the user's extension and data (deploy/face-rig.sh)
+    cmd = [BLENDER, "-b", "-noaudio", "--python-exit-code", "1", "--python", PERF_SCRIPT, "--", os.path.join(job.dir, "job.json")]
+    env = {**os.environ, "PYTHONNOUSERSITE": "1"}
+
+    def on_line(line, state):
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == "MUX" and parts[1] == "frame":
+            try:
+                job.progress = max(job.progress, 0.1 + 0.85 * int(parts[2]) / n)
+            except ValueError:
+                pass
+        elif len(parts) >= 2 and parts[0] == "MUX" and parts[1] == "render":
+            job.progress = max(job.progress, 0.1)
+
+    state, took = blender(job, cmd, env, on_line)
+    pngs = sorted(f for f in os.listdir(job.dir) if f.startswith("f_") and f.endswith(".png"))
+    if len(pngs) != n:
+        raise RuntimeError(f"Blender wrote {len(pngs)} of {n} frames")
+    t1 = time.time()
+    enc = subprocess.run([FFMPEG, "-v", "error", "-y", "-framerate", str(req["fps"]), "-i", os.path.join(job.dir, "f_%04d.png"),
+                          "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                          os.path.join(job.dir, "performer.mp4")], capture_output=True, text=True, timeout=600)
+    if enc.returncode != 0 or not os.path.isfile(os.path.join(job.dir, "performer.mp4")):
+        raise RuntimeError("ffmpeg could not make the mp4: " + (enc.stderr.strip().splitlines() or ["no reason given"])[-1][:200])
+    for f in pngs:
+        os.unlink(os.path.join(job.dir, f))
+    return {"seconds": round(time.time() - t1 + took, 1), "blender_seconds": round(took, 1), "encode_seconds": round(time.time() - t1, 1),
+            "peak_gb": round(state["peak"], 2), "frames": n, "fps": req["fps"], "size": "x".join(map(str, req["size"])),
+            "framing": req["framing"], "quality": req["quality"], "bytes": os.path.getsize(os.path.join(job.dir, "performer.mp4"))}
 
 
 # ── Jobs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -268,15 +337,15 @@ def run(job):
     with _running:
         if job.status != "queued":  # cancelled while it waited
             return
-        ok, have = has_room(NEED_GB)
+        ok, have = has_room(job.need_gb)
         if not ok:
-            job.end("failed", {"type": "out_of_memory", "message": f"only {have:.0f} GB free on this Mac when the render's turn came; it needs about {NEED_GB:g} GB: try again later"})
+            job.end("failed", {"type": "out_of_memory", "message": f"only {have:.0f} GB free on this Mac when the render's turn came; it needs about {job.need_gb:g} GB: try again later"})
             return
         job.status = "running"
         req = job.req
         job.req = None
         try:
-            job.stats = render(job, req)
+            job.stats = render(job, req) if job.kind == "render" else perform(job, req)
             job.progress = 1.0
             job.end("succeeded")
         except Cancelled:
@@ -288,7 +357,7 @@ def run(job):
             job.end("failed", {"type": kind, "message": msg})
         finally:
             job.proc = None
-            for f in ("set.glb", "job.json"):
+            for f in ("set.glb", "job.json"):  # a take's job.json holds its keys: gone with the GLB
                 try:
                     os.unlink(os.path.join(job.dir, f))
                 except OSError:
@@ -306,12 +375,12 @@ def worker():
             _queue.task_done()
 
 
-def submit(req):
+def submit(req, kind="render"):
     with _jobs_lock:
         waiting = sum(1 for j in _jobs.values() if j.status in ("queued", "running"))
         if waiting >= MAX_QUEUE:
             return None
-        job = Job(req)
+        job = Job(req, kind)
         _jobs[job.id] = job
     _queue.put(job)
     return job
@@ -332,9 +401,11 @@ def forget(job):
     shutil.rmtree(job.dir, ignore_errors=True)
 
 
-def get(job_id):
+def get(job_id, kind=None):
     with _jobs_lock:
         job = _jobs.get(job_id)
+        if job and kind and job.kind != kind:
+            return None
         if job and job.finished and time.time() - job.finished > KEEP_S:
             del _jobs[job_id]
             forget(job)
@@ -387,8 +458,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "route": ROUTE, "loaded": busy,
                                                                  "need_gb": 0 if busy else NEED_GB, "blender": os.path.isfile(BLENDER)}]})
         parts = path.split("/")  # ["", "v1", "scenes", "renders", id, (colour|depth)]
+        if len(parts) in (5, 6) and parts[1:4] == ["v1", "scenes", "performances"]:
+            job = get(parts[4], "performance")
+            if not job:
+                return self._error(404, "no such performance render (or it expired: renders are kept 1 hour)", "not_found")
+            if len(parts) == 5:
+                return self._send(200, job.view())
+            if parts[5] == "video":
+                if job.status != "succeeded":
+                    return self._error(409, f"the render is {job.status}, not ready", "not_ready")
+                try:
+                    data = open(os.path.join(job.dir, "performer.mp4"), "rb").read()
+                except OSError:
+                    return self._error(404, "the clip is gone (renders are kept 1 hour)", "not_found")
+                self.send_response(200)
+                self.send_header("content-type", "video/mp4")
+                self.send_header("content-length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
         if len(parts) in (5, 6) and parts[1:4] == ["v1", "scenes", "renders"]:
-            job = get(parts[4])
+            job = get(parts[4], "render")
             if not job:
                 return self._error(404, "no such scene render (or it expired: renders are kept 1 hour)", "not_found")
             if len(parts) == 5:
@@ -424,8 +514,35 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             self.close_connection = True
             return self._error(413, f"the body is over {MAX_BODY // 1024 // 1024} MB", "request_too_large")
-        raw = self.rfile.read(length) if length else b""
         parts = path.split("/")
+        if path == "/v1/scenes/performances" and length > MAX_PERF_BODY:
+            self.close_connection = True
+            return self._error(413, f"the body is over {MAX_PERF_BODY // 1024 // 1024} MB", "request_too_large")
+        raw = self.rfile.read(length) if length else b""
+        if path == "/v1/scenes/performances":
+            try:
+                b = json.loads(raw or b"{}")
+            except ValueError:
+                return self._error(400, "the body is not JSON")
+            try:
+                req = PL.validate(b)
+            except PL.BadInput as e:
+                return self._error(400, str(e))
+            if not os.path.isfile(BLENDER):
+                return self._error(503, f"Blender is not installed on this Mac ({BLENDER}): run deploy/face-rig.sh", "backend_missing")
+            why = busy_reason(PERF_NEED_GB, "a performance render")
+            if why:
+                return self._error(429, why, "busy")
+            job = submit(req, "performance")
+            if job is None:
+                return self._error(429, f"the Mac is busy: {MAX_QUEUE} scene renders are already waiting or being made; try again later", "queue_full")
+            return self._send(202, {"id": job.id, "object": "scene.performance", "status": job.status, "model": ROUTE})
+        if len(parts) == 6 and parts[1:4] == ["v1", "scenes", "performances"] and parts[5] == "cancel":
+            job = get(parts[4], "performance")
+            if not job:
+                return self._error(404, "no such performance render (or it expired)", "not_found")
+            cancel(job)
+            return self._send(200, {"id": job.id, "status": job.status})
         if path == "/v1/scenes/renders":
             try:
                 b = json.loads(raw or b"{}")
@@ -445,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(429, f"the Mac is busy: {MAX_QUEUE} scene renders are already waiting or being made; try again later", "queue_full")
             return self._send(202, {"id": job.id, "object": "scene.render", "status": job.status, "model": ROUTE})
         if len(parts) == 6 and parts[1:4] == ["v1", "scenes", "renders"] and parts[5] == "cancel":
-            job = get(parts[4])
+            job = get(parts[4], "render")
             if not job:
                 return self._error(404, "no such scene render (or it expired)", "not_found")
             cancel(job)
@@ -461,7 +578,7 @@ def start(port=PORT):
     os.makedirs(WORK, exist_ok=True)
     # Jobs left by a server that stopped: nothing can fetch them now
     for d in os.listdir(WORK):
-        if d.startswith("scene_"):
+        if d.startswith(("scene_", "perf_")):
             shutil.rmtree(os.path.join(WORK, d), ignore_errors=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=reaper, daemon=True).start()

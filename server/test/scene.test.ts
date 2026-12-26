@@ -18,6 +18,9 @@ const ASK = { glb_b64: GLB, cameras: CAMS, size: "1600x900", sky: { preset: "gol
 const STATS = { seconds: 18.6, peak_gb: 6.2, samples: 32 };
 const PICS: Record<string, Buffer> = { "colour:front": Buffer.from("\x89PNG colour front"), "colour:side": Buffer.from("\x89PNG colour side"), "depth:front": Buffer.from("\x89PNG depth16 front"), "depth:side": Buffer.from("\x89PNG depth16 side") };
 
+const CLIP = Buffer.from("\x00\x00\x00\x18ftypisom grey performer");
+const TAKE = { take: { fps: 24, seconds: 5, tracks: { jawOpen: [[0, 0], [2.5, 1, "easeOut"], [5, 0]], "head.yaw": [[0, 0], [5, 20]] } }, size: "768x1344", framing: "face", quality: "draft" };
+
 // A scene server like server/scene/scene_server.py, with the same contract and jobs it numbers itself.
 async function fakeSceneServer() {
   const state = { loaded: false, created: [] as Record<string, unknown>[], jobs: new Map<string, string>(), auth: [] as string[], busy: false, asked: [] as string[], need: null as number | null };
@@ -37,6 +40,22 @@ async function fakeSceneServer() {
       const id = `up_${state.created.length}`;
       state.jobs.set(id, "queued");
       return send(202, { id, object: "scene.render", status: "queued", model: "scene-render" });
+    }
+    if (req.method === "POST" && path === "/v1/scenes/performances") {
+      const b = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+      if ((b.take as Record<string, unknown>).tracks && "smile" in ((b.take as Record<string, unknown>).tracks as object)) return send(400, { error: { message: "take.tracks.smile is not a control", type: "invalid_request_error" } });
+      if (state.busy) return send(429, { error: { message: "the Mac is busy: it has 3 GB of memory free and a performance render needs about 6 GB", type: "busy" } });
+      state.created.push(b);
+      const id = `perf_up_${state.created.length}`;
+      state.jobs.set(id, "queued");
+      return send(202, { id, object: "scene.performance", status: "queued", model: "scene-render" });
+    }
+    const pm = /^\/v1\/scenes\/performances\/([^/]+)(?:\/(video|cancel))?$/.exec(path);
+    if (pm && state.jobs.has(pm[1])) {
+      if (pm[2] === "cancel") { state.jobs.set(pm[1], "cancelled"); return send(200, { id: pm[1], status: "cancelled" }); }
+      if (pm[2] === "video") { res.statusCode = 200; res.setHeader("content-type", "video/mp4"); return res.end(CLIP); }
+      state.jobs.set(pm[1], "succeeded");
+      return send(200, { id: pm[1], object: "scene.performance", status: "succeeded", progress: 1, model: "scene-render", stats: { seconds: 61.2, peak_gb: 3.1, frames: 120 } });
     }
     const m = /^\/v1\/scenes\/renders\/([^/]+)(?:\/(colour|depth|cancel))?$/.exec(path);
     if (m && state.jobs.has(m[1])) {
@@ -258,6 +277,90 @@ test("scene-render: from the Railway gateway to the Mac node and on to its scene
     assert.match(JSON.parse(busy.body).error.message, /the Mac is busy/);
     assert.equal(inCooldown("mac-s/snode"), false);
     up.state.busy = false;
+  } finally {
+    await gw.close();
+    await node.close();
+    up.close();
+  }
+});
+
+test("performances: create, poll, the clip and cancel, from the Railway gateway through the Mac node to the scene server; only the tenant's own", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { upsertModel, upsertRoute } = await import("../src/models.js");
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { saveProvider } = await import("../src/providers.js");
+  const { registerGateway } = await import("../src/api/gateway.js");
+  const { db } = await import("../src/db.js");
+  const up = await fakeSceneServer();
+  const node = Fastify({ bodyLimit: 64 * 1024 * 1024 });
+  registerGateway(node);
+  await node.listen({ port: 0, host: "127.0.0.1" });
+  const nodeUrl = `http://127.0.0.1:${(node.server.address() as AddressInfo).port}`;
+  upsertModel({ id: "pnode", backend: "external", kind: "scene-render", base_url: up.url, upstream_model: "blender-test" });
+  upsertTenant({ id: "gateway-on-node-p", name: "the gateway" });
+  saveProvider({ id: "mac-p", name: "Mac test", kind: "mux", base_url: nodeUrl, api_key: createKey("gateway-on-node-p", "g").key, enabled: true, status: "online" });
+  upsertModel({ id: "mac-p/pnode", backend: "node", kind: "scene-render", provider_id: "mac-p", upstream_model: "pnode", base_url: `${nodeUrl}/v1` });
+  upsertTenant({ id: "thread-p", name: "Thread", allowed: ["scene-render"] });
+  upsertTenant({ id: "other-p", name: "Someone else" });
+  upsertTenant({ id: "chat-only-p", name: "Chat only", allowed: ["agent"] });
+  const thread = { authorization: `Bearer ${createKey("thread-p", "t").key}` };
+  const other = { authorization: `Bearer ${createKey("other-p", "o").key}` };
+  const chatOnly = { authorization: `Bearer ${createKey("chat-only-p", "c").key}` };
+  const gw = Fastify({ bodyLimit: 1024 * 1024 });
+  registerGateway(gw);
+  try {
+    upsertRoute({ name: "scene-render", kind: "scene-render", strategy: "priority", candidates: ["mac-p/pnode"] });
+    const made = await gw.inject({ method: "POST", url: "/v1/scenes/performances", headers: thread, payload: TAKE });
+    assert.equal(made.statusCode, 202, made.body);
+    assert.equal(made.headers["x-mux-route"], "scene-render");
+    assert.equal(made.headers["x-mux-model"], "mac-p/pnode");
+    const job = JSON.parse(made.body);
+    assert.match(job.id, /^perf_[0-9a-f]{24}$/);
+    assert.equal(job.model, "scene-render");
+    const sent = up.state.created.at(-1)!;
+    assert.deepEqual(sent.take, TAKE.take, "the take goes on untouched");
+    assert.equal(sent.framing, "face");
+    assert.equal(sent.model, "blender-test");
+
+    const poll = await gw.inject({ method: "GET", url: `/v1/scenes/performances/${job.id}`, headers: thread });
+    assert.equal(poll.statusCode, 200, poll.body);
+    assert.equal(JSON.parse(poll.body).id, job.id);
+    assert.equal(JSON.parse(poll.body).stats.frames, 120);
+    const clip = await gw.inject({ method: "GET", url: `/v1/scenes/performances/${job.id}/video`, headers: thread });
+    assert.equal(clip.statusCode, 200, clip.body);
+    assert.equal(clip.headers["content-type"], "video/mp4");
+    assert.ok(clip.rawPayload.equals(CLIP), "the clip comes through byte for byte");
+    const cancel = await gw.inject({ method: "POST", url: `/v1/scenes/performances/${job.id}/cancel`, headers: thread });
+    assert.deepEqual(JSON.parse(cancel.body), { id: job.id, status: "cancelled" });
+
+    // only the tenant's own; a performance id is not a scene render's, nor the other way round
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/performances/${job.id}`, headers: other })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/performances/${job.id}/video`, headers: other })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/renders/${job.id}`, headers: thread })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/performances/${job.id}` })).statusCode, 401);
+    assert.equal((await gw.inject({ method: "POST", url: "/v1/scenes/performances", headers: chatOnly, payload: TAKE })).statusCode, 403);
+
+    // bad input: 400 before the Mac is asked, or the scene server's own 400 in its words
+    const n = up.state.created.length;
+    for (const bad of [{}, { take: [] }, { take: { fps: 24 } }, { take: { fps: 24, seconds: 30 } }]) {
+      const r = await gw.inject({ method: "POST", url: "/v1/scenes/performances", headers: thread, payload: bad });
+      assert.equal(r.statusCode, 400, r.body);
+    }
+    assert.equal(up.state.created.length, n);
+    const smile = await gw.inject({ method: "POST", url: "/v1/scenes/performances", headers: thread, payload: { take: { ...TAKE.take, tracks: { smile: [[0, 1]] } } } });
+    assert.equal(smile.statusCode, 400);
+    assert.equal(JSON.parse(smile.body).error.message, "take.tracks.smile is not a control");
+    assert.equal((await gw.inject({ method: "POST", url: "/v1/scenes/performances", headers: { ...thread, "content-type": "application/json" }, payload: Buffer.alloc(8 * 1024 * 1024 + 1, 0x20) })).statusCode, 413);
+
+    up.state.busy = true;
+    const busy = await gw.inject({ method: "POST", url: "/v1/scenes/performances", headers: thread, payload: TAKE });
+    assert.equal(busy.statusCode, 503, busy.body);
+    assert.match(JSON.parse(busy.body).error.message, /no performance can be rendered now: the Mac is busy/);
+    up.state.busy = false;
+
+    const logged = db.prepare("SELECT * FROM requests WHERE endpoint = 'scene.performance'").all() as Record<string, unknown>[];
+    assert.ok(logged.length >= 1);
+    assert.ok(!JSON.stringify(logged).includes("jawOpen"), "the take is never logged");
   } finally {
     await gw.close();
     await node.close();

@@ -1,8 +1,12 @@
 # A real Blender face rig performance, rendered grey (clay) like a viewport: MPFB's MakeHuman base mesh with the
 # faceunits01 pack's ARKit face shapes, keyed from a JSON of {frame: {arkitName: weight}}. Thread's Performer keys use
 # the same 52 ARKit names. Usage: Blender -b --python render_performance.py -- job.json   (prints MUX lines)
+# Run by deploy/face-rig.sh --render and by the scene server's performances (performance_lib.job_spec writes the job:
+# every frame keyed, optional "head": {frame: [yaw, pitch, roll]} in degrees, "span"/"centre" framing, "samples").
 import bpy, sys, json, os, glob, math
-from mathutils import Vector
+from mathutils import Matrix, Vector
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import performance_lib as PL  # noqa: E402
 def say(*a): print("MUX", *a, flush=True)
 job = json.load(open(sys.argv[sys.argv.index("--") + 1]))
 import addon_utils
@@ -74,19 +78,17 @@ frames = {int(f): v for f, v in job["keys"].items()}
 used = sorted({k for v in frames.values() for k in v})
 missing = [k for k in used if not find(h, k)]
 say("keys", len(frames), "controls", len(used), "missing on body", missing)
-# Thread's weights are 0..1 like ARKit; MakeHuman's face units are gentler than a phone's, so `gain` (default 1.6)
-# scales them, with the slider opened to 2
-gain = float(job.get("gain", 1.6))
+# Thread's weights are 0..1 like ARKit; the mapping to MakeHuman's gentler units lives in performance_lib (GAIN 1.6,
+# slider to 2; tongueOut ×3 to 3), which Thread's browser Performer matches. A job may still set its own `gain`.
+gain = float(job.get("gain", PL.GAIN))
 for o in objs:
     hit = 0
     for arkit in used:
         kb = find(o, arkit)
         if not kb: continue
-        # the tongue unit barely leaves the mouth at 1: tongueOut alone goes to 3
-        top = 3.0 if arkit == "tongueOut" else 2.0; g = 3.0 if arkit == "tongueOut" else gain
-        hit += 1; kb.slider_max = top
+        hit += 1; kb.slider_max = PL.slider_top(arkit)
         for f in sorted(frames):
-            kb.value = min(top, g * float(frames[f].get(arkit, 0.0))); kb.keyframe_insert("value", frame=f)
+            kb.value = PL.shape_value(arkit, frames[f].get(arkit, 0.0), gain); kb.keyframe_insert("value", frame=f)
     say("keyed", o.name, hit, "of", len(used), "shape keys", len(keys_of(o)))
 scn = bpy.context.scene; scn.frame_start = 1; scn.frame_end = job.get("frames", 120); scn.render.fps = job.get("fps", 24)
 
@@ -107,7 +109,36 @@ ws = [h.matrix_world @ v.co for v in h.data.vertices]
 top = max(w.z for w in ws); height = top - min(w.z for w in ws)
 head = [w for w in ws if w.z > top - 0.13 * height]
 cx = sum(w.x for w in head) / len(head); fy = min(w.y for w in head)
-span = float(job.get('span', 0.2)) * height; cz = top - span * 0.5
+span = float(job.get('span', 0.2)) * height; cz = top - span * float(job.get("centre", 0.5))
+
+# head turns: a two-bone armature of our own (mux_body still, mux_head about a pivot in the neck), the neck's vertices
+# weighted smoothly between them by height (performance_lib.neck_weight), on the body and every proxy (eyes, teeth,
+# tongue, brows, lashes). Light next to MPFB's 160-bone default rig, and the shoulders stay where they are.
+if job.get("head"):
+    pz = top - PL.NECK_PIVOT * height
+    band = [w for w in ws if abs(w.z - pz) < 0.01 * height] or [w for w in ws if abs(w.z - pz) < 0.03 * height] or head
+    px = sum(w.x for w in band) / len(band); py = sum(w.y for w in band) / len(band)
+    arm = bpy.data.armatures.new("mux_neck"); ao = bpy.data.objects.new("mux_neck", arm)
+    scn.collection.objects.link(ao); bpy.context.view_layer.objects.active = ao
+    bpy.ops.object.mode_set(mode="EDIT")
+    b0 = arm.edit_bones.new("mux_body"); b0.head = (px, py, pz - 0.3); b0.tail = (px, py, pz)
+    b1 = arm.edit_bones.new("mux_head"); b1.head = (px, py, pz); b1.tail = (px, py, pz + 0.2)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for o in objs:
+        gh = o.vertex_groups.new(name="mux_head"); gb = o.vertex_groups.new(name="mux_body"); mw = o.matrix_world
+        for v in o.data.vertices:
+            wgt = PL.neck_weight((mw @ v.co).z, top, height)
+            if wgt > 0: gh.add([v.index], wgt, "REPLACE")
+            if wgt < 1: gb.add([v.index], 1 - wgt, "REPLACE")
+        m = o.modifiers.new("mux_neck", "ARMATURE"); m.object = ao
+        try: o.modifiers.move(len(o.modifiers) - 1, 0)
+        except Exception as e: say("armature first failed", o.name, repr(e)[:120])
+    pb = ao.pose.bones["mux_head"]; pb.rotation_mode = "QUATERNION"
+    B = ao.data.bones["mux_head"].matrix_local.to_3x3(); Bi = B.inverted()
+    for f, (yaw, pitch, roll) in sorted(((int(k), v) for k, v in job["head"].items())):
+        pb.rotation_quaternion = (Bi @ Matrix(PL.head_matrix(yaw, pitch, roll)) @ B).to_quaternion()
+        pb.keyframe_insert("rotation_quaternion", frame=f)
+    say("head", len(job["head"]), "frames keyed, pivot", round(px, 3), round(py, 3), round(pz, 3))
 W, H = [int(x) for x in job.get("size", "768x1344").split("x")]
 cam = bpy.data.cameras.new("cam"); cam.lens = 85; cam.sensor_fit = "VERTICAL"; cam.sensor_height = 24
 dist = (span / 2) / math.tan(math.atan(12 / 85))
@@ -124,6 +155,9 @@ scn.render.resolution_x, scn.render.resolution_y = W, H
 for eng in ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "CYCLES"):
     try: scn.render.engine = eng; break
     except Exception: continue
+if scn.render.engine != "CYCLES" and job.get("samples"):
+    try: scn.eevee.taa_render_samples = int(job["samples"])
+    except Exception as e: say("samples failed", repr(e)[:120])
 if scn.render.engine == "CYCLES":
     scn.cycles.samples = 24; scn.cycles.use_denoising = True
     try: bpy.context.preferences.addons["cycles"].preferences.compute_device_type = "METAL"; scn.cycles.device = "GPU"
@@ -134,6 +168,8 @@ for vt in ("AgX", "Filmic", "Standard"):
 out = job["out"]; os.makedirs(out, exist_ok=True)
 scn.render.filepath = os.path.join(out, "f_"); scn.render.image_settings.file_format = "PNG"
 say("render", scn.render.engine, f"{W}x{H}", scn.frame_end, "frames")
+# one line a frame, for the scene server's progress
+bpy.app.handlers.render_write.append(lambda s, *_: say("frame", s.frame_current, s.frame_end))
 bpy.ops.render.render(animation=True)
-bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "performer.blend"))
+if job.get("blend", True): bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "performer.blend"))
 say("done", len(glob.glob(os.path.join(out, "f_*.png"))), "frames")

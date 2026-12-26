@@ -8,6 +8,8 @@ CC0 plants where the ground is open, and renders each camera with Cycles on the 
 textures'. Owner's bar: *more real than real*.
 
 - Route and kind `scene-render`; mux model `blender` (on the Railway gateway `mac-studio/blender`).
+- The same server also renders Thread's Performer takes as grey clips (`POST /v1/scenes/performances`, Eevee, MPFB's
+  MakeHuman with ARKit face units), in the same queue: `docs/performer-render.md`.
 - Server: `server/scene/scene_server.py`, launchd `com.mux.scene-render`, 127.0.0.1:**8319** (8312–8317 are images,
   video, measure, video-camera, backdrop, video-subject; 8318 and 8320–8327 are taken by other services).
 - One Blender process per render (`Blender -b --factory-startup --python server/scene/render_scene.py -- job.json`), so

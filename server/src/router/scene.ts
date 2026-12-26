@@ -20,6 +20,10 @@ import { ask, failed, upstreamError } from "./video.js";
  * Each mux in the way gives the caller an id of its own and remembers, per tenant, which model and which upstream id
  * it stands for: a tenant only sees its own jobs. The set and its words are never logged. When the Mac cannot take a
  * render (its presence, its memory, its queue) the answer is 503 all_models_failed, saying why in words.
+ *
+ * Performer renders (Thread's Character and performance) go the same way, on the same route, model and server: a take
+ * ({fps, seconds, tracks}) of the grey MakeHuman Performer, rendered with Blender's Eevee as an mp4. POST
+ * /v1/scenes/performances, GET /v1/scenes/performances/{id}, /video, /cancel. docs/performer-render.md.
  */
 db.exec(`CREATE TABLE IF NOT EXISTS scene_jobs (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, model_id TEXT NOT NULL, upstream_id TEXT NOT NULL, created_at INTEGER NOT NULL)`);
@@ -31,6 +35,13 @@ export const SCENE_PASSES = ["colour", "depth"] as const;
 export type ScenePass = (typeof SCENE_PASSES)[number];
 /** A GLB of up to 150 MB as base64, and the rest of the request. */
 export const SCENE_BODY_LIMIT = 210 * 1024 * 1024;
+/** A take is keys only: the scene server takes up to 8 MB of it. */
+export const PERFORMANCE_BODY_LIMIT = 8 * 1024 * 1024;
+
+/** What a job is on the scene server: its path there and the prefix of mux's id for it. */
+type What = "renders" | "performances";
+const PREFIX: Record<What, string> = { renders: "scene_", performances: "perf_" };
+const NOUN: Record<What, string> = { renders: "scene render", performances: "performance render" };
 
 interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id: string; created_at: number }
 
@@ -50,11 +61,24 @@ export async function createScene(ctx: Ctx, body: Record<string, unknown>, signa
   // Checked here so a request that can never work does not wake the Mac; the scene server checks the rest
   if (typeof body.glb_b64 !== "string" || !body.glb_b64) throw new MuxError(400, "invalid_request", "glb_b64 is required: the set as a binary glTF (GLB), base64");
   if (!Array.isArray(body.cameras) || !body.cameras.length) throw new MuxError(400, "invalid_request", "cameras is required: [{id, pos: [x,y,z], quat: [x,y,z,w], focalMm, sensorMm: [w,h]}]");
+  return create(ctx, body, signal, "renders");
+}
+
+/** POST /v1/scenes/performances: a Performer take, rendered grey as a clip. The scene server checks the take in full. */
+export async function createPerformance(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
+  const take = body.take as Record<string, unknown> | undefined;
+  if (!take || typeof take !== "object" || Array.isArray(take)) throw new MuxError(400, "invalid_request", "take is required: {fps, seconds, tracks: {control: [[t_seconds, value, ease?], ...]}}");
+  if (typeof take.seconds !== "number" || !(take.seconds >= 1 && take.seconds <= 10)) throw new MuxError(400, "invalid_request", "take.seconds must be from 1 to 10");
+  return create(ctx, body, signal, "performances");
+}
+
+async function create(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal, what: What): Promise<Record<string, unknown>> {
   const requested = routeName(body.model);
   let d;
   try { d = decide(ctx.tenant, requested, "scene-render", null); } catch (e) {
     // Every scene model out for now (its machine busy or away, cooling down): the contract's 503, in words
-    if (e instanceof RouteError && e.status === 503) throw new MuxError(503, "all_models_failed", `no scene can be rendered now: ${e.message}`);
+    if (e instanceof RouteError && e.status === 503) throw new MuxError(503, "all_models_failed", `no ${what === "renders" ? "scene" : "performance"} can be rendered now: ${e.message}`);
     throw e;
   }
   ctx.experiment = d.experiment ?? null;
@@ -76,7 +100,7 @@ export async function createScene(ctx: Ctx, body: Record<string, unknown>, signa
     ctx.modelId = m.id;
     const tu = performance.now();
     try {
-      const res = await fetch(`${up.baseUrl}/scenes/renders`, {
+      const res = await fetch(`${up.baseUrl}/scenes/${what}`, {
         method: "POST", headers: { ...up.headers, "content-type": "application/json" },
         body: JSON.stringify({ ...body, model: up.model }), signal,
       });
@@ -84,7 +108,7 @@ export async function createScene(ctx: Ctx, body: Record<string, unknown>, signa
       if (res.ok) {
         const job = (await res.json()) as Record<string, unknown>;
         if (typeof job.id !== "string") throw new Error("the scene server answered without an id");
-        const id = `scene_${randomBytes(12).toString("hex")}`;
+        const id = `${PREFIX[what]}${randomBytes(12).toString("hex")}`;
         db.prepare("INSERT INTO scene_jobs(id, tenant_id, model_id, upstream_id, created_at) VALUES(?, ?, ?, ?, ?)").run(id, ctx.tenant.id, m.id, job.id, now());
         recordSuccess(m.id, null, null);
         return { ...job, id, model: "scene-render" };
@@ -103,12 +127,13 @@ export async function createScene(ctx: Ctx, body: Record<string, unknown>, signa
       release(m.id);
     }
   }
-  throw new MuxError(503, "all_models_failed", why.length ? `no scene can be rendered now: ${[...new Set(why)].join("; ")}` : "no scene render model is set up: run deploy/scene-render.sh on the Mac");
+  const none = what === "renders" ? "scene" : "performance";
+  throw new MuxError(503, "all_models_failed", why.length ? `no ${none} can be rendered now: ${[...new Set(why)].join("; ")}` : "no scene render model is set up: run deploy/scene-render.sh on the Mac");
 }
 
-function jobOf(tenant: Tenant, id: string): { row: JobRow; base: string; headers: Record<string, string> } {
-  const row = db.prepare("SELECT * FROM scene_jobs WHERE id = ? AND tenant_id = ?").get(id, tenant.id) as JobRow | undefined;
-  if (!row) throw new MuxError(404, "not_found", "no such scene render (or it expired: renders are kept 1 hour)");
+function jobOf(tenant: Tenant, id: string, what: What = "renders"): { row: JobRow; base: string; headers: Record<string, string> } {
+  const row = id.startsWith(PREFIX[what]) ? db.prepare("SELECT * FROM scene_jobs WHERE id = ? AND tenant_id = ?").get(id, tenant.id) as JobRow | undefined : undefined;
+  if (!row) throw new MuxError(404, "not_found", `no such ${NOUN[what]} (or it expired: renders are kept 1 hour)`);
   const m = getModel(row.model_id);
   if (!m) throw new MuxError(404, "not_found", `the model that made this render (${row.model_id}) is gone`);
   const up = upstreamFor(m);
@@ -136,6 +161,30 @@ export async function sceneFile(tenant: Tenant, id: string, pass: ScenePass, cam
 export async function cancelScene(tenant: Tenant, id: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const { row, base, headers } = jobOf(tenant, id);
   const res = await ask(`${base}/scenes/renders/${encodeURIComponent(row.upstream_id)}/cancel`, { method: "POST", headers }, signal, 15_000);
+  if (!res.ok) return failed(res);
+  return { ...((await res.json()) as Record<string, unknown>), id };
+}
+
+/** GET /v1/scenes/performances/{id}: the take's render as the scene server says, under mux's id. */
+export async function performanceStatus(tenant: Tenant, id: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const { row, base, headers } = jobOf(tenant, id, "performances");
+  const res = await ask(`${base}/scenes/performances/${encodeURIComponent(row.upstream_id)}`, { headers }, signal, 15_000);
+  if (!res.ok) return failed(res);
+  return { ...((await res.json()) as Record<string, unknown>), id, model: "scene-render" };
+}
+
+/** GET /v1/scenes/performances/{id}/video: the clip (video/mp4), as it came. */
+export async function performanceVideo(tenant: Tenant, id: string, signal?: AbortSignal): Promise<{ type: string; body: Buffer }> {
+  const { row, base, headers } = jobOf(tenant, id, "performances");
+  const res = await ask(`${base}/scenes/performances/${encodeURIComponent(row.upstream_id)}/video`, { headers }, signal, 300_000);
+  if (!res.ok) return failed(res);
+  return { type: res.headers.get("content-type") ?? "video/mp4", body: Buffer.from(await res.arrayBuffer()) };
+}
+
+/** POST /v1/scenes/performances/{id}/cancel. */
+export async function cancelPerformance(tenant: Tenant, id: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const { row, base, headers } = jobOf(tenant, id, "performances");
+  const res = await ask(`${base}/scenes/performances/${encodeURIComponent(row.upstream_id)}/cancel`, { method: "POST", headers }, signal, 15_000);
   if (!res.ok) return failed(res);
   return { ...((await res.json()) as Record<string, unknown>), id };
 }

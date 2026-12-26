@@ -15,7 +15,7 @@ import { cancelImageJob, createImageJob, IMAGE_JOB_BODY_LIMIT, imageJobContent, 
 import { cancelReconstruction, createReconstruction, measureName, reconstructionStatus } from "../router/measure.js";
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
-import { cancelScene, createScene, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
+import { cancelPerformance, cancelScene, createPerformance, createScene, PERFORMANCE_BODY_LIMIT, performanceStatus, performanceVideo, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
 import { authenticate, mayUse } from "../tenants.js";
 import { asTenant, currentWait } from "../activity.js";
 import { registerStatus } from "./status.js";
@@ -479,6 +479,43 @@ async function sceneCreate(req: FastifyRequest, reply: FastifyReply) {
   }
 }
 
+/** POST /v1/scenes/performances: a Performer take rendered grey; 202 with mux's id. The take is never logged. */
+async function performanceCreate(req: FastifyRequest, reply: FastifyReply) {
+  const ctx = begin(req, reply, "scene.performance", "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await createPerformance(ctx, (req.body ?? {}) as Record<string, unknown>, ac.signal);
+    finish(ctx, 202);
+    reply.headers(muxHeaders(ctx));
+    return reply.code(202).send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
+/** Status, the clip and cancel of a performance render: the caller's key, only its own jobs; not metered. */
+async function performanceJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "cancel" | "video") {
+  const who = authenticate(bearer(req));
+  if (!who) return sendError(reply, "openai", new MuxError(401, "invalid_api_key", "a mux API key is required (Authorization: Bearer mux-sk-… or x-api-key)"));
+  const id = (req.params as { id: string }).id;
+  try {
+    const signal = abortOnClose(reply).signal;
+    if (what === "video") {
+      const f = await performanceVideo(who.tenant, id, signal);
+      return reply.type(f.type).send(f.body);
+    }
+    return await (what === "status" ? performanceStatus(who.tenant, id, signal) : cancelPerformance(who.tenant, id, signal));
+  } catch (e) {
+    return sendError(reply, "openai", toMuxError(e));
+  }
+}
+
 /** Status, pictures (one camera at a time) and cancel of a scene render: the caller's key, only its own jobs; not metered. */
 async function sceneJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "cancel" | ScenePass) {
   const who = authenticate(bearer(req));
@@ -532,6 +569,11 @@ export function registerGateway(app: FastifyInstance) {
   app.get("/v1/scenes/renders/:id", (req, reply) => sceneJob(req, reply, "status"));
   for (const p of SCENE_PASSES) app.get(`/v1/scenes/renders/:id/${p}`, (req, reply) => sceneJob(req, reply, p));
   app.post("/v1/scenes/renders/:id/cancel", (req, reply) => sceneJob(req, reply, "cancel"));
+  // Performer renders (Thread's Character and performance): a take of the grey Performer as an mp4, same route and server
+  app.post("/v1/scenes/performances", { bodyLimit: PERFORMANCE_BODY_LIMIT }, performanceCreate);
+  app.get("/v1/scenes/performances/:id", (req, reply) => performanceJob(req, reply, "status"));
+  app.get("/v1/scenes/performances/:id/video", (req, reply) => performanceJob(req, reply, "video"));
+  app.post("/v1/scenes/performances/:id/cancel", (req, reply) => performanceJob(req, reply, "cancel"));
   app.post("/v1/chat/completions", (req, reply) => chat(req, reply, "openai"));
   app.post("/v1/messages", (req, reply) => chat(req, reply, "anthropic"));
   app.post("/v1/embeddings", (req, reply) => simple(req, reply, "openai.embeddings", (ctx, s) => runEmbeddings(ctx, req.body as never, s)));

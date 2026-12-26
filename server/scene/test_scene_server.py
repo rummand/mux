@@ -20,6 +20,23 @@ import scene_lib as L
 job = json.load(open(sys.argv[sys.argv.index("--") + 1]))
 mode = open({CTRL!r}).read().strip() if os.path.exists({CTRL!r}) else "ok"
 print("Blender 5.3.1 (stub)", flush=True)
+if "keys" in job:  # a Performer take (render_performance.py)
+    assert "--factory-startup" not in sys.argv, "MPFB is a user extension"
+    if mode == "fail":
+        print("Error: Python: Traceback ... RuntimeError: the stub fails", flush=True)
+        sys.exit(1)
+    print("MUX render BLENDER_EEVEE " + job["size"] + " " + str(job["frames"]) + " frames", flush=True)
+    json.dump(job, open(os.path.join(os.path.dirname(job["out"]), job["out"].split(os.sep)[-1] + ".seen.json"), "w"))
+    for f in range(1, job["frames"] + 1):
+        if mode == "wait" and f == 2:
+            while not os.path.exists({CTRL!r} + ".go"):
+                time.sleep(0.02)
+        if mode == "early" and f == 3:
+            break
+        open(os.path.join(job["out"], "f_%04d.png" % f), "wb").write(b"\\x89PNG frame")
+        print("MUX frame", f, job["frames"], flush=True)
+    print("MUX done", flush=True)
+    sys.exit(0)
 print("MUX stage ready 0.1", flush=True)
 if mode == "fail":
     print("Error: Python: Traceback ... RuntimeError: the stub fails", flush=True)
@@ -43,7 +60,14 @@ json.dump({{"triangles": 12, "device": "STUB", "cameras": [{{"id": c["id"]}} for
 print("MUX done", flush=True)
 ''')
 os.chmod(STUB, os.stat(STUB).st_mode | stat.S_IEXEC)
-os.environ.update({"MUX_SCENE_BLENDER": STUB, "MUX_SCENE_WORK": os.path.join(tmp, "jobs"), "MUX_SCENE_ASSETS": os.path.join(tmp, "assets"),
+FFMPEG = os.path.join(tmp, "ffmpeg")  # writes "MP4 <n frames>" to its last argument
+open(FFMPEG, "w").write(f'''#!{sys.executable}
+import glob, os, sys
+src = sys.argv[sys.argv.index("-i") + 1]
+open(sys.argv[-1], "wb").write(b"MP4 %d" % len(glob.glob(os.path.join(os.path.dirname(src), "f_*.png"))))
+''')
+os.chmod(FFMPEG, os.stat(FFMPEG).st_mode | stat.S_IEXEC)
+os.environ.update({"MUX_SCENE_FFMPEG": FFMPEG, "MUX_PERF_NEED_GB": "0", "MUX_SCENE_BLENDER": STUB, "MUX_SCENE_WORK": os.path.join(tmp, "jobs"), "MUX_SCENE_ASSETS": os.path.join(tmp, "assets"),
                    "MUX_SCENE_NEED_GB": "0", "MUX_SCENE_QUEUE": "3"})
 spec = importlib.util.spec_from_file_location("scene_server", os.path.join(here, "scene_server.py"))
 S = importlib.util.module_from_spec(spec)
@@ -89,8 +113,9 @@ def call(method, path, body=None):
 
 def wait(jid, until=("succeeded", "failed", "cancelled"), timeout=20):
     t = time.time()
+    kind = "performances" if jid.startswith("perf_") else "renders"
     while time.time() - t < timeout:
-        st, j, _ = call("GET", f"/v1/scenes/renders/{jid}")
+        st, j, _ = call("GET", f"/v1/scenes/{kind}/{jid}")
         if j["status"] in until:
             return j
         time.sleep(0.05)
@@ -188,10 +213,18 @@ class Jobs(unittest.TestCase):
 
     def test_busy_when_the_mac_is_short_of_memory(self):
         S.NEED_GB = 10_000
-        st, j, _ = call("POST", "/v1/scenes/renders", ASK)
-        self.assertEqual((st, j["error"]["type"]), (429, "busy"))
-        self.assertIn("the Mac is busy", j["error"]["message"])
-        self.assertEqual(call("GET", "/v1/models")[1]["data"][0]["need_gb"], 10_000)
+        real, S.available_gb = S.available_gb, lambda: 3.0  # vm_stat is macOS's: off a Mac the free memory is said here
+        try:
+            st, j, _ = call("POST", "/v1/scenes/renders", ASK)
+            self.assertEqual((st, j["error"]["type"]), (429, "busy"))
+            self.assertIn("the Mac is busy", j["error"]["message"])
+            self.assertEqual(call("GET", "/v1/models")[1]["data"][0]["need_gb"], 10_000)
+            S.PERF_NEED_GB = 6
+            st, j, _ = call("POST", "/v1/scenes/performances", TAKE)
+            self.assertEqual((st, j["error"]["type"]), (429, "busy"))
+            self.assertIn("a performance render needs about 6 GB", j["error"]["message"])
+        finally:
+            S.available_gb, S.PERF_NEED_GB = real, 0
 
     def test_failures_say_why_and_clean_up(self):
         for m, words in (("fail", "the stub fails"), ("early", "")):
@@ -224,6 +257,77 @@ class Jobs(unittest.TestCase):
         mode("fail")
         wait(call("POST", "/v1/scenes/renders", ASK)[1]["id"])
         self.assertNotIn("kestrel", err.getvalue())
+
+
+
+TAKE = {"take": {"fps": 12, "seconds": 1, "tracks": {"jawOpen": [[0, 0], [0.5, 1, "easeOut"], [1, 0]], "head.yaw": [[0, 0], [1, 20]],
+                                                    "gaze.x": [[0, -0.5]]}}, "size": "256x448", "framing": "face", "quality": "draft"}
+
+
+class Performances(unittest.TestCase):
+    setUp = Jobs.setUp
+    tearDown = Jobs.tearDown
+
+    def test_a_take_from_queue_to_clip(self):
+        st, j, _ = call("POST", "/v1/scenes/performances", TAKE)
+        self.assertEqual(st, 202, j)
+        self.assertRegex(j["id"], r"^perf_[0-9a-f]{24}$")
+        self.assertEqual((j["object"], j["status"], j["model"]), ("scene.performance", "queued", "scene-render"))
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "succeeded", done)
+        self.assertEqual(done["progress"], 1.0)
+        for k in ("seconds", "blender_seconds", "encode_seconds", "peak_gb", "bytes"):
+            self.assertIn(k, done["stats"])
+        self.assertEqual((done["stats"]["frames"], done["stats"]["fps"], done["stats"]["size"], done["stats"]["framing"]), (12, 12, "256x448", "face"))
+        st, body, ctype = call("GET", f"/v1/scenes/performances/{j['id']}/video")
+        self.assertEqual((st, ctype, body), (200, "video/mp4", b"MP4 12"))
+        d = os.path.join(S.WORK, j["id"])
+        self.assertEqual(sorted(os.listdir(d)), ["performer.mp4"], "the frames and the job's keys are gone")
+        seen = json.load(open(d + ".seen.json"))
+        self.assertEqual(len(seen["keys"]), 12)
+        self.assertEqual(len(seen["head"]), 12)
+        self.assertEqual(seen["keys"]["1"]["eyeLookInLeft"], 0.5)
+        self.assertEqual(seen["samples"], 16)
+        # a render id is not a performance and the other way round
+        self.assertEqual(call("GET", f"/v1/scenes/renders/{j['id']}")[0], 404)
+
+    def test_cancel_stops_it_and_bad_input_is_400(self):
+        mode("wait")
+        st, j, _ = call("POST", "/v1/scenes/performances", TAKE)
+        wait(j["id"], until=("running",))
+        t = time.time()
+        while S._jobs[j["id"]].progress <= 0.1 and time.time() - t < 10:
+            time.sleep(0.02)
+        self.assertGreater(S._jobs[j["id"]].progress, 0.1)
+        self.assertEqual(call("GET", f"/v1/scenes/performances/{j['id']}/video")[0], 409)
+        self.assertEqual(call("POST", f"/v1/scenes/performances/{j['id']}/cancel")[1]["status"], "cancelled")
+        self.assertEqual(wait(j["id"])["status"], "cancelled")
+        S._queue.join()
+        self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])))
+        for body, words in (({}, "take is required"), ({**TAKE, "size": "250x448"}, "size"),
+                            ({"take": {**TAKE["take"], "tracks": {"smile": [[0, 1]]}}}, "take.tracks.smile")):
+            st, e, _ = call("POST", "/v1/scenes/performances", body)
+            self.assertEqual(st, 400)
+            self.assertIn(words, e["error"]["message"])
+        self.assertEqual(call("GET", "/v1/scenes/performances/perf_nope")[0], 404)
+        self.assertEqual(call("POST", "/v1/scenes/performances/perf_nope/cancel")[0], 404)
+
+    def test_failures_say_why_and_clean_up(self):
+        for m, words in (("fail", "the stub fails"), ("early", "Blender wrote 2 of 12 frames")):
+            mode(m)
+            st, j, _ = call("POST", "/v1/scenes/performances", TAKE)
+            done = wait(j["id"])
+            self.assertEqual(done["status"], "failed")
+            self.assertIn(words, done["error"]["message"])
+            self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])))
+        self.assertNotIn("jawOpen", err.getvalue())
+
+    def test_kept_an_hour_then_gone(self):
+        st, j, _ = call("POST", "/v1/scenes/performances", TAKE)
+        wait(j["id"])
+        S._jobs[j["id"]].finished -= S.KEEP_S + 1
+        self.assertEqual(call("GET", f"/v1/scenes/performances/{j['id']}")[0], 404)
+        self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])))
 
 
 if __name__ == "__main__":
