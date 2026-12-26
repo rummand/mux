@@ -2,7 +2,7 @@
 # Learned movement for Thread's Character Studio (owner, 2026-12-26: "1, CMU and 2 and find and learn from YouTube
 # videos, all part of something you can do in the Character Studio in Thread"). docs/motion.md has the long form:
 # sources, licences, the retarget and what was measured.
-#   ./deploy/motion.sh --fetch [all]     the CMU Graphics Lab Motion Capture Database in Bruce Hahne's BVH release
+#   ./deploy/motion.sh --fetch [all|ID…] the CMU Graphics Lab Motion Capture Database in Bruce Hahne's BVH release
 #                                        (the una-dinosauria/cmu-mocap mirror) to the external drive: its index and
 #                                        READMEFIRST, and the clips the library's tags name; `all` clones every clip
 #                                        (about 1 GB, shallow); prints the licence lines and the index's size
@@ -36,13 +36,16 @@ TOOL="$ROOT/server/rig/motion_tool.py"
 mkdir -p "$WORKS"
 drive_online() { [ -d "$COLD" ] && [ "$(stat -f %d "$DRIVE")" != "$(stat -f %d /)" ]; }
 
-fetch_one() {  # fetch_one cmu-142_18 → the BVH on the drive (if missing)
+LIB="$WORKS/cmu"   # what the scene server serves: copied in from the drive (a launchd agent can't read the drive unasked)
+fetch_one() {  # fetch_one cmu-142_18 → the BVH on the drive (if missing), and a copy in the library
   rel=$("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(M.cmu_path('$1'))")
   f="$CMU/$rel"
-  [ -s "$f" ] && return 0
-  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
-  mkdir -p "$(dirname "$f")"
-  curl -sfL -o "$f.part" "$MIRROR/$rel" && mv "$f.part" "$f" || { rm -f "$f.part"; echo "✗ could not fetch $1"; exit 1; }
+  if [ ! -s "$f" ]; then
+    drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+    mkdir -p "$(dirname "$f")"
+    curl -sfL -m 120 -o "$f.part" "$MIRROR/$rel" && mv "$f.part" "$f" || { rm -f "$f.part"; echo "✗ could not fetch $1"; exit 1; }
+  fi
+  [ -s "$LIB/$rel" ] || { mkdir -p "$(dirname "$LIB/$rel")"; cp "$f" "$LIB/$rel"; }
 }
 
 case "${1:-}" in
@@ -61,13 +64,20 @@ case "${1:-}" in
     [ -s "$CMU/$f" ] || curl -sfL -o "$CMU/$f" "$MIRROR/$f"
   done
   "$PY" -I "$TOOL" index "$CMU/cmu-mocap-index-text.txt" "$WORKS/cmu-index.json" | sed 's/^/  index: /'
+  shift
+  if [ "${1:-}" = all ]; then
+    echo "→ every clip copied into the library ($LIB)"
+    mkdir -p "$LIB"; cp -Rn "$CMU/data" "$LIB/" 2>/dev/null || true
+  else
+    for id in "$@"; do case "$id" in cmu-*) fetch_one "$id"; echo "  $id in the library" ;; esac; done
+  fi
   echo "→ the licence, as the release states it"
   sed -n '/^USAGE RIGHTS:/,/NSF EIA-0196217/p' "$CMU/READMEFIRST.txt" | sed 's/^/  /'
   echo "→ the clips the library's tags name"
   for id in $("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(' '.join(sorted({'cmu-'+k for v in M.TAGS.values() for k in v})))"); do
     fetch_one "$id"
   done
-  echo "  $(find "$CMU/data" -name '*.bvh' 2>/dev/null | wc -l | tr -d ' ') clips on the drive ($(du -sh "$CMU" | cut -f1))"
+  echo "  $(find "$CMU/data" -name '*.bvh' 2>/dev/null | wc -l | tr -d ' ') clips on the drive ($(du -sh "$CMU" | cut -f1)); $(find "$LIB" -name '*.bvh' 2>/dev/null | wc -l | tr -d ' ') in the library ($(du -sh "$LIB" | cut -f1))"
   exit 0 ;;
 --search)
   shift
@@ -127,7 +137,13 @@ EOF
     mkdir -p "$(dirname "$MODEL")"
     curl -sfL -o "$MODEL.part" "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task" && mv "$MODEL.part" "$MODEL" || { rm -f "$MODEL.part"; echo "✗ could not fetch the pose model"; exit 1; }
   fi
-  echo "  $(du -k "$MODEL" | cut -f1) kB · sha256 $(shasum -a 256 "$MODEL" | cut -c1-16)…"
+  echo "  $(du -k "$MODEL" | cut -f1) kB · sha256 $(shasum -a 256 "$MODEL" | cut -c1-16)…; copied in for use ($WORKS/models)"
+  mkdir -p "$WORKS/models"; cmp -s "$MODEL" "$WORKS/models/pose_landmarker_heavy.task" || cp "$MODEL" "$WORKS/models/pose_landmarker_heavy.task"
+  echo "→ CMU's tagged clips into the library ($LIB)"
+  for id in $("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(' '.join(sorted({'cmu-'+k for v in M.TAGS.values() for k in v})))"); do
+    fetch_one "$id"
+  done
+  echo "  $(find "$LIB" -name '*.bvh' | wc -l | tr -d ' ') clips"
   echo "→ the checks without Blender"
   "$PY" -I "$ROOT/server/rig/test_motion_lib.py" 2>&1 | tail -1 | sed 's/^/  motion_lib: /'
   "$PY" -I "$ROOT/server/rig/test_performance_lib.py" 2>&1 | tail -1 | sed 's/^/  performance_lib: /'
@@ -154,14 +170,14 @@ EOF
   done
   "$ROOT/deploy/scene-render.sh" --no-test $( [ -n "$RAILWAY" ] && echo --railway ) 2>&1 | tail -4 | sed 's/^/  /'
   echo "→ the library through the scene server"
-  curl -sf "http://127.0.0.1:8319/v1/scenes/motions?q=catwalk&limit=5" | js 'for (const e of j.data) console.log("  " + e.id + "  " + e.title)'
-  curl -sf "http://127.0.0.1:8319/v1/scenes/motions/cmu-142_18?walk=1&seconds=5" | js 'console.log("  cmu-142_18 walk: " + j.frames + " frames at " + j.fps + " fps, window " + JSON.stringify(j.source.window_s))'
+  curl -sf -m 30 "http://127.0.0.1:8319/v1/scenes/motions?q=catwalk&limit=5" | js 'if (j.error) console.log("  ✗ " + j.error.message); else for (const e of j.data) console.log("  " + e.id + "  " + e.title)'
+  curl -s -m 60 "http://127.0.0.1:8319/v1/scenes/motions/cmu-142_18?walk=1&seconds=5" | js 'console.log(j.error ? "  ✗ " + j.error.message : "  cmu-142_18 walk: " + j.frames + " frames at " + j.fps + " fps, window " + JSON.stringify(j.source.window_s))'
   echo "→ a test: the newest --walk render learned back (MediaPipe on our own render; no outside video)"
   W=$(ls -dt "$WORKS"/walk-*/walk.mp4 2>/dev/null | head -1)
   if [ -n "$W" ]; then
     T="$WORKS/learn-test"; rm -rf "$T"; mkdir -p "$T"; cp "$W" "$T/video.mp4"
-    printf '{"out":"%s/clip.json","model":"%s","max_seconds":30,"fps":24,"kind":"video","video":"%s/video.mp4"}' "$T" "$MODEL" "$T" > "$T/job.json"
     t0=$(date +%s)
+    printf '{"out":"%s/clip.json","model":"%s","max_seconds":30,"fps":24,"kind":"video","video":"%s/video.mp4"}' "$T" "$WORKS/models/pose_landmarker_heavy.task" "$T" > "$T/job.json"
     "$VENV/bin/python" -I "$ROOT/server/rig/learn_motion.py" "$T/job.json" 2>&1 | grep -v '^MUX frame' | sed 's/^MUX /  /' | tail -8
     echo "  $(( $(date +%s) - t0 )) s; $( [ -e "$T/video.mp4" ] && echo '✗ the video is still there' || echo 'the video is gone')"
     [ -s "$T/clip.json" ] && "$PY" -I "$TOOL" info "$T/clip.json" | sed 's/^/  learned: /'
@@ -169,7 +185,7 @@ EOF
     echo "  no --walk render yet: skipped"
   fi
   echo "→ YouTube's search (no download)"
-  "$VENV/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch3:runway catwalk" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('entries') or [])) + ' results')"
+  curl -s -m 60 -X POST -H "content-type: application/json" -d '{"q":"runway catwalk","limit":3}' "http://127.0.0.1:8319/v1/scenes/motions/youtube-search" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('data') or [])) + ' results' if 'data' in j else '  ✗ ' + str(j.get('error')))"
   echo "✓ motions: /v1/scenes/motions on this Mac's mux (route scene-render, the scene server on :8319)"
   exit 0 ;;
 --youtube)

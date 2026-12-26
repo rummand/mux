@@ -21,16 +21,16 @@ import motion_lib as ML  # noqa: E402
 
 home = os.path.expanduser
 MOTION_HOME = home(os.environ.get("MUX_MOTION_HOME", "~/.mux/motion"))
-COLD = os.environ.get("MUX_MOTION_COLD", "/Volumes/PortableSSD/mux-cold/motion")
-DRIVE = os.environ.get("MUX_MOTION_DRIVE", "/Volumes/PortableSSD")   # the owner's external drive (CLAUDE.md)
-CMU_DIR = os.environ.get("MUX_MOTION_CMU", os.path.join(COLD, "cmu-mocap"))
+# The server reads nothing from the drive: a launchd agent's first read of a removable volume waits on macOS's privacy
+# prompt. deploy/motion.sh downloads to the drive and copies what the library serves in (CMU's tagged clips, 17 MB; the
+# pose model, 30 MB), the way h3_in brings a model in for use.
+CMU_DIR = os.environ.get("MUX_MOTION_CMU", os.path.join(MOTION_HOME, "cmu"))
 INDEX = os.environ.get("MUX_MOTION_INDEX", os.path.join(MOTION_HOME, "cmu-index.json"))
 LEARNED = os.environ.get("MUX_MOTION_LEARNED", os.path.join(MOTION_HOME, "learned"))
 PYTHON = os.environ.get("MUX_MOTION_PYTHON", os.path.join(MOTION_HOME, "venv", "bin", "python"))
 YTDLP = os.environ.get("MUX_MOTION_YTDLP", os.path.join(MOTION_HOME, "venv", "bin", "yt-dlp"))
-POSE_MODEL = os.environ.get("MUX_MOTION_POSE_MODEL", os.path.join(COLD, "models", "pose_landmarker_heavy.task"))
+POSE_MODEL = os.environ.get("MUX_MOTION_POSE_MODEL", os.path.join(MOTION_HOME, "models", "pose_landmarker_heavy.task"))
 LEARN_SCRIPT = os.path.join(RIG, "learn_motion.py")
-CMU_RAW = "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/"
 MAX_VIDEO_S = 30.0
 MAX_VIDEO_BYTES = 48 * 1024 * 1024
 MAX_BODY = 70 * 1024 * 1024
@@ -91,24 +91,12 @@ def view(e):
 
 
 def _bvh_path(cid):
-    """cmu-137_38 → its BVH on the drive, fetched from the CMU conversion's mirror the first time it is asked for."""
-    rel = ML.cmu_path(cid)
-    path = os.path.join(CMU_DIR, rel)
+    """cmu-137_38 → its BVH in the library's copy (deploy/motion.sh --fetch puts clips there). A clip not copied in is
+    a LookupError naming the command, not a download from here (downloads go to the drive, by the deploy script)."""
+    path = os.path.join(CMU_DIR, ML.cmu_path(cid))
     if os.path.isfile(path):
         return path
-    if not os.path.isdir(DRIVE):
-        raise LookupError("the drive that holds the motion library is not connected")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".part"
-    r = subprocess.run(["curl", "-fsSL", "--max-time", "60", "-o", tmp, CMU_RAW + rel], capture_output=True, timeout=90)
-    if r.returncode != 0 or not os.path.isfile(tmp):
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise KeyError(cid)
-    os.replace(tmp, path)
-    return path
+    raise LookupError(f"{cid} is not in this Mac's library yet: run deploy/motion.sh --fetch {cid} (or --fetch all)")
 
 
 def _opt_num(qs, name, lo, hi, cast=float):
@@ -296,8 +284,6 @@ def backend_missing():
     if not os.path.isfile(PYTHON):
         return f"the motion tools are not installed ({PYTHON}): run deploy/motion.sh --setup"
     if not os.path.isfile(POSE_MODEL):
-        if not os.path.isdir(DRIVE):
-            return "the drive that holds the pose model is not connected"
         return "the pose model is not installed: run deploy/motion.sh --setup"
     return None
 

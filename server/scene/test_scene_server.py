@@ -425,9 +425,10 @@ class Motions(unittest.TestCase):
             self.assertIn(words, e["error"]["message"])
         self.assertEqual(call("GET", "/v1/scenes/motions/cmu-..%2f1_1")[0], 404)
         self.assertEqual(call("GET", "/v1/scenes/motions/learned-0000000000000000")[0], 404)
-        # not on the drive and the drive is not connected: 503 in words, nothing fetched
+        # in the index but not copied in: 503 naming the command, nothing fetched from here
         st, e, _ = call("GET", "/v1/scenes/motions/cmu-137_38")
         self.assertEqual((st, e["error"]["type"]), (503, "backend_missing"))
+        self.assertIn("deploy/motion.sh --fetch cmu-137_38", e["error"]["message"])
 
     def test_learn_from_an_upload_into_the_library(self):
         st, j, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4, "name": "Runway turn", "fps": 30})

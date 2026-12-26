@@ -205,9 +205,14 @@ Video baseline, checked against our own renders of the CMU walk, where the true 
 
 ## On the Mac
 
-- `./deploy/motion.sh --fetch` puts the CMU index and the tagged clips on the drive (done 2026-12-26: 2,435 entries,
-  109 subjects, 13 clips, 17 MB). `--fetch all` clones every clip (about 1 GB). Clips the library is asked for are
-  fetched one by one when first used.
+- `./deploy/motion.sh --fetch [ID…|all]` downloads the CMU index and the tagged clips to the drive (done 2026-12-26:
+  2,435 entries, 109 subjects, 13 clips, 17 MB), and copies them into the library the scene server serves
+  (`~/.mux/motion/cmu`). `--fetch cmu-35_01` adds one clip. `--fetch all` clones every clip to the drive (about 1 GB)
+  and copies them all in.
+- The scene server reads nothing from the drive. A launchd agent's first read of a removable volume waits on macOS's
+  privacy prompt, and the first `--setup` run hung there on a GET of a clip. The library and the pose model (30 MB) are
+  therefore copies, brought in the way `h3_in` brings a model in. A clip that is in the index but not copied in answers
+  503, naming the `--fetch` command.
 - `./deploy/motion.sh --setup` installs the video side:
   - It builds the venv and puts the pose model on the drive.
   - It runs the checks.
