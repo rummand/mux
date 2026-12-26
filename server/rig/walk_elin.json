@@ -1,4 +1,4 @@
-{"fps": 24, "seconds": 5, "size": "1344x768", "step_m": 0.55, "step_s": 0.55, "lens": 35, "camera_distance": 3.1,
- "camera_height": 0.95, "camera_tilt": -2, "samples": 32, "hair": ["bun", "ponytail"],
+{"fps": 24, "seconds": 5, "size": "1344x768", "step_m": 0.55, "step_s": 0.55, "lens": 35, "camera_distance": 4.0,
+ "camera_height": 1.0, "camera_tilt": 1.5, "samples": 32, "hair": ["bun", "ponytail"],
  "macros": {"gender": 0.0, "age": 0.5, "muscle": 0.5, "weight": 0.42, "height": 0.78, "proportions": 0.8,
             "cupsize": 0.45, "firmness": 0.6, "race": {"african": 0.0, "asian": 0.0, "caucasian": 1.0}}}
