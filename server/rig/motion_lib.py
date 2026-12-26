@@ -410,6 +410,173 @@ def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_
     return clip
 
 
+# ── 3D landmarks from a video (MediaPipe Pose Landmarker's world landmarks) ─────────────────────────────────────
+# 33 points a frame in metres about the hips' middle: x to the picture's right, y down, z away from the camera. A person
+# facing the camera has their left on the picture's right, so canonical (x left, -y forward = toward the camera, z up)
+# is (x, z, -y).
+MP = {"nose": 0, "ear_l": 7, "ear_r": 8, "shoulder_l": 11, "shoulder_r": 12, "elbow_l": 13, "elbow_r": 14,
+      "wrist_l": 15, "wrist_r": 16, "pinky_l": 17, "pinky_r": 18, "index_l": 19, "index_r": 20, "hip_l": 23, "hip_r": 24,
+      "knee_l": 25, "knee_r": 26, "ankle_l": 27, "ankle_r": 28, "heel_l": 29, "heel_r": 30, "toe_l": 31, "toe_r": 32}
+
+
+def mp_to_canon(p):
+    return (p[0], p[2], -p[1])
+
+
+def smooth_track(pts, k):
+    """A centred moving average over 2k+1 frames (k = 0: unchanged), per coordinate."""
+    if k <= 0:
+        return list(pts)
+    n = len(pts)
+    out = []
+    for i in range(n):
+        a, b = max(0, i - k), min(n, i + k + 1)
+        m = b - a
+        out.append(tuple(sum(p[c] for p in pts[a:b]) / m for c in range(3)))
+    return out
+
+
+def frame_quat(left, up_hint):
+    """The rotation taking the canonical frame (x left, z up, -y forward) to the frame with this left and (roughly) up."""
+    x = vnorm(left)
+    z = vnorm(vsub(up_hint, vscale(x, vdot(up_hint, x))))
+    y = vcross(z, x)          # canonical y (backward) = z × x
+    return qfrommat([[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]])
+
+
+# The chains whose depth is rebuilt from bone length (parent first)
+DEPTH_CHAINS = [("hip_{s}", "knee_{s}"), ("knee_{s}", "ankle_{s}"), ("ankle_{s}", "heel_{s}"), ("ankle_{s}", "toe_{s}"),
+                ("shoulder_{s}", "elbow_{s}"), ("elbow_{s}", "wrist_{s}"), ("wrist_{s}", "index_{s}"), ("wrist_{s}", "pinky_{s}")]
+
+
+def fix_depth(tracks, q=0.95):
+    """A monocular model sees across the picture well and along the camera's axis badly: seen from the front, a leg
+    swinging forward comes out a third as long as it is. Each limb bone keeps its length (its 95th-percentile length
+    over the clip, when it lay across the picture) by rebuilding its depth (canonical y, toward the camera) from its
+    length and its reliable across and up components; the model's own depth gives only the sign. Off by default: on
+    the test renders the model's depth sign was wrong often enough (elbows thrown out, legs splayed) that rebuilding
+    the depth made the walk worse (docs/motion.md)."""
+    n = len(tracks["hip_l"])
+    for s in "lr":
+        for a, b in DEPTH_CHAINS:
+            a, b = a.format(s=s), b.format(s=s)
+            old_a = tracks.get("_orig_" + a, tracks[a])
+            lens = sorted(vlen(vsub(tracks[b][i], old_a[i])) for i in range(n))
+            L = lens[min(n - 1, int(n * q))]
+            tracks["_orig_" + b] = list(tracks[b])
+            out = []
+            for i in range(n):
+                d = vsub(tracks[b][i], old_a[i])
+                across = d[0] * d[0] + d[2] * d[2]
+                dy = math.copysign(math.sqrt(L * L - across), d[1]) if across < L * L else d[1]
+                out.append(vadd(tracks[a][i], (d[0], dy, d[2])))
+            tracks[b] = out
+    for k in [k for k in tracks if k.startswith("_orig_")]:
+        del tracks[k]
+
+
+def clip_from_landmarks(frames, src_fps, fps=24, smooth=None, meta=None, depth_fix=False):
+    """A motion clip from per-frame world landmarks ([[x, y, z] × 33] or None where no person was found).
+
+    The hips' path is not in world landmarks (they are about the hips), so it is walked from the feet: the lower foot is
+    the one standing, it stays where it is, and the hips move by what it moved relative to them. Limbs are matched by
+    direction with the twist carried from the parent (parallel transport); the pelvis, chest and head take frames from
+    the hips' and shoulders' lines and the ears and nose; the spine shares the chest's turn over its three bones."""
+    if not frames or src_fps <= 0:
+        raise BadInput("no frames")
+    # fill gaps (no person found) from the nearest frame with one
+    good = [i for i, f in enumerate(frames) if f]
+    if len(good) < 2:
+        raise BadInput("no person was found in the video")
+    if len(good) < 0.6 * len(frames):
+        raise BadInput(f"a person was found in only {len(good)} of {len(frames)} frames")
+    filled = []
+    for i, f in enumerate(frames):
+        if f:
+            filled.append(f)
+        else:
+            j = min(good, key=lambda g: abs(g - i))
+            filled.append(frames[j])
+    k = smooth if smooth is not None else max(1, int(round(src_fps / 15)))
+    tracks = {name: smooth_track([mp_to_canon(f[i]) for f in filled], k) for name, i in MP.items()}
+    n_src = len(filled)
+    if depth_fix:
+        fix_depth(tracks)
+    n = max(2, int(math.floor((n_src - 1) / src_fps * fps + 1e-3)) + 1)
+
+    def at(name, t):
+        x = t * src_fps
+        i = min(int(x), n_src - 1)
+        j = min(i + 1, n_src - 1)
+        return vlerp(tracks[name][i], tracks[name][j], x - i)
+
+    med = lambda xs: sorted(xs)[len(xs) // 2]  # noqa: E731
+    leg = med([vlen(vsub(tracks["knee_l"][i], tracks["hip_l"][i])) + vlen(vsub(tracks["ankle_l"][i], tracks["knee_l"][i])) for i in range(n_src)])
+    rot = {b: [] for b in CANON}
+    rel_heel = {"l": [], "r": []}
+    rel_toe = {"l": [], "r": []}
+    for f in range(n):
+        t = f / fps
+        P = {name: at(name, t) for name in MP}
+        hip_mid = vscale(vadd(P["hip_l"], P["hip_r"]), 0.5)
+        sh_mid = vscale(vadd(P["shoulder_l"], P["shoulder_r"]), 0.5)
+        q_pel = frame_quat(vsub(P["hip_l"], P["hip_r"]), (0, 0, 1))
+        q_chest = frame_quat(vsub(P["shoulder_l"], P["shoulder_r"]), vsub(sh_mid, hip_mid))
+        ear_mid = vscale(vadd(P["ear_l"], P["ear_r"]), 0.5)
+        q_head = frame_quat(vsub(P["ear_l"], P["ear_r"]), vsub(ear_mid, sh_mid))
+        Q = {"pelvis": q_pel, "spine_01": qslerp(q_pel, q_chest, 1 / 3), "spine_02": qslerp(q_pel, q_chest, 2 / 3),
+             "spine_03": q_chest, "head": q_head, "neck_01": qslerp(q_chest, q_head, 0.5)}
+        seg = {"thigh": ("hip", "knee"), "calf": ("knee", "ankle"), "upperarm": ("shoulder", "elbow"), "lowerarm": ("elbow", "wrist")}
+        for s in "lr":
+            chain = [("clavicle", "spine_03", (sh_mid, P[f"shoulder_{s}"])),
+                     ("upperarm", None, None), ("lowerarm", None, None),
+                     ("hand", None, (P[f"wrist_{s}"], vscale(vadd(P[f"index_{s}"], P[f"pinky_{s}"]), 0.5))),
+                     ("thigh", "pelvis", None), ("calf", None, None)]
+            for bone, parent, ends in chain:
+                b = f"{bone}_{s}"
+                par = parent or CANON_PARENT[b]
+                a, c = ends if ends else (P[f"{seg[bone][0]}_{s}"], P[f"{seg[bone][1]}_{s}"])
+                d = vsub(c, a)
+                qp = Q[par]
+                Q[b] = qnorm(qmul(qarc(qrot(qp, CANON_DIR[b]), d), qp))
+            # the foot: from the heel to the toe, turned from the canonical flat foot (forward), no twist
+            fd = vsub(P[f"toe_{s}"], P[f"heel_{s}"])
+            Q[f"foot_{s}"] = qarc(FWD, fd)
+            Q[f"ball_{s}"] = Q[f"foot_{s}"]
+            rel_heel[s].append(vsub(P[f"ankle_{s}"], hip_mid))
+            rel_toe[s].append(vsub(P[f"toe_{s}"], hip_mid))
+        for b in CANON:
+            rot[b].append(Q[b])
+    # the hips' path, walked from the standing foot: the one whose ankle or toe is nearer its own lowest (the toe stays
+    # down while the heel lifts); it changes only when the other is clearly lower. What it moved relative to the hips,
+    # the hips moved the other way.
+    lo_a = min(min(p[2] for p in rel_heel[s]) for s in "lr")
+    lo_t = min(min(p[2] for p in rel_toe[s]) for s in "lr")
+    low = lambda s, f: min(rel_heel[s][f][2] - lo_a, rel_toe[s][f][2] - lo_t)  # noqa: E731
+    stand = "l" if low("l", 0) < low("r", 0) else "r"
+    hips = [(0.0, 0.0, -lo_a)]
+    for f in range(1, n):
+        other = "r" if stand == "l" else "l"
+        if low(other, f) < low(stand, f) - 0.01:
+            stand = other
+        pt = rel_heel if rel_heel[stand][f][2] - lo_a <= rel_toe[stand][f][2] - lo_t else rel_toe
+        d = vsub(pt[stand][f], pt[stand][f - 1])
+        h = hips[-1]
+        hips.append((h[0] - d[0], h[1] - d[1], -lo_a))
+    # the hips' height: over the floor by what the lowest point of the feet says, smoothed
+    zs = [-min(rel_heel["l"][f][2] - lo_a, rel_heel["r"][f][2] - lo_a, rel_toe["l"][f][2] - lo_t, rel_toe["r"][f][2] - lo_t) - lo_a for f in range(n)]
+    zs = [p[0] for p in smooth_track([(z, 0, 0) for z in zs], 2)]
+    hips = [(h[0], h[1], z) for h, z in zip(hips, zs)]
+    feet = {f"heel_{s}": [vadd(hips[i], rel_heel[s][i]) for i in range(n)] for s in "lr"}
+    feet.update({f"toe_{s}": [vadd(hips[i], rel_toe[s][i]) for i in range(n)] for s in "lr"})
+    clip = {"format": FORMAT, "fps": fps, "frames": n, "leg_m": round(min(1.3, max(0.45, leg)), 4), "hips": hips, "rot": rot, "feet": feet}
+    if meta:
+        clip.update(meta)
+    ground(clip)
+    clip["contacts"] = contacts(clip)
+    return clip
+
+
 # ── Cleaning a clip ──────────────────────────────────────────────────────────────────────────────────────────────
 
 def ground(clip):
@@ -1017,7 +1184,7 @@ def search(entries, q, limit=20):
         if "unknown" in dw or e["description"].endswith(".amc") or "bad" in dw:
             score -= 2
         if score > 0:
-            scored.append((score, -e["subject"], e))
+            scored.append((score, -e.get("subject", 0), e))
     scored.sort(key=lambda x: (-x[0], x[1]))
     return [dict(e, score=round(sc, 2)) for sc, _, e in scored[:limit]]
 

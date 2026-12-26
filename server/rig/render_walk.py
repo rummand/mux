@@ -212,5 +212,6 @@ except TypeError: pass
 try: scn.eevee.taa_render_samples = int(job.get("samples", 32))
 except AttributeError: pass
 say("render", N, "frames", f"{W}x{H}")
+bpy.app.handlers.render_write.append(lambda sc, *_: say("frame", sc.frame_current, sc.frame_end))  # the scene server's progress
 bpy.ops.render.render(animation=True)
 say("done")

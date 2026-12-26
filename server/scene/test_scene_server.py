@@ -6,6 +6,8 @@ The stub stands where Blender's binary is: it reads the job the server wrote, pr
 fail, stop early). Everything after that is the server's own: validation, the queue, progress, cancel, files by
 camera, busy (429), expiry and the job folder's clean-up, and no word of the set in its log.
 What it cannot prove: that Blender renders the set (try_scene.py on the Mac; docs/scene-render.md).
+Motions: CMU's library from a fixture BVH and index, learning with a stub for the motion venv's Python (it reads the
+job, deletes the video as learn_motion.py does and writes a clip made from the fixture) and a stub yt-dlp.
 """
 import base64, http.client, importlib.util, io, json, os, stat, struct, sys, tempfile, threading, time, unittest
 
@@ -20,8 +22,11 @@ import scene_lib as L
 job = json.load(open(sys.argv[sys.argv.index("--") + 1]))
 mode = open({CTRL!r}).read().strip() if os.path.exists({CTRL!r}) else "ok"
 print("Blender 5.3.1 (stub)", flush=True)
-if "keys" in job:  # a Performer take (render_performance.py)
+if "keys" in job or "clip" in job:  # a Performer take (render_performance.py) or a take with a body (render_walk.py)
     assert "--factory-startup" not in sys.argv, "MPFB is a user extension"
+    if "clip" in job:
+        assert sys.argv[sys.argv.index("--python") + 1].endswith("render_walk.py")
+        job["frames"] = min(int(round(job["fps"] * job["seconds"])), job["clip"]["frames"])
     if mode == "fail":
         print("Error: Python: Traceback ... RuntimeError: the stub fails", flush=True)
         sys.exit(1)
@@ -67,6 +72,64 @@ src = sys.argv[sys.argv.index("-i") + 1]
 open(sys.argv[-1], "wb").write(b"MP4 %d" % len(glob.glob(os.path.join(os.path.dirname(src), "f_*.png"))))
 ''')
 os.chmod(FFMPEG, os.stat(FFMPEG).st_mode | stat.S_IEXEC)
+RIG = os.path.join(os.path.dirname(here), "rig")
+MOTION = os.path.join(tmp, "motion")
+os.makedirs(os.path.join(MOTION, "cmu", "data", "035"))
+import shutil  # noqa: E402
+shutil.copy(os.path.join(RIG, "fixtures", "cmu_35_01_30fps.bvh"), os.path.join(MOTION, "cmu", "data", "035", "35_01.bvh"))
+json.dump({"source": "cmu", "entries": [{"id": "cmu-35_01", "subject": 35, "trial": 1, "description": "walk", "about": "walk and jog"},
+                                        {"id": "cmu-137_38", "subject": 137, "trial": 38, "description": "Sexy Lady Walk", "about": "stylized motions"}]},
+          open(os.path.join(MOTION, "cmu-index.json"), "w"))
+os.makedirs(os.path.join(MOTION, "models"))
+open(os.path.join(MOTION, "models", "pose.task"), "wb").write(b"stub")
+MPY = os.path.join(tmp, "motion-python")  # stands in for the motion venv's python running learn_motion.py
+open(MPY, "w").write(f'''#!{sys.executable}
+import glob, json, os, sys, time
+sys.path.insert(0, {RIG!r})
+import motion_lib as ML
+job = json.load(open(sys.argv[-1]))
+assert sys.argv[-2].endswith("learn_motion.py") and "-I" in sys.argv
+mode = open({CTRL!r}).read().strip() if os.path.exists({CTRL!r}) else "ok"
+if job["kind"] == "youtube":
+    print("MUX stage download", flush=True)
+    json.dump(job["youtube"], open(job["dir"] + ".yt.json", "w"))
+    open(os.path.join(job["dir"], "video.mp4"), "wb").write(b"video")
+else:
+    assert open(job["video"], "rb").read(8)[4:8] == b"ftyp"
+print("MUX stage landmarks", flush=True)
+for i in range(1, 5):
+    if mode == "wait" and i == 2:
+        while not os.path.exists({CTRL!r} + ".go"):
+            time.sleep(0.02)
+    print("MUX frame", i * 30, 120, flush=True)
+for p in glob.glob(os.path.join(os.path.dirname(job["out"]), "video.*")):
+    os.unlink(p)
+open(os.path.dirname(job["out"]) + ".deleted", "w").write("yes")
+print("MUX video deleted", flush=True)
+if mode == "fail":
+    print("ValueError: a person was found in only 3 of 120 frames", flush=True)
+    sys.exit(2)
+c = ML.clip_from_bvh(ML.parse_bvh(open({os.path.join(RIG, "fixtures", "cmu_35_01_30fps.bvh")!r}).read()), fps=job["fps"])
+json.dump(ML.pack(c), open(job["out"], "w"))
+print("MUX stats " + json.dumps({{"frames": c["frames"], "fps": c["fps"], "found": 118, "of": 120, "metres": 2.5}}), flush=True)
+print("MUX done", flush=True)
+''')
+os.chmod(MPY, os.stat(MPY).st_mode | stat.S_IEXEC)
+YTDLP = os.path.join(tmp, "yt-dlp")
+open(YTDLP, "w").write(f'''#!{sys.executable}
+import json, sys
+q = sys.argv[-1]
+if "boom" in q:
+    print("ERROR: unable to reach YouTube", file=sys.stderr)
+    sys.exit(1)
+n = int(q.split(":")[0][len("ytsearch"):])
+print(json.dumps({{"entries": [{{"id": "abcdefghij%d" % i, "title": "Runway walk %d" % i, "channel": "Some channel", "duration": 61.4}} for i in range(n)]
+                  + [{{"id": "../etc", "title": "bad id"}}]}}))
+''')
+os.chmod(YTDLP, os.stat(YTDLP).st_mode | stat.S_IEXEC)
+os.environ.update({"MUX_MOTION_DRIVE": os.path.join(tmp, "no-drive"), "MUX_MOTION_HOME": MOTION, "MUX_MOTION_COLD": os.path.join(MOTION, "cold"), "MUX_MOTION_CMU": os.path.join(MOTION, "cmu"),
+                   "MUX_MOTION_PYTHON": MPY, "MUX_MOTION_YTDLP": YTDLP, "MUX_MOTION_POSE_MODEL": os.path.join(MOTION, "models", "pose.task"),
+                   "MUX_MOTION_NEED_GB": "0"})
 os.environ.update({"MUX_SCENE_FFMPEG": FFMPEG, "MUX_PERF_NEED_GB": "0", "MUX_SCENE_BLENDER": STUB, "MUX_SCENE_WORK": os.path.join(tmp, "jobs"), "MUX_SCENE_ASSETS": os.path.join(tmp, "assets"),
                    "MUX_SCENE_NEED_GB": "0", "MUX_SCENE_QUEUE": "3"})
 spec = importlib.util.spec_from_file_location("scene_server", os.path.join(here, "scene_server.py"))
@@ -113,7 +176,7 @@ def call(method, path, body=None):
 
 def wait(jid, until=("succeeded", "failed", "cancelled"), timeout=20):
     t = time.time()
-    kind = "performances" if jid.startswith("perf_") else "renders"
+    kind = "performances" if jid.startswith("perf_") else "motions/learn" if jid.startswith("motion_") else "renders"
     while time.time() - t < timeout:
         st, j, _ = call("GET", f"/v1/scenes/{kind}/{jid}")
         if j["status"] in until:
@@ -328,6 +391,140 @@ class Performances(unittest.TestCase):
         S._jobs[j["id"]].finished -= S.KEEP_S + 1
         self.assertEqual(call("GET", f"/v1/scenes/performances/{j['id']}")[0], 404)
         self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])))
+
+
+MP4 = base64.b64encode(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 2048).decode()
+
+
+class Motions(unittest.TestCase):
+    setUp = Jobs.setUp
+    tearDown = Jobs.tearDown
+
+    def test_search_finds_by_words(self):
+        st, j, _ = call("GET", "/v1/scenes/motions?q=catwalk")
+        self.assertEqual(st, 200, j)
+        self.assertEqual(j["data"][0]["id"], "cmu-137_38")
+        self.assertEqual(j["data"][0]["source"]["kind"], "cmu")
+        self.assertEqual(call("GET", "/v1/scenes/motions?q=walk&limit=1")[1]["data"].__len__(), 1)
+        self.assertEqual(call("GET", "/v1/scenes/motions?limit=0")[0], 400)
+        self.assertIn("limit", call("GET", "/v1/scenes/motions?limit=x")[1]["error"]["message"])
+
+    def test_a_cmu_clip_cut_to_its_walk(self):
+        st, c, _ = call("GET", "/v1/scenes/motions/cmu-35_01?walk=1&seconds=1.5&fps=30")
+        self.assertEqual(st, 200, c)
+        self.assertEqual((c["format"], c["fps"], c["id"]), ("mux.motion/1", 30, "cmu-35_01"))
+        self.assertLessEqual(c["frames"], 45)
+        self.assertIn("mocap.cs.cmu.edu", c["source"]["credit"])
+        self.assertEqual(len(c["window_s"] if "window_s" in c else c["source"]["window_s"]), 2)
+        st, c, _ = call("GET", "/v1/scenes/motions/cmu-35_01?start=0.5&end=1.5&rate=1.25")
+        self.assertEqual((st, c["frames"]), (200, 19))
+        for path, words in (("cmu-35_01?fps=5", "fps"), ("cmu-35_01?rate=3", "rate"), ("cmu-35_01?start=2&end=1", "end"),
+                            ("cmu-35_01?seconds=x", "seconds")):
+            st, e, _ = call("GET", "/v1/scenes/motions/" + path)
+            self.assertEqual(st, 400, path)
+            self.assertIn(words, e["error"]["message"])
+        self.assertEqual(call("GET", "/v1/scenes/motions/cmu-..%2f1_1")[0], 404)
+        self.assertEqual(call("GET", "/v1/scenes/motions/learned-0000000000000000")[0], 404)
+        # not on the drive and the drive is not connected: 503 in words, nothing fetched
+        st, e, _ = call("GET", "/v1/scenes/motions/cmu-137_38")
+        self.assertEqual((st, e["error"]["type"]), (503, "backend_missing"))
+
+    def test_learn_from_an_upload_into_the_library(self):
+        st, j, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4, "name": "Runway turn", "fps": 30})
+        self.assertEqual(st, 202, j)
+        self.assertRegex(j["id"], r"^motion_[0-9a-f]{24}$")
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "succeeded", done)
+        self.assertEqual(done["object"], "scene.motion_learn")
+        mid = done["stats"]["motion_id"]
+        self.assertRegex(mid, r"^learned-[0-9a-f]{16}$")
+        S._queue.join()
+        self.assertEqual((done["stats"]["found"], done["stats"]["of"]), (118, 120))
+        self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])), "nothing of the video stays")
+        self.assertTrue(os.path.exists(os.path.join(S.WORK, j["id"]) + ".deleted"))
+        st, c, _ = call("GET", f"/v1/scenes/motions/{mid}")
+        self.assertEqual((st, c["id"], c["fps"], c["source"]["kind"]), (200, mid, 30, "video"))
+        hits = call("GET", "/v1/scenes/motions?q=runway+turn")[1]["data"]
+        self.assertEqual(hits[0]["id"], mid)
+        self.assertEqual(hits[0]["title"], "Runway turn")
+        # a take walks it
+        st, p, _ = call("POST", "/v1/scenes/performances", {"take": {"fps": 12, "seconds": 1, "body": {"motion": mid}}, "quality": "draft"})
+        self.assertEqual(st, 202, p)
+        done = wait(p["id"])
+        self.assertEqual(done["status"], "succeeded", done)
+        self.assertEqual((done["stats"]["framing"], done["stats"]["size"], done["stats"]["frames"]), ("full-body", "1344x768", 12))
+        seen = json.load(open(os.path.join(S.WORK, p["id"]) + ".seen.json"))
+        self.assertEqual((seen["clip"]["fps"], seen["clip"]["format"]), (12, "mux.motion/1"))
+
+    def test_learn_from_youtube_keeps_only_the_motion(self):
+        st, j, _ = call("POST", "/v1/scenes/motions/learn", {"youtube_url": "https://youtu.be/dQw4w9WgXcQ?t=3", "start": 12, "end": 20.5})
+        self.assertEqual(st, 202, j)
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "succeeded", done)
+        asked = json.load(open(os.path.join(S.WORK, j["id"]) + ".yt.json"))
+        self.assertEqual(asked, {"id": "dQw4w9WgXcQ", "start": 12.0, "end": 20.5})
+        meta = json.load(open(os.path.join(MOTION, "learned", done["stats"]["motion_id"] + ".meta.json")))
+        self.assertNotIn("dQw4w9WgXcQ", json.dumps(meta), "the video's address is not kept")
+        self.assertEqual(meta["source"]["kind"], "youtube")
+        self.assertNotIn("dQw4w9WgXcQ", err.getvalue())
+
+    def test_learn_bad_input_is_400_and_failures_clean_up(self):
+        for body, words in (({}, "send one of"), ({"video_b64": MP4, "youtube_url": "https://youtu.be/dQw4w9WgXcQ"}, "send one of"),
+                            ({"video_b64": "!!"}, "video_b64"), ({"video_b64": base64.b64encode(b"x" * 4096).decode()}, "mp4, mov or webm"),
+                            ({"youtube_url": "https://evil.example/watch?v=dQw4w9WgXcQ", "start": 0, "end": 5}, "youtube_url"),
+                            ({"youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "end": 5}, "start"),
+                            ({"youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "start": 0, "end": 31}, "at most 30"),
+                            ({"youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "start": 9, "end": 5}, "end"),
+                            ({"video_b64": MP4, "fps": 5}, "fps"), ({"video_b64": MP4, "name": ""}, "name")):
+            st, e, _ = call("POST", "/v1/scenes/motions/learn", body)
+            self.assertEqual(st, 400, (body.keys(), e))
+            self.assertIn(words, e["error"]["message"])
+        mode("fail")
+        st, j, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4})
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "failed")
+        self.assertIn("only 3 of 120", done["error"]["message"])
+        self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])))
+        mode("wait")
+        st, j, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4})
+        wait(j["id"], until=("running",))
+        self.assertEqual(call("POST", f"/v1/scenes/motions/learn/{j['id']}/cancel")[1]["status"], "cancelled")
+        self.assertEqual(wait(j["id"])["status"], "cancelled")
+        S._queue.join()
+        self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])))
+        self.assertEqual(call("GET", "/v1/scenes/motions/learn/motion_nope")[0], 404)
+        self.assertEqual(call("GET", f"/v1/scenes/performances/{j['id']}")[0], 404)
+
+    def test_youtube_search(self):
+        st, j, _ = call("POST", "/v1/scenes/motions/youtube-search", {"q": "runway walk", "limit": 3})
+        self.assertEqual(st, 200, j)
+        self.assertEqual(len(j["data"]), 3, "an id that isn't YouTube's shape is dropped")
+        self.assertEqual(j["data"][0], {"id": "abcdefghij0", "title": "Runway walk 0", "channel": "Some channel", "duration": 61,
+                                        "url": "https://www.youtube.com/watch?v=abcdefghij0", "thumbnail": "https://i.ytimg.com/vi/abcdefghij0/hqdefault.jpg"})
+        for body, words in (({}, "q is required"), ({"q": "x", "limit": 50}, "limit")):
+            st, e, _ = call("POST", "/v1/scenes/motions/youtube-search", body)
+            self.assertEqual(st, 400)
+            self.assertIn(words, e["error"]["message"])
+        st, e, _ = call("POST", "/v1/scenes/motions/youtube-search", {"q": "boom"})
+        self.assertEqual((st, e["error"]["type"]), (502, "upstream_error"))
+
+    def test_take_body_validation(self):
+        for body, words in (({"motion": "cmu-35_01"}, None), ({"motion": "nope"}, "take.body.motion: no such motion"),
+                            ({"motion": "cmu-35_01", "rate": 4}, "take.body.rate"), ({"clip": {"format": "x"}}, "take.body.clip.format"),
+                            ({"motion": "cmu-35_01", "clip": {}}, "one of motion"), ({"move": 1}, "take.body.move")):
+            st, e, _ = call("POST", "/v1/scenes/performances", {"take": {"fps": 12, "seconds": 1, "body": body}, "quality": "draft"})
+            if words is None:
+                self.assertEqual(st, 202, e)
+                wait(e["id"])
+            else:
+                self.assertEqual(st, 400, (body, e))
+                self.assertIn(words, e["error"]["message"])
+        st, e, _ = call("POST", "/v1/scenes/performances", {"take": {"fps": 12, "seconds": 1, "body": {"motion": "cmu-35_01"},
+                                                                     "tracks": {"jawOpen": [[0, 1]]}}})
+        self.assertEqual(st, 400)
+        self.assertIn("one or the other", e["error"]["message"])
+        st, e, _ = call("POST", "/v1/scenes/performances", {**TAKE, "framing": "full-body"})
+        self.assertIn("full-body", e["error"]["message"])
 
 
 if __name__ == "__main__":

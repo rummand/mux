@@ -58,7 +58,8 @@ class Validate(unittest.TestCase):
             (ask(size="770x1344"), "size: the width must be a multiple of 64"),
             (ask(size="768x4096"), "size: the height"),
             (ask(size="big"), "size must be"),
-            (ask(framing="full-body"), "framing must be one of"),
+            (ask(framing="waist"), "framing must be one of"),
+            (ask(framing="full-body"), "full-body goes with take.body"),
             (ask(quality="ultra"), "quality must be one of"),
         ]
         for body, words in cases:

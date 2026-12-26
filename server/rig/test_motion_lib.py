@@ -280,6 +280,69 @@ class Retarget(unittest.TestCase):
             self.assertLess(M.vlen(M.vsub(H2[n], H[n])), 1e-6, n)
 
 
+def landmarks_from_bvh(b, rest_frames=None):
+    """World landmarks as MediaPipe would give them for the CMU walk (hips-centred, x right, y down, z away)."""
+    out = []
+    for fr in b.frames[1:]:
+        P, R = M.bvh_fk(b, fr)
+        c = lambda n: M.vscale(M.to_canon(M._pt(b, P, R, n)), M.CMU_UNIT_M)  # noqa: E731
+        hip = M.vscale(M.vadd(c("LeftUpLeg"), c("RightUpLeg")), 0.5)
+        head_q = M.qmul(M.Q_BVH, R[b.index("Head")])
+        hd = c("Head")
+        pts = {"hip_l": c("LeftUpLeg"), "hip_r": c("RightUpLeg"), "knee_l": c("LeftLeg"), "knee_r": c("RightLeg"),
+               "ankle_l": c("LeftFoot"), "ankle_r": c("RightFoot"), "heel_l": c("LeftFoot"), "heel_r": c("RightFoot"),
+               "toe_l": c("LeftToeBase"), "toe_r": c("RightToeBase"), "shoulder_l": c("LeftArm"), "shoulder_r": c("RightArm"),
+               "elbow_l": c("LeftForeArm"), "elbow_r": c("RightForeArm"), "wrist_l": c("LeftHand"), "wrist_r": c("RightHand"),
+               "index_l": c("LeftHandIndex1"), "pinky_l": c("LeftHandIndex1"), "index_r": c("RightHandIndex1"), "pinky_r": c("RightHandIndex1"),
+               "ear_l": M.vadd(hd, M.qrot(head_q, (0.07, 0, 0.05))), "ear_r": M.vadd(hd, M.qrot(head_q, (-0.07, 0, 0.05))),
+               "nose": M.vadd(hd, M.qrot(head_q, (0, -0.1, 0.05)))}
+        lm = [[0.0, 0.0, 0.0] for _ in range(33)]
+        for name, i in M.MP.items():
+            v = M.vsub(pts[name], hip)
+            lm[i] = [v[0], -v[2], v[1]]
+        out.append(lm)
+    return out
+
+
+class Landmarks(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.b = M.parse_bvh(BVH_TEXT)
+        cls.lm = landmarks_from_bvh(cls.b)
+        cls.clip = M.clip_from_landmarks(cls.lm, 30, fps=30, smooth=0)
+
+    def test_limb_directions_match_the_capture(self):
+        b, c = self.b, self.clip
+        for f in (5, 40):
+            P, R = M.bvh_fk(b, b.frames[1 + f])
+            for bone in ("thigh_l", "calf_r", "upperarm_l", "lowerarm_r"):
+                rj, fr, to = M.CMU_MAP[bone]
+                src = M.to_canon(M.vsub(M._pt(b, P, R, to), M._pt(b, P, R, fr)))
+                self.assertLess(angle(M.qrot(tuple(c["rot"][bone][f]), M.CANON_DIR[bone]), src), 0.5, (f, bone))
+
+    def test_hips_walk_from_the_feet(self):
+        """The hips' path walked from the standing foot comes out near the capture's own (it walks about 2.6 m)."""
+        full = M.clip_from_bvh(self.b, fps=30)
+        got = M.vsub(self.clip["hips"][-1], self.clip["hips"][0])
+        want = M.vsub(full["hips"][-1], full["hips"][0])
+        self.assertLess(M.vlen(M.vsub(got[:2] + (0,), want[:2] + (0,))) / M.vlen(want[:2] + (0,)), 0.15, (got, want))
+
+    def test_it_retargets_with_feet_down(self):
+        M.check_clip(json.loads(json.dumps(M.pack(self.clip))))
+        T, frames, notes = M.retarget(self.clip, REST)
+        T, raw, _ = M.retarget(self.clip, REST, feet=False)
+        self.assertLess(M.foot_slide(T, frames, self.clip), min(6.0, M.foot_slide(T, raw, self.clip)))
+
+    def test_gaps_are_filled_and_empty_refused(self):
+        lm = list(self.lm[:20])
+        lm[5] = None
+        self.assertEqual(M.clip_from_landmarks(lm, 30, fps=30)["frames"], 20)
+        with self.assertRaisesRegex(M.BadInput, "no person"):
+            M.clip_from_landmarks([None] * 10, 30)
+        with self.assertRaisesRegex(M.BadInput, "only"):
+            M.clip_from_landmarks(lm[:3] + [None] * 10, 30)
+
+
 class Library(unittest.TestCase):
     INDEX = """Subject #137 (Stylized Motions)
 

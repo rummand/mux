@@ -35,6 +35,14 @@ server/rig/render_performance.py (MPFB's MakeHuman human with the CC0 faceunits0
   GET  /v1/scenes/performances/{id} → {id, status, progress, error?, stats?: {seconds, peak_gb, frames, …}}
   GET  /v1/scenes/performances/{id}/video → video/mp4 (H.264, yuv420p)
   POST /v1/scenes/performances/{id}/cancel → {id, status}
+
+Motions (Thread's Character Studio: body motion clips from CMU's capture or learned from a video; motions.py and
+docs/motion.md). Learning is a job like the others (queue, memory gate, watchdog), run in the motion venv.
+  GET  /v1/scenes/motions?q=&limit=  ·  GET /v1/scenes/motions/{id}?walk=&seconds=&start=&end=&fps=&rate=
+  POST /v1/scenes/motions/learn {video_b64 | youtube_url+start+end, name?, fps?} → 202 {id: "motion_…", status}
+  GET  /v1/scenes/motions/learn/{id} → {…, stats?: {motion_id, frames, found, of}}  ·  POST …/learn/{id}/cancel
+  POST /v1/scenes/motions/youtube-search {q, limit?} → {object: "list", data: [{id, title, channel, duration, url, thumbnail}]}
+A performance with take.body ({motion, start?, rate?} or {clip}) renders the whole body walking (server/rig/render_walk.py).
 """
 import ctypes, ctypes.util, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,6 +53,7 @@ sys.path.insert(0, here)
 import scene_lib as L  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(here), "rig"))
 import performance_lib as PL  # noqa: E402
+import motions as MO  # noqa: E402
 
 home = os.path.expanduser
 PORT = int(os.environ.get("MUX_SCENE_PORT", "8319"))
@@ -66,6 +75,7 @@ STATES_FACTOR = os.environ.get("MUX_SCENE_STATES_FACTOR", "0.25")
 MAX_BODY = 210 * 1024 * 1024
 SAMPLE_RE = re.compile(r"Sample (\d+)/(\d+)")
 PERF_SCRIPT = os.environ.get("MUX_PERF_SCRIPT", os.path.join(os.path.dirname(here), "rig", "render_performance.py"))
+WALK_SCRIPT = os.environ.get("MUX_WALK_SCRIPT", os.path.join(os.path.dirname(here), "rig", "render_walk.py"))
 PERF_NEED_GB = float(os.environ.get("MUX_PERF_NEED_GB", "6"))
 FFMPEG = os.environ.get("MUX_SCENE_FFMPEG", "ffmpeg")
 MAX_PERF_BODY = 8 * 1024 * 1024
@@ -77,8 +87,8 @@ class Cancelled(Exception):
 
 class Job:
     def __init__(self, req, kind="render"):
-        self.kind = kind  # "render" (a set) or "performance" (a Performer take)
-        self.id = ("scene_" if kind == "render" else "perf_") + secrets.token_hex(12)
+        self.kind = kind  # "render" (a set), "performance" (a Performer take) or "motion" (learning a motion from a video)
+        self.id = {"render": "scene_", "performance": "perf_", "motion": "motion_"}[kind] + secrets.token_hex(12)
         self.req = req  # validated request; the GLB goes to disk when the job starts, then this is dropped
         self.status = "queued"
         self.progress = 0.0
@@ -86,7 +96,7 @@ class Job:
         self.stats = None
         self.cameras = [c["id"] for c in req["cameras"]] if kind == "render" else []
         self.passes = list(req["passes"]) if kind == "render" else []
-        self.need_gb = NEED_GB if kind == "render" else PERF_NEED_GB
+        self.need_gb = {"render": NEED_GB, "performance": PERF_NEED_GB, "motion": MO.NEED_GB}[kind]
         self.dir = os.path.join(WORK, self.id)
         self.created = time.time()
         self.finished = None
@@ -94,7 +104,7 @@ class Job:
         self.proc = None
 
     def view(self):
-        out = {"id": self.id, "object": "scene.render" if self.kind == "render" else "scene.performance", "status": self.status,
+        out = {"id": self.id, "object": {"render": "scene.render", "performance": "scene.performance", "motion": "scene.motion_learn"}[self.kind], "status": self.status,
                "progress": round(self.progress, 3), "model": ROUTE, "created_at": int(self.created)}
         if self.kind == "render":
             out.update(cameras=self.cameras, passes=self.passes)
@@ -296,12 +306,17 @@ def render(job, req):
 def perform(job, req):
     """A Performer take: Blender renders every frame (progress to 0.95), ffmpeg makes the mp4 (H.264, yuv420p)."""
     os.makedirs(job.dir, exist_ok=True)
-    spec = PL.job_spec(req, job.dir)
+    if req.get("body"):
+        spec = PL.body_job_spec(req, job.dir, req["body"]["clip"])
+        script = WALK_SCRIPT
+    else:
+        spec = PL.job_spec(req, job.dir)
+        script = PERF_SCRIPT
     with open(os.path.join(job.dir, "job.json"), "w") as f:
         json.dump(spec, f)
     n = req["frames"]
     # Not --factory-startup: MPFB and its asset packs are the user's extension and data (deploy/face-rig.sh)
-    cmd = [BLENDER, "-b", "-noaudio", "--python-exit-code", "1", "--python", PERF_SCRIPT, "--", os.path.join(job.dir, "job.json")]
+    cmd = [BLENDER, "-b", "-noaudio", "--python-exit-code", "1", "--python", script, "--", os.path.join(job.dir, "job.json")]
     env = {**os.environ, "PYTHONNOUSERSITE": "1"}
 
     def on_line(line, state):
@@ -316,6 +331,8 @@ def perform(job, req):
 
     state, took = blender(job, cmd, env, on_line)
     pngs = sorted(f for f in os.listdir(job.dir) if f.startswith("f_") and f.endswith(".png"))
+    if req.get("body") and pngs:  # a body clip shorter than the take ends the render early
+        n = len(pngs)
     if len(pngs) != n:
         raise RuntimeError(f"Blender wrote {len(pngs)} of {n} frames")
     t1 = time.time()
@@ -328,7 +345,40 @@ def perform(job, req):
         os.unlink(os.path.join(job.dir, f))
     return {"seconds": round(time.time() - t1 + took, 1), "blender_seconds": round(took, 1), "encode_seconds": round(time.time() - t1, 1),
             "peak_gb": round(state["peak"], 2), "frames": n, "fps": req["fps"], "size": "x".join(map(str, req["size"])),
-            "framing": req["framing"], "quality": req["quality"], "bytes": os.path.getsize(os.path.join(job.dir, "performer.mp4"))}
+            "framing": req["framing"], "quality": req["quality"], "bytes": os.path.getsize(os.path.join(job.dir, "performer.mp4")),
+            **({"body": {k: v for k, v in req["body"].items() if k != "clip"}} if req.get("body") else {})}
+
+
+def learn(job, req):
+    """A motion from a video: learn_motion.py in the motion venv (download, landmarks, clip; the video deleted at once),
+    then the clip into the library. Progress: download to 0.1, landmarks to 0.9."""
+    os.makedirs(job.dir, exist_ok=True)
+    spec = MO.learn_spec(req, job.dir)
+    with open(os.path.join(job.dir, "job.json"), "w") as f:
+        json.dump(spec, f)
+    cmd = [MO.PYTHON, "-I", MO.LEARN_SCRIPT, os.path.join(job.dir, "job.json")]
+    env = {**os.environ, "PYTHONNOUSERSITE": "1"}
+    got = {}
+
+    def on_line(line, state):
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == "MUX" and parts[1] == "frame":
+            try:
+                i, n = int(parts[2]), int(parts[3]) if len(parts) > 3 else 0
+                job.progress = max(job.progress, 0.1 + 0.8 * (i / n if n else min(0.9, i / 900)))
+            except ValueError:
+                pass
+        elif len(parts) >= 3 and parts[:3] == ["MUX", "stage", "landmarks"]:
+            job.progress = max(job.progress, 0.1)
+        elif len(parts) >= 3 and parts[:2] == ["MUX", "stats"]:
+            got.update(json.loads(line.split(" ", 2)[2]))
+
+    state, took = blender(job, cmd, env, on_line)
+    clip = json.load(open(spec["out"]))
+    mid = MO.save_learned(clip, req["name"], req["kind"], {k: got[k] for k in ("found", "of") if k in got})
+    os.unlink(spec["out"])
+    log(f"motion learned: {got.get('frames')} frames, a person in {got.get('found')} of {got.get('of')}")
+    return {"motion_id": mid, "seconds": round(took, 1), "peak_gb": round(state["peak"], 2), **got}
 
 
 # ── Jobs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -345,7 +395,7 @@ def run(job):
         req = job.req
         job.req = None
         try:
-            job.stats = render(job, req) if job.kind == "render" else perform(job, req)
+            job.stats = {"render": render, "performance": perform, "motion": learn}[job.kind](job, req)
             job.progress = 1.0
             job.end("succeeded")
         except Cancelled:
@@ -357,12 +407,12 @@ def run(job):
             job.end("failed", {"type": kind, "message": msg})
         finally:
             job.proc = None
-            for f in ("set.glb", "job.json"):  # a take's job.json holds its keys: gone with the GLB
+            for f in ("set.glb", "job.json", "video.upload"):  # a take's job.json holds its keys: gone with the GLB
                 try:
                     os.unlink(os.path.join(job.dir, f))
                 except OSError:
                     pass
-            if job.status != "succeeded":
+            if job.status != "succeeded" or job.kind == "motion":  # a learned motion is in the library; nothing stays here
                 shutil.rmtree(job.dir, ignore_errors=True)
 
 
@@ -458,6 +508,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model", "route": ROUTE, "loaded": busy,
                                                                  "need_gb": 0 if busy else NEED_GB, "blender": os.path.isfile(BLENDER)}]})
         parts = path.split("/")  # ["", "v1", "scenes", "renders", id, (colour|depth)]
+        if parts[1:4] == ["v1", "scenes", "motions"]:
+            return self._motions_get(parts, parse_qs(u.query))
         if len(parts) in (5, 6) and parts[1:4] == ["v1", "scenes", "performances"]:
             job = get(parts[4], "performance")
             if not job:
@@ -505,6 +557,74 @@ class Handler(BaseHTTPRequestHandler):
                 return
         self._error(404, "not found", "not_found")
 
+    def _motions_get(self, parts, qs):
+        q = {k: v[0] for k, v in qs.items()}
+        if len(parts) == 4:
+            try:
+                limit = int(q.get("limit", 20))
+            except ValueError:
+                return self._error(400, "limit must be a whole number from 1 to 100")
+            try:
+                return self._send(200, {"object": "list", "data": MO.search(q.get("q", ""), limit)})
+            except MO.BadInput as e:
+                return self._error(400, str(e))
+        if len(parts) == 6 and parts[4] == "learn":
+            job = get(parts[5], "motion")
+            if not job:
+                return self._error(404, "no such motion job (or it expired: jobs are kept 1 hour)", "not_found")
+            return self._send(200, job.view())
+        if len(parts) == 5:
+            try:
+                return self._send(200, MO.clip(parts[4], q))
+            except MO.BadInput as e:
+                return self._error(400, str(e))
+            except KeyError:
+                return self._error(404, f"no such motion: {parts[4][:60]}", "not_found")
+            except LookupError as e:
+                return self._error(503, str(e), "backend_missing")
+        return self._error(404, "not found", "not_found")
+
+    def _motions_post(self, parts, raw):
+        if parts[4:] == ["youtube-search"]:
+            try:
+                b = json.loads(raw or b"{}")
+            except ValueError:
+                return self._error(400, "the body is not JSON")
+            try:
+                return self._send(200, {"object": "list", "data": MO.youtube_search(b)})
+            except MO.BadInput as e:
+                return self._error(400, str(e))
+            except FileNotFoundError as e:
+                return self._error(503, str(e), "backend_missing")
+            except (RuntimeError, subprocess.TimeoutExpired, ValueError) as e:
+                return self._error(502, str(e)[:300] if isinstance(e, RuntimeError) else "YouTube's search did not answer in time", "upstream_error")
+        if parts[4:] == ["learn"]:
+            try:
+                b = json.loads(raw or b"{}")
+            except ValueError:
+                return self._error(400, "the body is not JSON")
+            try:
+                req = MO.validate_learn(b)
+            except MO.BadInput as e:
+                return self._error(400, str(e))
+            missing = MO.backend_missing()
+            if missing:
+                return self._error(503, missing, "backend_missing")
+            why = busy_reason(MO.NEED_GB, "learning a motion")
+            if why:
+                return self._error(429, why, "busy")
+            job = submit(req, "motion")
+            if job is None:
+                return self._error(429, f"the Mac is busy: {MAX_QUEUE} jobs are already waiting or being made; try again later", "queue_full")
+            return self._send(202, {"id": job.id, "object": "scene.motion_learn", "status": job.status})
+        if len(parts) == 7 and parts[4] == "learn" and parts[6] == "cancel":
+            job = get(parts[5], "motion")
+            if not job:
+                return self._error(404, "no such motion job (or it expired)", "not_found")
+            cancel(job)
+            return self._send(200, {"id": job.id, "status": job.status})
+        return self._error(404, "not found", "not_found")
+
     def do_POST(self):
         path = urlsplit(self.path).path.rstrip("/")
         try:
@@ -518,7 +638,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/scenes/performances" and length > MAX_PERF_BODY:
             self.close_connection = True
             return self._error(413, f"the body is over {MAX_PERF_BODY // 1024 // 1024} MB", "request_too_large")
+        if parts[1:4] == ["v1", "scenes", "motions"] and length > MO.MAX_BODY:
+            self.close_connection = True
+            return self._error(413, f"the body is over {MO.MAX_BODY // 1024 // 1024} MB: send at most 30 s of video", "request_too_large")
         raw = self.rfile.read(length) if length else b""
+        if parts[1:4] == ["v1", "scenes", "motions"]:
+            return self._motions_post(parts, raw)
         if path == "/v1/scenes/performances":
             try:
                 b = json.loads(raw or b"{}")
@@ -526,8 +651,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, "the body is not JSON")
             try:
                 req = PL.validate(b)
-            except PL.BadInput as e:
+                if req.get("body"):
+                    req["body"]["clip"] = MO.body_clip(req["body"], req["seconds"], req["fps"])
+            except (PL.BadInput, MO.BadInput) as e:
                 return self._error(400, str(e))
+            except LookupError as e:
+                return self._error(503, str(e), "backend_missing")
             if not os.path.isfile(BLENDER):
                 return self._error(503, f"Blender is not installed on this Mac ({BLENDER}): run deploy/face-rig.sh", "backend_missing")
             why = busy_reason(PERF_NEED_GB, "a performance render")
@@ -578,7 +707,7 @@ def start(port=PORT):
     os.makedirs(WORK, exist_ok=True)
     # Jobs left by a server that stopped: nothing can fetch them now
     for d in os.listdir(WORK):
-        if d.startswith(("scene_", "perf_")):
+        if d.startswith(("scene_", "perf_", "motion_")):
             shutil.rmtree(os.path.join(WORK, d), ignore_errors=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=reaper, daemon=True).start()

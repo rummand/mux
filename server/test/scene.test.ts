@@ -50,6 +50,30 @@ async function fakeSceneServer() {
       state.jobs.set(id, "queued");
       return send(202, { id, object: "scene.performance", status: "queued", model: "scene-render" });
     }
+    if (path.startsWith("/v1/scenes/motions")) {
+      if (req.method === "GET" && path === "/v1/scenes/motions") return send(200, { object: "list", data: [{ id: "cmu-137_38", title: "Sexy Lady Walk", source: { kind: "cmu" }, q: new URLSearchParams(query ?? "").get("q") }] });
+      if (req.method === "POST" && path === "/v1/scenes/motions/youtube-search") {
+        const b = JSON.parse(Buffer.concat(chunks).toString() || "{}") as Record<string, unknown>;
+        if (!b.q) return send(400, { error: { message: "q is required: words to search YouTube for, at most 200 characters", type: "invalid_request_error" } });
+        return send(200, { object: "list", data: [{ id: "abcdefghij0", title: `${b.q} 0`, url: "https://www.youtube.com/watch?v=abcdefghij0" }] });
+      }
+      if (req.method === "POST" && path === "/v1/scenes/motions/learn") {
+        const b = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+        if (b.end === 99) return send(400, { error: { message: "end - start must be at most 30 seconds", type: "invalid_request_error" } });
+        state.created.push(b);
+        const id = `motion_up_${state.created.length}`;
+        state.jobs.set(id, "queued");
+        return send(202, { id, object: "scene.motion_learn", status: "queued" });
+      }
+      const lm = /^\/v1\/scenes\/motions\/learn\/([^/]+)(?:\/(cancel))?$/.exec(path);
+      if (lm && state.jobs.has(lm[1])) {
+        if (lm[2]) { state.jobs.set(lm[1], "cancelled"); return send(200, { id: lm[1], status: "cancelled" }); }
+        return send(200, { id: lm[1], object: "scene.motion_learn", status: "succeeded", progress: 1, stats: { motion_id: "learned-00112233aabbccdd", found: 118, of: 120 } });
+      }
+      const cm = /^\/v1\/scenes\/motions\/([^/]+)$/.exec(path);
+      if (req.method === "GET" && cm && cm[1] === "cmu-137_38") return send(200, { format: "mux.motion/1", id: cm[1], fps: Number(new URLSearchParams(query ?? "").get("fps") ?? 24), frames: 2 });
+      if (cm) return send(404, { error: { message: `no such motion: ${cm[1]}`, type: "not_found" } });
+    }
     const pm = /^\/v1\/scenes\/performances\/([^/]+)(?:\/(video|cancel))?$/.exec(path);
     if (pm && state.jobs.has(pm[1])) {
       if (pm[2] === "cancel") { state.jobs.set(pm[1], "cancelled"); return send(200, { id: pm[1], status: "cancelled" }); }
@@ -361,6 +385,88 @@ test("performances: create, poll, the clip and cancel, from the Railway gateway 
     const logged = db.prepare("SELECT * FROM requests WHERE endpoint = 'scene.performance'").all() as Record<string, unknown>[];
     assert.ok(logged.length >= 1);
     assert.ok(!JSON.stringify(logged).includes("jawOpen"), "the take is never logged");
+  } finally {
+    await gw.close();
+    await node.close();
+    up.close();
+  }
+});
+
+test("motions: the library, YouTube's search and learning a motion, from the Railway gateway through the Mac node; only the tenant's own jobs", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { upsertModel, upsertRoute } = await import("../src/models.js");
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { saveProvider } = await import("../src/providers.js");
+  const { registerGateway } = await import("../src/api/gateway.js");
+  const { db } = await import("../src/db.js");
+  const up = await fakeSceneServer();
+  const node = Fastify({ bodyLimit: 80 * 1024 * 1024 });
+  registerGateway(node);
+  await node.listen({ port: 0, host: "127.0.0.1" });
+  const nodeUrl = `http://127.0.0.1:${(node.server.address() as AddressInfo).port}`;
+  upsertModel({ id: "mnode", backend: "external", kind: "scene-render", base_url: up.url, upstream_model: "blender-test" });
+  upsertTenant({ id: "gateway-on-node-m", name: "the gateway" });
+  saveProvider({ id: "mac-m", name: "Mac test", kind: "mux", base_url: nodeUrl, api_key: createKey("gateway-on-node-m", "g").key, enabled: true, status: "online" });
+  upsertModel({ id: "mac-m/mnode", backend: "node", kind: "scene-render", provider_id: "mac-m", upstream_model: "mnode", base_url: `${nodeUrl}/v1` });
+  upsertTenant({ id: "thread-m", name: "Thread", allowed: ["scene-render"] });
+  upsertTenant({ id: "other-m", name: "Someone else" });
+  upsertTenant({ id: "chat-only-m", name: "Chat only", allowed: ["agent"] });
+  const thread = { authorization: `Bearer ${createKey("thread-m", "t").key}` };
+  const other = { authorization: `Bearer ${createKey("other-m", "o").key}` };
+  const chatOnly = { authorization: `Bearer ${createKey("chat-only-m", "c").key}` };
+  const gw = Fastify({ bodyLimit: 1024 * 1024 });
+  registerGateway(gw);
+  try {
+    upsertRoute({ name: "scene-render", kind: "scene-render", strategy: "priority", candidates: ["mac-m/mnode"] });
+    const found = await gw.inject({ method: "GET", url: "/v1/scenes/motions?q=catwalk&limit=5&evil=1", headers: thread });
+    assert.equal(found.statusCode, 200, found.body);
+    assert.equal(JSON.parse(found.body).data[0].id, "cmu-137_38");
+    assert.equal(JSON.parse(found.body).data[0].q, "catwalk");
+    assert.ok(up.state.asked.includes("/v1/scenes/motions?q=catwalk&limit=5&model=blender-test"), "only the contract's query goes on");
+    const clip = await gw.inject({ method: "GET", url: "/v1/scenes/motions/cmu-137_38?walk=1&seconds=5&fps=30", headers: thread });
+    assert.equal(clip.statusCode, 200, clip.body);
+    assert.deepEqual(JSON.parse(clip.body), { format: "mux.motion/1", id: "cmu-137_38", fps: 30, frames: 2 });
+    assert.equal((await gw.inject({ method: "GET", url: "/v1/scenes/motions/cmu-1_01", headers: thread })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: "/v1/scenes/motions/..%2Fetc", headers: thread })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: "/v1/scenes/motions?q=walk" })).statusCode, 401);
+    assert.equal((await gw.inject({ method: "GET", url: "/v1/scenes/motions?q=walk", headers: chatOnly })).statusCode, 403);
+
+    const yt = await gw.inject({ method: "POST", url: "/v1/scenes/motions/youtube-search", headers: thread, payload: { q: "runway walk" } });
+    assert.equal(yt.statusCode, 200, yt.body);
+    assert.equal(JSON.parse(yt.body).data[0].title, "runway walk 0");
+    const noQ = await gw.inject({ method: "POST", url: "/v1/scenes/motions/youtube-search", headers: thread, payload: {} });
+    assert.equal(noQ.statusCode, 400);
+    assert.match(JSON.parse(noQ.body).error.message, /^q is required/);
+
+    const video = Buffer.from("\x00\x00\x00\x18ftypisom a walk").toString("base64");
+    const made = await gw.inject({ method: "POST", url: "/v1/scenes/motions/learn", headers: thread, payload: { video_b64: video, name: "My walk" } });
+    assert.equal(made.statusCode, 202, made.body);
+    const job = JSON.parse(made.body);
+    assert.match(job.id, /^motion_[0-9a-f]{24}$/);
+    assert.equal(up.state.created.at(-1)!.video_b64, video, "the video goes on untouched");
+    const poll = await gw.inject({ method: "GET", url: `/v1/scenes/motions/learn/${job.id}`, headers: thread });
+    assert.equal(poll.statusCode, 200, poll.body);
+    assert.equal(JSON.parse(poll.body).id, job.id);
+    assert.equal(JSON.parse(poll.body).stats.motion_id, "learned-00112233aabbccdd");
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/motions/learn/${job.id}`, headers: other })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/performances/${job.id}`, headers: thread })).statusCode, 404);
+    const cancel = await gw.inject({ method: "POST", url: `/v1/scenes/motions/learn/${job.id}/cancel`, headers: thread });
+    assert.deepEqual(JSON.parse(cancel.body), { id: job.id, status: "cancelled" });
+
+    const n = up.state.created.length;
+    for (const bad of [{}, { video_b64: video, youtube_url: "https://youtu.be/dQw4w9WgXcQ" }, { youtube_url: "https://youtu.be/dQw4w9WgXcQ" }]) {
+      const r = await gw.inject({ method: "POST", url: "/v1/scenes/motions/learn", headers: thread, payload: bad });
+      assert.equal(r.statusCode, 400, r.body);
+    }
+    assert.equal(up.state.created.length, n, "bad input never reaches the Mac");
+    const long = await gw.inject({ method: "POST", url: "/v1/scenes/motions/learn", headers: thread, payload: { youtube_url: "https://youtu.be/dQw4w9WgXcQ", start: 0, end: 99 } });
+    assert.equal(long.statusCode, 400);
+    assert.equal(JSON.parse(long.body).error.message, "end - start must be at most 30 seconds");
+    assert.equal((await gw.inject({ method: "POST", url: "/v1/scenes/motions/learn", headers: { ...thread, "content-type": "application/json" }, payload: Buffer.alloc(70 * 1024 * 1024 + 1, 0x20) })).statusCode, 413);
+
+    const logged = db.prepare("SELECT * FROM requests WHERE endpoint LIKE 'scene.motion%'").all() as Record<string, unknown>[];
+    assert.ok(logged.length >= 4);
+    assert.ok(!JSON.stringify(logged).includes(video), "the video is never logged");
   } finally {
     await gw.close();
     await node.close();

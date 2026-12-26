@@ -6,6 +6,11 @@ A take is {fps, seconds, tracks: {control: [[t_seconds, value, ease?], ...]}}. C
 (arkit52.txt, 0..1), head.yaw / head.pitch / head.roll (degrees, ±45) and gaze.x / gaze.y (-1..1). Each track is
 sampled on every frame; the ease on a key shapes the way from that key to the next.
 
+A take may carry body motion: take.body = {motion: "<id>", start?: seconds, rate?: 0.5..2} (a clip from the motion
+library, server/scene/motions.py) or {clip: {mux.motion/1}} (motion_lib.py's format, e.g. one learned from a video).
+With a body the whole Performer is rendered walking in a room (render_walk.py, framing "full-body", default size
+1344x768); face tracks don't ride on a body render yet, so a take has one or the other.
+
 Directions (as the camera sees the Performer, which faces the camera):
   head.yaw   + turns the face to the character's left (the picture's right)
   head.pitch + lifts the chin (looks up)
@@ -21,7 +26,7 @@ HEAD = ("head.yaw", "head.pitch", "head.roll")
 GAZE = ("gaze.x", "gaze.y")
 CONTROLS = ARKIT + HEAD + GAZE
 EASES = ("linear", "easeIn", "easeOut", "easeInOut", "hold")
-FRAMINGS = ("head-and-shoulders", "face")
+FRAMINGS = ("head-and-shoulders", "face", "full-body")
 QUALITIES = ("draft", "final")
 HEAD_MAX_DEG = 45.0
 MAX_KEYS_PER_TRACK = 600
@@ -139,15 +144,55 @@ def validate(b):
         total += len(clean[name])
     if total > MAX_KEYS:
         raise BadInput(f"take.tracks: at most {MAX_KEYS} keys in all")
-    w, h = parse_size(b.get("size", "768x1344"))
-    framing = b.get("framing", "head-and-shoulders")
+    body = validate_body(take.get("body"))
+    if body and clean:
+        raise BadInput("take.tracks and take.body: a body render doesn't carry face tracks yet; send one or the other")
+    w, h = parse_size(b.get("size", "1344x768" if body else "768x1344"))
+    framing = b.get("framing", "full-body" if body else "head-and-shoulders")
     if framing not in FRAMINGS:
         raise BadInput(f"framing must be one of {', '.join(FRAMINGS)}")
+    if (framing == "full-body") != bool(body):
+        raise BadInput("framing full-body goes with take.body (and only with it)")
     quality = b.get("quality", "final")
     if quality not in QUALITIES:
         raise BadInput(f"quality must be one of {', '.join(QUALITIES)}")
-    return {"fps": int(fps), "seconds": seconds, "frames": max(1, int(round(seconds * fps))), "tracks": clean,
-            "size": [w, h], "framing": framing, "quality": quality}
+    out = {"fps": int(fps), "seconds": seconds, "frames": max(1, int(round(seconds * fps))), "tracks": clean,
+           "size": [w, h], "framing": framing, "quality": quality}
+    if body:
+        out["body"] = body
+    return out
+
+
+def validate_body(body):
+    """take.body → {motion, start?, rate} or {clip} (the clip itself is checked by the scene server with motion_lib)."""
+    if body is None:
+        return None
+    if not isinstance(body, dict):
+        raise BadInput("take.body must be {motion: id, start?, rate?} or {clip: {format: 'mux.motion/1', ...}}")
+    unknown = set(body) - {"motion", "start", "rate", "clip"}
+    if unknown:
+        raise BadInput(f"take.body.{sorted(unknown)[0]} is not a field: motion, start, rate or clip")
+    if ("motion" in body) == ("clip" in body):
+        raise BadInput("take.body needs one of motion (an id from GET /v1/scenes/motions) or clip")
+    if "clip" in body:
+        if not isinstance(body["clip"], dict):
+            raise BadInput("take.body.clip must be a mux.motion/1 clip object")
+        if "start" in body or "rate" in body:
+            raise BadInput("take.body.start and rate go with motion, not clip")
+        return {"clip": body["clip"]}
+    m = body["motion"]
+    if not isinstance(m, str) or not 1 <= len(m) <= 64:
+        raise BadInput("take.body.motion must be a motion id, e.g. cmu-142_18")
+    out = {"motion": m, "rate": 1.0}
+    if body.get("start") is not None:
+        out["start"] = _num(body["start"], "take.body.start")
+        if not 0 <= out["start"] <= 3600:
+            raise BadInput("take.body.start must be from 0 to 3600 seconds")
+    if body.get("rate") is not None:
+        out["rate"] = _num(body["rate"], "take.body.rate")
+        if not 0.5 <= out["rate"] <= 2:
+            raise BadInput("take.body.rate must be from 0.5 to 2")
+    return out
 
 
 # ── Sampling ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -227,6 +272,17 @@ def job_spec(req, out_dir):
     if head is not None:
         spec["head"] = {str(i + 1): a for i, a in enumerate(head)}
     return spec
+
+
+WALK_MACROS = {"gender": 0.0, "age": 0.5, "muscle": 0.5, "weight": 0.42, "height": 0.78, "proportions": 0.8,
+               "cupsize": 0.45, "firmness": 0.6, "race": {"african": 0.0, "asian": 0.0, "caucasian": 1.0}}
+
+
+def body_job_spec(req, out_dir, clip):
+    """What render_walk.py reads for a take with a body: the clip, the room, a dolly camera following the hips."""
+    return {"fps": req["fps"], "seconds": req["seconds"], "size": "x".join(map(str, req["size"])), "clip": clip,
+            "lens": 35, "camera_distance": 4.0, "camera_height": 1.0, "camera_tilt": 1.5, "hair": ["bun", "ponytail"],
+            "samples": EEVEE_SAMPLES[req["quality"]], "macros": WALK_MACROS, "out": out_dir}
 
 
 def head_matrix(yaw, pitch, roll):

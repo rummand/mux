@@ -542,6 +542,13 @@ renders a take `{fps, seconds, tracks}` of the grey MakeHuman Performer (52 ARKi
 with Eevee as an mp4: `POST /v1/scenes/performances` → 202, `GET …/{id}`, `…/{id}/video`, `POST …/{id}/cancel`, on the
 route `scene-render`. `./deploy/performer-render.sh` reloads it and renders a 5 s test take.
 
+Motions (2026-12-26, `docs/motion.md`; Thread's Character Studio): body motion clips for the Performer from the CMU
+motion capture database (searchable by words: catwalk, strut, walk…) or learned from a video or a YouTube segment
+(MediaPipe's 3D landmarks; the video is deleted at once, only the movement is kept), retargeted onto the MakeHuman
+body. `GET /v1/scenes/motions?q=`, `GET /v1/scenes/motions/{id}`, `POST /v1/scenes/motions/learn` (a job),
+`POST /v1/scenes/motions/youtube-search`; a take with `body: {motion}` renders the whole Performer walking.
+`./deploy/motion.sh --setup` installs the video side; `--walk cmu-142_18` renders a CMU walk on the Performer.
+
 The Mac for Ask mux: `./deploy/computer.sh` installs Peekaboo (CLI and the signed Peekaboo.app, whose Bridge holds
 the Screen Recording and Accessibility grants) so Ask mux can look at the screen and apps (`computer_look`,
 `computer_list`, at once) and act in them (`computer_act`, each action approved in the dashboard). Only the owner's Ask

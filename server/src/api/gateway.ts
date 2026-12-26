@@ -15,7 +15,7 @@ import { cancelImageJob, createImageJob, IMAGE_JOB_BODY_LIMIT, imageJobContent, 
 import { cancelReconstruction, createReconstruction, measureName, reconstructionStatus } from "../router/measure.js";
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
-import { cancelPerformance, cancelScene, createPerformance, createScene, PERFORMANCE_BODY_LIMIT, performanceStatus, performanceVideo, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
+import { cancelMotionLearn, cancelPerformance, cancelScene, createMotionLearn, createPerformance, createScene, MOTION_BODY_LIMIT, motionLearnStatus, motionLibrary, PERFORMANCE_BODY_LIMIT, performanceStatus, performanceVideo, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
 import { authenticate, mayUse } from "../tenants.js";
 import { asTenant, currentWait } from "../activity.js";
 import { registerStatus } from "./status.js";
@@ -516,6 +516,59 @@ async function performanceJob(req: FastifyRequest, reply: FastifyReply, what: "s
   }
 }
 
+/** POST /v1/scenes/motions/learn: a motion learned from a video or a YouTube segment; 202 with mux's id. Never logged. */
+async function motionLearnCreate(req: FastifyRequest, reply: FastifyReply) {
+  const ctx = begin(req, reply, "scene.motion.learn", "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await createMotionLearn(ctx, (req.body ?? {}) as Record<string, unknown>, ac.signal);
+    finish(ctx, 202);
+    reply.headers(muxHeaders(ctx));
+    return reply.code(202).send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
+/** The motion library (search, a clip, YouTube's search): straight through, metered like any call, bodies not logged. */
+async function motionRead(req: FastifyRequest, reply: FastifyReply, op: "search" | "clip" | "youtube") {
+  const ctx = begin(req, reply, op === "youtube" ? "scene.motion.youtube" : "scene.motion", "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await motionLibrary(ctx, { op, id: (req.params as { id?: string } | undefined)?.id, query: (req.query ?? {}) as Record<string, unknown>, body: req.body }, ac.signal);
+    finish(ctx, 200);
+    reply.headers(muxHeaders(ctx));
+    return reply.send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
+/** Status and cancel of a motion job: the caller's key, only its own jobs; not metered. */
+async function motionLearnJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "cancel") {
+  const who = authenticate(bearer(req));
+  if (!who) return sendError(reply, "openai", new MuxError(401, "invalid_api_key", "a mux API key is required (Authorization: Bearer mux-sk-… or x-api-key)"));
+  const id = (req.params as { id: string }).id;
+  try {
+    const signal = abortOnClose(reply).signal;
+    return await (what === "status" ? motionLearnStatus(who.tenant, id, signal) : cancelMotionLearn(who.tenant, id, signal));
+  } catch (e) {
+    return sendError(reply, "openai", toMuxError(e));
+  }
+}
+
 /** Status, pictures (one camera at a time) and cancel of a scene render: the caller's key, only its own jobs; not metered. */
 async function sceneJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "cancel" | ScenePass) {
   const who = authenticate(bearer(req));
@@ -574,6 +627,13 @@ export function registerGateway(app: FastifyInstance) {
   app.get("/v1/scenes/performances/:id", (req, reply) => performanceJob(req, reply, "status"));
   app.get("/v1/scenes/performances/:id/video", (req, reply) => performanceJob(req, reply, "video"));
   app.post("/v1/scenes/performances/:id/cancel", (req, reply) => performanceJob(req, reply, "cancel"));
+  // Motions (Thread's Character Studio): body clips from CMU's capture or learned from a video, same route and server
+  app.get("/v1/scenes/motions", (req, reply) => motionRead(req, reply, "search"));
+  app.post("/v1/scenes/motions/youtube-search", (req, reply) => motionRead(req, reply, "youtube"));
+  app.post("/v1/scenes/motions/learn", { bodyLimit: MOTION_BODY_LIMIT }, motionLearnCreate);
+  app.get("/v1/scenes/motions/learn/:id", (req, reply) => motionLearnJob(req, reply, "status"));
+  app.post("/v1/scenes/motions/learn/:id/cancel", (req, reply) => motionLearnJob(req, reply, "cancel"));
+  app.get("/v1/scenes/motions/:id", (req, reply) => motionRead(req, reply, "clip"));
   app.post("/v1/chat/completions", (req, reply) => chat(req, reply, "openai"));
   app.post("/v1/messages", (req, reply) => chat(req, reply, "anthropic"));
   app.post("/v1/embeddings", (req, reply) => simple(req, reply, "openai.embeddings", (ctx, s) => runEmbeddings(ctx, req.body as never, s)));

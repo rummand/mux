@@ -12,8 +12,15 @@
 #                                        grey pavilion room, Eevee clay, 1344x768; the mp4 and a contact sheet come
 #                                        back base64 in the log (B64-BEGIN/B64-END, SHEET-BEGIN/SHEET-END); k=v sets a
 #                                        job key (rate=1.2, seconds=5, view=side, samples=16, lens=35)
+#   ./deploy/motion.sh --setup [--railway]  learning from video: the motion venv (~/.mux/motion/venv: MediaPipe, yt-dlp;
+#                                        pip's cache on the drive), MediaPipe's pose model to the drive; the checks
+#                                        without Blender; mux built and restarted with no request in flight and the
+#                                        scene server reloaded once no job runs (the /v1/scenes/motions routes); then
+#                                        a test: the newest --walk render learned back into a clip (counts and a side
+#                                        by side sheet in the log). --railway: then Railway mux (deploy/scene-render.sh)
+#   ./deploy/motion.sh --youtube WORDS   YouTube's search for a few words through the venv's yt-dlp (no download)
 # Downloads go to the external drive (owner's rule); converted clips and renders under ~/.mux/motion. Nothing about a
-# clip or a video is logged beyond counts. Never unloads or restarts anything.
+# clip or a video is logged beyond counts. --walk, --fetch and --search never unload or restart anything.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"
@@ -92,7 +99,7 @@ for kv in sys.argv[3:]:
 json.dump(j, open(w + "/job.json", "w"))
 EOF
   t0=$(date +%s)
-  "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | grep -v '^MUX posed' | sed 's/^MUX /  /' | head -40 > "$WORK/notes.txt"
+  "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | grep -v '^MUX posed\|^MUX frame' | sed 's/^MUX /  /' | head -40 > "$WORK/notes.txt"
   cat "$WORK/notes.txt"
   n=$(ls "$WORK/frames" | wc -l | tr -d ' '); echo "  $n frames in $(( $(date +%s) - t0 )) s"
   [ "$n" -gt 0 ] || { echo "✗ no frames"; exit 1; }
@@ -104,6 +111,71 @@ EOF
   echo "SHEET-BEGIN"; base64 < "$WORK/sheet.jpg" | fold -w 160; echo "SHEET-END"
   echo "→ notes again (for the log's tail)"; cat "$WORK/notes.txt"
   exit 0 ;;
+--setup)
+  RAILWAY=; [ "${2:-}" = --railway ] && RAILWAY=1
+  [ "$(uname -s)" = Darwin ] || { echo "Run this on the Mac."; exit 2; }
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+  VENV="$WORKS/venv"
+  MODEL="$COLD/motion/models/pose_landmarker_heavy.task"
+  echo "→ the motion venv: MediaPipe (Apache-2.0), yt-dlp (Unlicense); pip's cache on the drive"
+  [ -x "$VENV/bin/python" ] || "$PY" -m venv "$VENV"
+  PIP_CACHE_DIR="$COLD/pip-cache" "$VENV/bin/pip" install -q --upgrade pip >/dev/null
+  PIP_CACHE_DIR="$COLD/pip-cache" "$VENV/bin/pip" install -q --upgrade "mediapipe>=0.10.14" "yt-dlp" 2>&1 | grep -v '^\[notice\]' | tail -3
+  "$VENV/bin/python" -c "import mediapipe, cv2, yt_dlp.version as v; print('  mediapipe', mediapipe.__version__, '· opencv', cv2.__version__, '· yt-dlp', v.__version__)"
+  echo "→ MediaPipe's Pose Landmarker (heavy, float16; Apache-2.0) to the drive"
+  if [ ! -s "$MODEL" ]; then
+    mkdir -p "$(dirname "$MODEL")"
+    curl -sfL -o "$MODEL.part" "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task" && mv "$MODEL.part" "$MODEL" || { rm -f "$MODEL.part"; echo "✗ could not fetch the pose model"; exit 1; }
+  fi
+  echo "  $(du -k "$MODEL" | cut -f1) kB · sha256 $(shasum -a 256 "$MODEL" | cut -c1-16)…"
+  echo "→ the checks without Blender"
+  "$PY" -I "$ROOT/server/rig/test_motion_lib.py" 2>&1 | tail -1 | sed 's/^/  motion_lib: /'
+  "$PY" -I "$ROOT/server/rig/test_performance_lib.py" 2>&1 | tail -1 | sed 's/^/  performance_lib: /'
+  "$PY" -I "$ROOT/server/scene/test_scene_server.py" 2>&1 | tail -1 | sed 's/^/  scene server: /'
+  . "$MUX_HOME/mux.env"
+  MUX="http://127.0.0.1:${MUX_PORT:-7070}"
+  U="gui/$(id -u)"
+  api() { curl -sf -X "$1" -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" ${3:+-d "$3"} "$MUX/api/admin$2"; }
+  js() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);$1})"; }
+  echo "→ mux: build, then restart with no request in flight"
+  (cd "$ROOT" && npm run build >/dev/null) || { echo "✗ npm run build"; exit 1; }
+  i=0
+  until api GET /system | js 'const n=Object.values(j.inflight||{}).reduce((a,b)=>a+b,0);process.exit(n?1:0)'; do
+    i=$((i + 1)); [ $i -lt 300 ] || { echo "  still busy after 5 minutes: restarting anyway"; break; }; sleep 1
+  done
+  launchctl kickstart -k "$U/com.mux.server"
+  i=0; until api GET /routes >/dev/null 2>&1; do i=$((i + 1)); [ $i -lt 60 ] || { echo "✗ mux did not come back"; exit 1; }; sleep 2; done
+  echo "  mux is back"
+  echo "→ the scene server, reloaded with this tree once no job runs"
+  i=0
+  until curl -sf "http://127.0.0.1:8319/v1/models" 2>/dev/null | js 'process.exit(j.data[0].loaded?1:0)'; do
+    curl -sf -o /dev/null "http://127.0.0.1:8319/health" || break
+    i=$((i + 1)); [ $i -lt 600 ] || { echo "  a job still runs after 10 minutes: reloading anyway"; break; }; sleep 1
+  done
+  "$ROOT/deploy/scene-render.sh" --no-test $( [ -n "$RAILWAY" ] && echo --railway ) 2>&1 | tail -4 | sed 's/^/  /'
+  echo "→ the library through the scene server"
+  curl -sf "http://127.0.0.1:8319/v1/scenes/motions?q=catwalk&limit=5" | js 'for (const e of j.data) console.log("  " + e.id + "  " + e.title)'
+  curl -sf "http://127.0.0.1:8319/v1/scenes/motions/cmu-142_18?walk=1&seconds=5" | js 'console.log("  cmu-142_18 walk: " + j.frames + " frames at " + j.fps + " fps, window " + JSON.stringify(j.source.window_s))'
+  echo "→ a test: the newest --walk render learned back (MediaPipe on our own render; no outside video)"
+  W=$(ls -dt "$WORKS"/walk-*/walk.mp4 2>/dev/null | head -1)
+  if [ -n "$W" ]; then
+    T="$WORKS/learn-test"; rm -rf "$T"; mkdir -p "$T"; cp "$W" "$T/video.mp4"
+    printf '{"out":"%s/clip.json","model":"%s","max_seconds":30,"fps":24,"kind":"video","video":"%s/video.mp4"}' "$T" "$MODEL" "$T" > "$T/job.json"
+    t0=$(date +%s)
+    "$VENV/bin/python" -I "$ROOT/server/rig/learn_motion.py" "$T/job.json" 2>&1 | grep -v '^MUX frame' | sed 's/^MUX /  /' | tail -8
+    echo "  $(( $(date +%s) - t0 )) s; $( [ -e "$T/video.mp4" ] && echo '✗ the video is still there' || echo 'the video is gone')"
+    [ -s "$T/clip.json" ] && "$PY" -I "$TOOL" info "$T/clip.json" | sed 's/^/  learned: /'
+  else
+    echo "  no --walk render yet: skipped"
+  fi
+  echo "→ YouTube's search (no download)"
+  "$VENV/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch3:runway catwalk" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('entries') or [])) + ' results')"
+  echo "✓ motions: /v1/scenes/motions on this Mac's mux (route scene-render, the scene server on :8319)"
+  exit 0 ;;
+--youtube)
+  shift
+  "$WORKS/venv/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch8:$*" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('entries') or [])) + ' results')"
+  exit 0 ;;
 *)
-  sed -n '2,20p' "$0"; exit 2 ;;
+  sed -n '2,28p' "$0"; exit 2 ;;
 esac

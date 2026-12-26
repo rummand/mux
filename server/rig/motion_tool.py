@@ -5,6 +5,8 @@
   python3 motion_tool.py clip   <in.bvh> <out.json> [--id ID] [--fps 24] [--seconds 5] [--walk] [--start S --end S]
                                 [--rate R]  (R > 1 plays the capture faster)
         a mux.motion/1 clip from a BVH; --walk keeps the straightest walking stretch, turned to walk toward -y
+  python3 motion_tool.py learn  <landmarks.json> <out.json> [--id ID] [--fps 24] [--source S]
+        a clip from video_pose.py's landmarks; a clip that travels is turned to walk toward -y
   python3 motion_tool.py info   <clip.json>                                    frames, speed, steps, contacts
 """
 import json, math, os, sys
@@ -70,6 +72,18 @@ def main(argv):
             c["source"]["window_s"] = [round(((start or 0) + a * rate / fps), 2), round(((start or 0) + e * rate / fps), 2)]
         elif seconds and c["frames"] > seconds * fps:
             c = M.cut(c, 0, int(seconds * fps))
+        json.dump(M.pack(c), open(args[1], "w"), separators=(",", ":"))
+        print(json.dumps(info(c)))
+    elif cmd == "learn":
+        cid = opt(args, "--id")
+        fps = opt(args, "--fps", 24, int)
+        src = opt(args, "--source", "video")
+        lm = json.load(open(args[0]))
+        meta = {"id": cid or "learned", "source": {"kind": src, "method": "landmarks", "found": lm.get("found"), "of": len(lm["frames"])}}
+        c = M.clip_from_landmarks(lm["frames"], lm["fps"], fps=fps, meta=meta)
+        hp = c["hips"]
+        if math.hypot(hp[-1][0] - hp[0][0], hp[-1][1] - hp[0][1]) > 0.5:
+            c = M.turn(c, -M.heading(c))
         json.dump(M.pack(c), open(args[1], "w"), separators=(",", ":"))
         print(json.dumps(info(c)))
     elif cmd == "info":

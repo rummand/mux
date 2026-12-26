@@ -24,6 +24,11 @@ import { ask, failed, upstreamError } from "./video.js";
  * Performer renders (Thread's Character and performance) go the same way, on the same route, model and server: a take
  * ({fps, seconds, tracks}) of the grey MakeHuman Performer, rendered with Blender's Eevee as an mp4. POST
  * /v1/scenes/performances, GET /v1/scenes/performances/{id}, /video, /cancel. docs/performer-render.md.
+ *
+ * Motions (Thread's Character Studio) too: the library of body motion clips (CMU's capture and clips learned from a
+ * video) is searched and read straight through (GET /v1/scenes/motions?q=, GET /v1/scenes/motions/{id}, POST
+ * /v1/scenes/motions/youtube-search); learning a motion from a video or a YouTube segment is a job (POST
+ * /v1/scenes/motions/learn → motion_…, GET …/learn/{id}, POST …/learn/{id}/cancel). docs/motion.md.
  */
 db.exec(`CREATE TABLE IF NOT EXISTS scene_jobs (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, model_id TEXT NOT NULL, upstream_id TEXT NOT NULL, created_at INTEGER NOT NULL)`);
@@ -38,10 +43,14 @@ export const SCENE_BODY_LIMIT = 210 * 1024 * 1024;
 /** A take is keys only: the scene server takes up to 8 MB of it. */
 export const PERFORMANCE_BODY_LIMIT = 8 * 1024 * 1024;
 
+/** A video of up to 48 MB as base64 (about 30 s at 720p), and the rest of the request. */
+export const MOTION_BODY_LIMIT = 70 * 1024 * 1024;
+
 /** What a job is on the scene server: its path there and the prefix of mux's id for it. */
-type What = "renders" | "performances";
-const PREFIX: Record<What, string> = { renders: "scene_", performances: "perf_" };
-const NOUN: Record<What, string> = { renders: "scene render", performances: "performance render" };
+type What = "renders" | "performances" | "motions/learn";
+const PREFIX: Record<What, string> = { renders: "scene_", performances: "perf_", "motions/learn": "motion_" };
+const NOUN: Record<What, string> = { renders: "scene render", performances: "performance render", "motions/learn": "motion job" };
+const NONE: Record<What, string> = { renders: "no scene can be rendered now", performances: "no performance can be rendered now", "motions/learn": "no motion can be learned now" };
 
 interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id: string; created_at: number }
 
@@ -78,7 +87,7 @@ async function create(ctx: Ctx, body: Record<string, unknown>, signal: AbortSign
   let d;
   try { d = decide(ctx.tenant, requested, "scene-render", null); } catch (e) {
     // Every scene model out for now (its machine busy or away, cooling down): the contract's 503, in words
-    if (e instanceof RouteError && e.status === 503) throw new MuxError(503, "all_models_failed", `no ${what === "renders" ? "scene" : "performance"} can be rendered now: ${e.message}`);
+    if (e instanceof RouteError && e.status === 503) throw new MuxError(503, "all_models_failed", `${NONE[what]}: ${e.message}`);
     throw e;
   }
   ctx.experiment = d.experiment ?? null;
@@ -127,8 +136,7 @@ async function create(ctx: Ctx, body: Record<string, unknown>, signal: AbortSign
       release(m.id);
     }
   }
-  const none = what === "renders" ? "scene" : "performance";
-  throw new MuxError(503, "all_models_failed", why.length ? `no ${none} can be rendered now: ${[...new Set(why)].join("; ")}` : "no scene render model is set up: run deploy/scene-render.sh on the Mac");
+  throw new MuxError(503, "all_models_failed", why.length ? `${NONE[what]}: ${[...new Set(why)].join("; ")}` : "no scene render model is set up: run deploy/scene-render.sh on the Mac");
 }
 
 function jobOf(tenant: Tenant, id: string, what: What = "renders"): { row: JobRow; base: string; headers: Record<string, string> } {
@@ -187,4 +195,81 @@ export async function cancelPerformance(tenant: Tenant, id: string, signal?: Abo
   const res = await ask(`${base}/scenes/performances/${encodeURIComponent(row.upstream_id)}/cancel`, { method: "POST", headers }, signal, 15_000);
   if (!res.ok) return failed(res);
   return { ...((await res.json()) as Record<string, unknown>), id };
+}
+
+/** POST /v1/scenes/motions/learn: a motion from a video (video_b64) or a YouTube segment (youtube_url, start, end). */
+export async function createMotionLearn(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
+  if ((body.video_b64 == null) === (body.youtube_url == null)) throw new MuxError(400, "invalid_request", "send one of video_b64 (an mp4, mov or webm, at most 30 s) or youtube_url with start and end");
+  if (body.youtube_url != null && (typeof body.start !== "number" || typeof body.end !== "number")) throw new MuxError(400, "invalid_request", "start and end are required with youtube_url: seconds into the video, at most 30 s apart");
+  const out = await create(ctx, body, signal, "motions/learn");
+  delete out.model;
+  return out;
+}
+
+/** GET /v1/scenes/motions/learn/{id}: the job; once done, stats.motion_id names the clip in the library. */
+export async function motionLearnStatus(tenant: Tenant, id: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const { row, base, headers } = jobOf(tenant, id, "motions/learn");
+  const res = await ask(`${base}/scenes/motions/learn/${encodeURIComponent(row.upstream_id)}`, { headers }, signal, 15_000);
+  if (!res.ok) return failed(res);
+  return { ...((await res.json()) as Record<string, unknown>), id };
+}
+
+/** POST /v1/scenes/motions/learn/{id}/cancel. */
+export async function cancelMotionLearn(tenant: Tenant, id: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const { row, base, headers } = jobOf(tenant, id, "motions/learn");
+  const res = await ask(`${base}/scenes/motions/learn/${encodeURIComponent(row.upstream_id)}/cancel`, { method: "POST", headers }, signal, 15_000);
+  if (!res.ok) return failed(res);
+  return { ...((await res.json()) as Record<string, unknown>), id };
+}
+
+const MOTION_ID = /^(cmu-\d{1,3}_\d{2}|learned-[0-9a-f]{16})$/;
+const MOTION_QUERY = ["q", "limit", "walk", "seconds", "start", "end", "fps", "rate"] as const;
+
+/**
+ * The library, read straight through on the scene-render route's model (no job): GET /v1/scenes/motions?q=,
+ * GET /v1/scenes/motions/{id}, POST /v1/scenes/motions/youtube-search. Answers come back as the scene server gave them.
+ */
+export async function motionLibrary(ctx: Ctx, call: { op: "search" | "clip" | "youtube"; id?: string; query?: Record<string, unknown>; body?: unknown }, signal: AbortSignal): Promise<unknown> {
+  if (call.op === "clip" && !MOTION_ID.test(call.id ?? "")) throw new MuxError(404, "not_found", "no such motion: ids are cmu-<subject>_<trial> or learned-<16 hex>");
+  const q = new URLSearchParams();
+  for (const k of MOTION_QUERY) {
+    const v = call.query?.[k];
+    if (typeof v === "string") q.set(k, v);
+  }
+  // The model goes on in the query (GET) or the body, as create's does, so a node in the way asks its own scene server
+  const body = (call.body && typeof call.body === "object" && !Array.isArray(call.body) ? call.body : {}) as Record<string, unknown>;
+  const requested = routeName(call.op === "youtube" ? body.model : call.query?.model);
+  let d;
+  try { d = decide(ctx.tenant, requested, "scene-render", null); } catch (e) {
+    if (e instanceof RouteError && e.status === 503) throw new MuxError(503, "all_models_failed", `the motion library can't be reached now: ${e.message}`);
+    throw e;
+  }
+  ctx.route = d.route?.name ?? null;
+  ctx.reason = d.reason;
+  ctx.requested = requested;
+  const why: string[] = [];
+  for (const m of d.candidates) {
+    let up;
+    try { up = await acquire(m); } catch (e) { why.push((e as Error).message); continue; }
+    ctx.modelId = m.id;
+    try {
+      const mq = new URLSearchParams(q);
+      mq.set("model", up.model);
+      const path = call.op === "search" ? `/scenes/motions?${mq}` : call.op === "clip" ? `/scenes/motions/${call.id}?${mq}` : "/scenes/motions/youtube-search";
+      const res = await ask(`${up.baseUrl}${path}`, call.op === "youtube"
+        ? { method: "POST", headers: { ...up.headers, "content-type": "application/json" }, body: JSON.stringify({ ...body, model: up.model }) }
+        : { headers: up.headers }, signal, call.op === "youtube" ? 90_000 : 120_000);
+      if (res.ok) return await res.json();
+      const err = await upstreamError(res);
+      if (res.status < 500 || res.status === 502 || res.status === 503) throw new MuxError(res.status, err.type ?? "invalid_request", err.message);
+      why.push(`${m.id}: HTTP ${res.status} ${err.message.slice(0, 200)}`);
+    } catch (e) {
+      if (e instanceof MuxError || signal.aborted) throw e;
+      why.push(`${m.id}: ${(e as Error).message}`);
+    } finally {
+      release(m.id);
+    }
+  }
+  throw new MuxError(503, "all_models_failed", why.length ? `the motion library can't be reached now: ${[...new Set(why)].join("; ")}` : "no scene render model is set up: run deploy/scene-render.sh on the Mac");
 }
