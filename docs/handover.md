@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`deploy/body-fit.sh`** (Thread's body sculpt and fit proposal, owner: "Build the proposal"): `--probe` reads what Python, packages and weights this Mac has for outline and joints; `--put`/`--fit`/`--setup` follow. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · `walk_elin.json`: the camera 4 m back, 1 m high, tilted up 1.5° (the first render cut her head off). **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · **`face-rig.sh --walk`** (owner: "Make her do a real catwalk in the house using the movements in the setup"): `server/rig/render_walk.py` walks the Performer's MakeHuman body (game_engine skeleton, shaped by macros; `walk_elin.json` for Elin) toward a camera dollying back through a grey stand-in for the pavilion room: feet planted on one line by a two-bone solve (knees forward), hip sway and drop, counter-turned shoulders, arm swing; Eevee clay, 1344x768, 5 s. The clip comes back as base64. **On the Mac:** nothing.
