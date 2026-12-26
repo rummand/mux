@@ -126,44 +126,86 @@ for o in meshes:
     for m in o.modifiers:
         if m.type == "ARMATURE": m.show_viewport = False
 scn = bpy.context.scene; scn.frame_start, scn.frame_end = 1, N; scn.render.fps = FPS
-for f in range(1, N + 1):
-    t = (f - 1) / FPS; ph = 2 * math.pi * t / (2 * PERIOD)          # one full cycle = two steps; sin>0: left leg swings
-    for pb in pbs: pb.rotation_quaternion = (1, 0, 0, 0); pb.location = (0, 0, 0)
-    (fl, sl), (fr, sr) = foot_at(t, "l"), foot_at(t, "r")
-    y = -SPEED * t
-    sway = 0.028 * math.sin(ph + math.pi / 2)                            # hips over the stance foot
-    bob = -0.035 + 0.012 * math.cos(2 * ph)
-    hips = Vector((sway, y, PELVIS.z + bob))
-    upd(); pel = pbs["pelvis"]
-    place(pel, Rz(7 * math.sin(ph)) @ Ry(-6 * math.cos(ph)), head_arm=A @ hips)    # twist with the swing leg, drop its side
-    for sp, k in (("spine_01", -0.3), ("spine_02", -0.4), ("spine_03", -0.5)): place(pbs[sp], Rz(k * 7 * math.sin(ph)) @ Ry(k * -6 * math.cos(ph)))
-    place(pbs["neck_01"], Rx(-3)); place(pbs["head"], Rz(-1.5 * math.sin(ph)) @ Rx(2))
-    two_bone("l", fl); two_bone("r", fr)
-    for s in "lr":                                                        # feet flat and forward, toes lift in swing
-        upd(); pb = pbs[f"foot_{s}"]; m = pb.matrix.copy()
-        rest = bones[f"foot_{s}"].matrix_local.to_3x3()
-        lift = -12 * math.sin(math.pi * (sl if s == "l" else sr))
-        pb.matrix = Matrix.Translation(m.to_translation()) @ (A.to_3x3() @ Rx(lift).to_matrix() @ AW.to_3x3() @ rest).to_4x4()
-    for s, sign in (("l", 1), ("r", -1)):                                 # arms down from the A-pose, swing opposite the legs
-        pb = pbs[f"upperarm_{s}"]; upd(); head = AW @ pb.head
-        down = Vector((sign * 0.16, 0.02, -1)).normalized()
-        swing = (-1 if s == "l" else 1) * 13 * math.sin(ph) - 3            # catwalk arms: a little behind
-        aim(pb, head + Rx(swing) @ down * 0.3)
-        place(pbs[f"lowerarm_{s}"], Rx(-14 - 4 * abs(math.sin(ph))))
-    for pb in pbs:
-        pb.keyframe_insert("rotation_quaternion", frame=f)
-        pb.keyframe_insert("location", frame=f)
-    cam.location = (0.0, y - cam_d, cam_z); cam.keyframe_insert("location", frame=f)
-    key.location = (0.4, y - 1.2, 2.6); key.keyframe_insert("location", frame=f)
-    if f % 24 == 1: say("posed", f, "of", N)
+CLIP = job.get("clip")
+if CLIP:
+    # A learned movement (motion_lib: a CMU capture or a video's) retargeted onto this skeleton: every bone keyed every
+    # frame, the camera dollying back with the hips (smoothed), the key light over her
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import motion_lib as ML
+    clip = json.load(open(CLIP)) if isinstance(CLIP, str) else CLIP
+    ML.check_clip(clip, "clip")
+    rest = {b.name: {"parent": b.parent.name if b.parent else None, "head": list(AW @ b.head_local), "tail": list(AW @ b.tail_local),
+                     "matrix": [list(r) for r in (AW.to_3x3() @ b.matrix_local.to_3x3())]} for b in bones}
+    T, frames, notes = ML.retarget(clip, rest, feet=job.get("clean_feet", True), limits=job.get("limits", True))
+    say("clip", clip.get("id", "?"), clip["frames"], "frames at", clip["fps"], "fps; scale", notes["scale"], "held", notes["held"],
+        "slide removed (cm, worst)", notes["slide_cm"], "lifted", notes["lifted"], "slide after (cm)", ML.foot_slide(T, frames, clip))
+    if clip["fps"] != FPS:
+        say("note: the clip is", clip["fps"], "fps; rendering at", FPS)
+    N = min(N, len(frames)) if job.get("seconds") else len(frames)
+    ys = [fr["pelvis"][1] for fr in frames[:N]]
+    xs = [fr["pelvis"][0] for fr in frames[:N]]
+    def smooth(v, k):
+        return [sum(v[max(0, i - k):i + k + 1]) / len(v[max(0, i - k):i + k + 1]) for i in range(len(v))]
+    ys, xs = smooth(ys, FPS // 2), smooth(xs, FPS)
+    scn.frame_end = N
+    for f in range(1, N + 1):
+        fr = frames[f - 1]
+        lp = ML.local_pose(T, fr["rot"], fr["pelvis"])
+        for name, (q, loc) in lp.items():
+            pb = pbs[name]; pb.rotation_quaternion = q; pb.location = loc
+            pb.keyframe_insert("rotation_quaternion", frame=f); pb.keyframe_insert("location", frame=f)
+        if job.get("view") == "side":                     # a check of knees and posture: from her left, level
+            cam.rotation_euler = (math.radians(90), 0, math.radians(90))
+            cam.location = (cam_d + 1.0, ys[f - 1], cam_z)
+            for o in bpy.data.objects:                    # through the glass side: no frames or curtains in the way
+                if o.name.startswith(("mullion", "curtain", "sill")): o.hide_render = True
+        else:
+            cam.location = (xs[f - 1], ys[f - 1] - cam_d, cam_z)
+        cam.keyframe_insert("location", frame=f)
+        key.location = (0.4, ys[f - 1] - 1.2, 2.6); key.keyframe_insert("location", frame=f)
+        if f % 24 == 1: say("posed", f, "of", N)
+else:
+    for f in range(1, N + 1):
+        t = (f - 1) / FPS; ph = 2 * math.pi * t / (2 * PERIOD)          # one full cycle = two steps; sin>0: left leg swings
+        for pb in pbs: pb.rotation_quaternion = (1, 0, 0, 0); pb.location = (0, 0, 0)
+        (fl, sl), (fr, sr) = foot_at(t, "l"), foot_at(t, "r")
+        y = -SPEED * t
+        sway = 0.028 * math.sin(ph + math.pi / 2)                            # hips over the stance foot
+        bob = -0.035 + 0.012 * math.cos(2 * ph)
+        hips = Vector((sway, y, PELVIS.z + bob))
+        upd(); pel = pbs["pelvis"]
+        place(pel, Rz(7 * math.sin(ph)) @ Ry(-6 * math.cos(ph)), head_arm=A @ hips)    # twist with the swing leg, drop its side
+        for sp, k in (("spine_01", -0.3), ("spine_02", -0.4), ("spine_03", -0.5)): place(pbs[sp], Rz(k * 7 * math.sin(ph)) @ Ry(k * -6 * math.cos(ph)))
+        place(pbs["neck_01"], Rx(-3)); place(pbs["head"], Rz(-1.5 * math.sin(ph)) @ Rx(2))
+        two_bone("l", fl); two_bone("r", fr)
+        for s in "lr":                                                        # feet flat and forward, toes lift in swing
+            upd(); pb = pbs[f"foot_{s}"]; m = pb.matrix.copy()
+            rest = bones[f"foot_{s}"].matrix_local.to_3x3()
+            lift = -12 * math.sin(math.pi * (sl if s == "l" else sr))
+            pb.matrix = Matrix.Translation(m.to_translation()) @ (A.to_3x3() @ Rx(lift).to_matrix() @ AW.to_3x3() @ rest).to_4x4()
+        for s, sign in (("l", 1), ("r", -1)):                                 # arms down from the A-pose, swing opposite the legs
+            pb = pbs[f"upperarm_{s}"]; upd(); head = AW @ pb.head
+            down = Vector((sign * 0.16, 0.02, -1)).normalized()
+            swing = (-1 if s == "l" else 1) * 13 * math.sin(ph) - 3            # catwalk arms: a little behind
+            aim(pb, head + Rx(swing) @ down * 0.3)
+            place(pbs[f"lowerarm_{s}"], Rx(-14 - 4 * abs(math.sin(ph))))
+        for pb in pbs:
+            pb.keyframe_insert("rotation_quaternion", frame=f)
+            pb.keyframe_insert("location", frame=f)
+        cam.location = (0.0, y - cam_d, cam_z); cam.keyframe_insert("location", frame=f)
+        key.location = (0.4, y - 1.2, 2.6); key.keyframe_insert("location", frame=f)
+        if f % 24 == 1: say("posed", f, "of", N)
 for o in meshes:
     for m in o.modifiers:
         if m.type == "ARMATURE": m.show_viewport = True
 
 r = scn.render
-try: r.engine = "BLENDER_EEVEE_NEXT"
-except TypeError: r.engine = "BLENDER_EEVEE"
-r.resolution_x, r.resolution_y, r.resolution_percentage = W, H, 100
+if job.get("engine") == "workbench":                      # a quick look (no materials), for checking a retarget
+    r.engine = "BLENDER_WORKBENCH"; scn.display.shading.light = "STUDIO"; scn.display.shading.color_type = "SINGLE"
+else:
+    try: r.engine = "BLENDER_EEVEE_NEXT"
+    except TypeError: r.engine = "BLENDER_EEVEE"
+r.resolution_x, r.resolution_y, r.resolution_percentage = W, H, int(job.get("percent", 100))
 r.image_settings.file_format = "PNG"; r.filepath = os.path.join(OUT, "f_")
 try: scn.view_settings.view_transform = "AgX"
 except TypeError: pass

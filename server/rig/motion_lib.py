@@ -1,0 +1,1035 @@
+"""Learned movement for Thread's Performer (Character Studio, owner 2026-12-26: "1, CMU and 2 and find and learn from
+YouTube videos, all part of something you can do in the Character Studio in Thread"). Standard library only: the scene
+server imports it to check requests and search the library, Blender's own Python imports it to retarget a clip onto the
+Performer's MakeHuman `game_engine` skeleton, and the tests run it without Blender. docs/motion.md has the long form.
+
+A **motion clip** ("mux.motion/1") is rig-agnostic: per frame, the world rotation of each canonical bone *from the
+canonical T-pose* (quaternions w, x, y, z), the hip-joint midpoint in metres, and when each heel and toe is on the floor.
+
+  Canonical space: Blender's world: z up, metres, the floor at z = 0; at its first frame the character faces -y with
+  its left side toward +x. In the canonical T-pose the limbs point along CANON_DIR (arms straight out to the sides,
+  legs straight down) and the rest stands as the skeleton stands at rest (upright, feet flat).
+
+So a source (a BVH from the CMU library, 3D landmarks recovered from a video) only has to say how its own bones turned
+from its T-pose; a target (the Performer's skeleton) only has to say how its rest pose differs from the T-pose. Every
+bone's world rotation on the target at frame f is  Q_b(f) · C_b · Rrest_b,  where C_b turns the target's rest
+direction of the bone onto CANON_DIR (the shortest arc: the A-pose's arms lift to the T-pose about the forward axis).
+
+The retarget (`retarget`) then: places the pelvis so the target's hip midpoint follows the source's, scaled by leg
+length; keeps every joint inside the Performer's limits (Thread's anatomy.ts: spine, neck and head ranges, knees and
+elbows never bend backwards); and cleans the feet: a heel or toe the clip says is down stays where it landed (no
+sliding), never sinks under the floor, and each leg reaches it by a two-bone solve that keeps the knee's own plane.
+"""
+import math, os, re
+
+# ── Quaternions (w, x, y, z) and 3-vectors as tuples ──────────────────────────────────────────────────────────────
+
+
+def qmul(a, b):
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return (aw * bw - ax * bx - ay * by - az * bz, aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw)
+
+
+def qconj(q):
+    return (q[0], -q[1], -q[2], -q[3])
+
+
+def qnorm(q):
+    n = math.sqrt(sum(c * c for c in q)) or 1.0
+    return tuple(c / n for c in q)
+
+
+def qrot(q, v):
+    w, x, y, z = q
+    vx, vy, vz = v
+    # t = 2 q.xyz × v ; v' = v + w t + q.xyz × t
+    tx, ty, tz = 2 * (y * vz - z * vy), 2 * (z * vx - x * vz), 2 * (x * vy - y * vx)
+    return (vx + w * tx + y * tz - z * ty, vy + w * ty + z * tx - x * tz, vz + w * tz + x * ty - y * tx)
+
+
+def qaxis(axis, deg):
+    a = math.radians(deg) / 2
+    n = vnorm(axis)
+    s = math.sin(a)
+    return (math.cos(a), n[0] * s, n[1] * s, n[2] * s)
+
+
+def qarc(a, b):
+    """The shortest rotation taking direction a onto direction b."""
+    a, b = vnorm(a), vnorm(b)
+    d = vdot(a, b)
+    if d < -0.999999:
+        axis = vcross((1, 0, 0), a)
+        if vlen(axis) < 1e-6:
+            axis = vcross((0, 1, 0), a)
+        return qaxis(axis, 180)
+    c = vcross(a, b)
+    return qnorm((1 + d, c[0], c[1], c[2]))
+
+
+def qslerp(a, b, u):
+    d = sum(x * y for x, y in zip(a, b))
+    if d < 0:
+        b, d = tuple(-c for c in b), -d
+    if d > 0.9995:
+        return qnorm(tuple(x + (y - x) * u for x, y in zip(a, b)))
+    th = math.acos(min(1.0, d))
+    s = math.sin(th)
+    ka, kb = math.sin((1 - u) * th) / s, math.sin(u * th) / s
+    return tuple(ka * x + kb * y for x, y in zip(a, b))
+
+
+def qangle(q):
+    """The angle of a rotation, degrees (0..180)."""
+    return math.degrees(2 * math.acos(min(1.0, abs(q[0]))))
+
+
+def qfrommat(m):
+    """Quaternion of a 3x3 rotation matrix given as rows."""
+    (m00, m01, m02), (m10, m11, m12), (m20, m21, m22) = m
+    t = m00 + m11 + m22
+    if t > 0:
+        s = math.sqrt(t + 1.0) * 2
+        q = (0.25 * s, (m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s)
+    elif m00 > m11 and m00 > m22:
+        s = math.sqrt(1.0 + m00 - m11 - m22) * 2
+        q = ((m21 - m12) / s, 0.25 * s, (m01 + m10) / s, (m02 + m20) / s)
+    elif m11 > m22:
+        s = math.sqrt(1.0 + m11 - m00 - m22) * 2
+        q = ((m02 - m20) / s, (m01 + m10) / s, 0.25 * s, (m12 + m21) / s)
+    else:
+        s = math.sqrt(1.0 + m22 - m00 - m11) * 2
+        q = ((m10 - m01) / s, (m02 + m20) / s, (m12 + m21) / s, 0.25 * s)
+    return qnorm(q)
+
+
+def qeuler_yxz(q):
+    """(x, y, z) degrees of a rotation as three's Euler order 'YXZ' (R = Ry · Rx · Rz), the order Thread's rig uses."""
+    w, x, y, z = q
+    # rotation matrix entries
+    m10, m11, m12 = 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)
+    m02, m22 = 2 * (x * z + w * y), 1 - 2 * (x * x + y * y)
+    m00 = 1 - 2 * (y * y + z * z)
+    m01 = 2 * (x * y - w * z)
+    ex = math.asin(max(-1.0, min(1.0, -m12)))
+    if abs(m12) < 0.9999999:
+        ey, ez = math.atan2(m02, m22), math.atan2(m10, m11)
+    else:
+        ey, ez = math.atan2(-(2 * (x * z - w * y)), m00), 0.0
+        _ = m01
+    return math.degrees(ex), math.degrees(ey), math.degrees(ez)
+
+
+def qfrom_euler_yxz(xd, yd, zd):
+    return qmul(qmul(qaxis((0, 1, 0), yd), qaxis((1, 0, 0), xd)), qaxis((0, 0, 1), zd))
+
+
+def vadd(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def vsub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def vscale(a, k):
+    return (a[0] * k, a[1] * k, a[2] * k)
+
+
+def vdot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def vcross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def vlen(a):
+    return math.sqrt(vdot(a, a))
+
+
+def vnorm(a):
+    n = vlen(a)
+    return (a[0] / n, a[1] / n, a[2] / n) if n > 1e-12 else (0.0, 0.0, 0.0)
+
+
+def vlerp(a, b, u):
+    return (a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u)
+
+
+# ── The canonical skeleton ───────────────────────────────────────────────────────────────────────────────────────
+
+FORMAT = "mux.motion/1"
+# The bones a clip moves, named as the Performer's game_engine skeleton names them (Unreal-mannequin style), parents
+# first. Fingers are not in a clip (the CMU capture has none); the renderer gives the hands a relaxed curl.
+CANON = ("pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head",
+         "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "clavicle_r", "upperarm_r", "lowerarm_r", "hand_r",
+         "thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r")
+UP, DOWN, LEFT, RIGHT, FWD = (0, 0, 1), (0, 0, -1), (1, 0, 0), (-1, 0, 0), (0, -1, 0)
+# A bone without a direction (None) turns from its rest pose as the source's did from its own: both skeletons stand
+# upright with the feet flat at rest, so the spine keeps the target's own curve and a flat foot stays flat (an arc
+# between a 27° and an 11° foot slope would tip every step toe-up). Limbs are matched by direction (A-pose → T-pose).
+CANON_DIR = {"pelvis": None, "spine_01": None, "spine_02": None, "spine_03": None, "neck_01": None, "head": None,
+             "clavicle_l": LEFT, "upperarm_l": LEFT, "lowerarm_l": LEFT, "hand_l": LEFT,
+             "clavicle_r": RIGHT, "upperarm_r": RIGHT, "lowerarm_r": RIGHT, "hand_r": RIGHT,
+             "thigh_l": DOWN, "calf_l": DOWN, "foot_l": None, "ball_l": None,
+             "thigh_r": DOWN, "calf_r": DOWN, "foot_r": None, "ball_r": None}
+CANON_PARENT = {"pelvis": None, "spine_01": "pelvis", "spine_02": "spine_01", "spine_03": "spine_02", "neck_01": "spine_03",
+                "head": "neck_01", "clavicle_l": "spine_03", "upperarm_l": "clavicle_l", "lowerarm_l": "upperarm_l",
+                "hand_l": "lowerarm_l", "clavicle_r": "spine_03", "upperarm_r": "clavicle_r", "lowerarm_r": "upperarm_r",
+                "hand_r": "lowerarm_r", "thigh_l": "pelvis", "calf_l": "thigh_l", "foot_l": "calf_l", "ball_l": "foot_l",
+                "thigh_r": "pelvis", "calf_r": "thigh_r", "foot_r": "calf_r", "ball_r": "foot_r"}
+
+
+class BadInput(ValueError):
+    pass
+
+
+# ── BVH ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+class Bvh:
+    """A parsed BVH: joints in file order (parents first), their offsets and channels, end sites, frames."""
+
+    def __init__(self):
+        self.names, self.parent, self.offset, self.channels, self.end = [], [], [], [], {}
+        self.frame_time, self.frames = 0.0, []
+
+    def index(self, name):
+        return self.names.index(name)
+
+
+def parse_bvh(text, max_frames=200000):
+    tok = text.split()
+    b = Bvh()
+    i, stack, cur = 0, [], None
+    if not tok or tok[0] != "HIERARCHY":
+        raise BadInput("not a BVH file: it must start with HIERARCHY")
+    i = 1
+    pending_end = False
+    while i < len(tok):
+        t = tok[i]
+        if t in ("ROOT", "JOINT"):
+            name = tok[i + 1]
+            b.names.append(name)
+            b.parent.append(stack[-1] if stack else -1)
+            b.offset.append((0.0, 0.0, 0.0))
+            b.channels.append([])
+            cur = len(b.names) - 1
+            i += 2
+        elif t == "End":
+            pending_end = True
+            i += 2  # "End Site"
+        elif t == "{":
+            stack.append(-2 if pending_end else cur)
+            i += 1
+        elif t == "}":
+            stack.pop()
+            pending_end = False
+            cur = next((s for s in reversed(stack) if s >= 0), None)
+            i += 1
+        elif t == "OFFSET":
+            v = tuple(float(x) for x in tok[i + 1:i + 4])
+            if stack and stack[-1] == -2:
+                owner = next(s for s in reversed(stack) if s >= 0)
+                b.end[owner] = v
+            else:
+                b.offset[cur] = v
+            i += 4
+        elif t == "CHANNELS":
+            n = int(tok[i + 1])
+            b.channels[cur] = tok[i + 2:i + 2 + n]
+            i += 2 + n
+        elif t == "MOTION":
+            i += 1
+            break
+        else:
+            raise BadInput(f"BVH: unexpected {t!r} in the hierarchy")
+    if not b.names:
+        raise BadInput("BVH: no joints")
+    if tok[i] != "Frames:":
+        raise BadInput("BVH: no Frames: line")
+    n = int(tok[i + 1])
+    if tok[i + 2] != "Frame" or tok[i + 3] != "Time:":
+        raise BadInput("BVH: no Frame Time: line")
+    b.frame_time = float(tok[i + 4])
+    i += 5
+    width = sum(len(c) for c in b.channels)
+    n = min(n, max_frames, (len(tok) - i) // max(width, 1))
+    vals = tok[i:i + n * width]
+    b.frames = [[float(x) for x in vals[k * width:(k + 1) * width]] for k in range(n)]
+    return b
+
+
+_AX = {"X": (1, 0, 0), "Y": (0, 1, 0), "Z": (0, 0, 1)}
+
+
+def bvh_fk(b, frame):
+    """World positions and rotations of every joint at one frame (BVH units and axes)."""
+    pos, rot = [None] * len(b.names), [None] * len(b.names)
+    k = 0
+    for j, chans in enumerate(b.channels):
+        q = (1.0, 0.0, 0.0, 0.0)
+        t = None
+        for c in chans:
+            v = frame[k]
+            k += 1
+            if c.endswith("position"):
+                t = list(t or (0.0, 0.0, 0.0))
+                t["XYZ".index(c[0])] = v
+            else:
+                q = qmul(q, qaxis(_AX[c[0]], v))
+        p = b.parent[j]
+        off = tuple(t) if t is not None and p < 0 else b.offset[j]
+        if p < 0:
+            pos[j], rot[j] = off, q
+        else:
+            pos[j] = vadd(pos[p], qrot(rot[p], off))
+            rot[j] = qmul(rot[p], q)
+    return pos, rot
+
+
+# BVH (y up, the T-pose facing +z, its left toward +x) → canonical (z up, facing -y): +90° about x
+Q_BVH = qaxis((1, 0, 0), 90)
+
+
+def to_canon(v):
+    return (v[0], -v[2], v[1])
+
+
+# The CMU database as Bruce Hahne converted it (MotionBuilder names, a T-pose added as frame 0). For each canonical
+# bone: the joint whose rotation it takes, and the segment (from, to) that is the bone (`*end` is the joint's end site).
+CMU_MAP = {
+    "pelvis": ("Hips", None, None),
+    "spine_01": ("LowerBack", "LowerBack", "Spine"),
+    "spine_02": ("Spine", "Spine", "Spine1"),
+    "spine_03": ("Neck", "Neck", "Neck1"),
+    "neck_01": ("Neck1", "Neck1", "Head"),
+    "head": ("Head", "Head", "Head*end"),
+    "clavicle_l": ("LeftShoulder", "LeftShoulder", "LeftArm"),
+    "upperarm_l": ("LeftArm", "LeftArm", "LeftForeArm"),
+    "lowerarm_l": ("LeftForeArm", "LeftForeArm", "LeftHand"),
+    "hand_l": ("LeftFingerBase", "LeftFingerBase", "LeftHandIndex1"),
+    "clavicle_r": ("RightShoulder", "RightShoulder", "RightArm"),
+    "upperarm_r": ("RightArm", "RightArm", "RightForeArm"),
+    "lowerarm_r": ("RightForeArm", "RightForeArm", "RightHand"),
+    "hand_r": ("RightFingerBase", "RightFingerBase", "RightHandIndex1"),
+    "thigh_l": ("LeftUpLeg", "LeftUpLeg", "LeftLeg"),
+    "calf_l": ("LeftLeg", "LeftLeg", "LeftFoot"),
+    "foot_l": ("LeftFoot", "LeftFoot", "LeftToeBase"),
+    "ball_l": ("LeftToeBase", "LeftToeBase", "LeftToeBase*end"),
+    "thigh_r": ("RightUpLeg", "RightUpLeg", "RightLeg"),
+    "calf_r": ("RightLeg", "RightLeg", "RightFoot"),
+    "foot_r": ("RightFoot", "RightFoot", "RightToeBase"),
+    "ball_r": ("RightToeBase", "RightToeBase", "RightToeBase*end"),
+}
+# The CMU skeleton's length unit: the ASF files say `length 0.45` in inches, so one unit is 1/0.45 inch
+CMU_UNIT_M = 0.0254 / 0.45
+
+
+def _pt(b, pos, rot, name):
+    if name.endswith("*end"):
+        j = b.index(name[:-4])
+        return vadd(pos[j], qrot(rot[j], b.end.get(j, (0, 0, 0))))
+    return pos[b.index(name)]
+
+
+def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_s=None, skip_first=True, meta=None, rate=1.0):
+    """A motion clip from a BVH: its frames resampled to `fps` (from `start_s` to `end_s`, seconds of the source), each
+    canonical bone's world rotation from the skeleton's own rest (every channel zero: the CMU skeleton as the ASF built
+    it, standing upright) carried onto the canonical T-pose. `skip_first` drops the T-pose Bruce Hahne added as frame 0
+    (its neck and head are tilted 16° forward on purpose, a rest that would leave every head looking up). `rate` plays
+    the capture faster (> 1) or slower; the clip's frames are still `fps` a second."""
+    mapping = mapping or CMU_MAP
+    missing = sorted({j for v in mapping.values() for j in v if j and j.split("*")[0] not in b.names})
+    if missing:
+        raise BadInput("BVH: joints the mapping needs are missing: " + ", ".join(missing))
+    src_fps = 1.0 / b.frame_time if b.frame_time > 0 else 120.0
+    # the T-pose: each bone's correction from canonical to the source's own rest direction
+    zero = [0.0] * sum(len(c) for c in b.channels)
+    p0, r0 = bvh_fk(b, zero)
+    corr, rest_inv = {}, {}
+    for bone, (rj, fr, to) in mapping.items():
+        j = b.index(rj)
+        rest_inv[bone] = qconj(qmul(Q_BVH, r0[j]))
+        if CANON_DIR[bone] is None:
+            corr[bone] = (1.0, 0.0, 0.0, 0.0)
+        else:
+            d = to_canon(vsub(_pt(b, p0, r0, to), _pt(b, p0, r0, fr)))
+            corr[bone] = qarc(CANON_DIR[bone], d)
+    first = 1 if skip_first and len(b.frames) > 1 else 0  # the added T-pose is not part of the motion
+    total = (len(b.frames) - first) / src_fps
+    s0 = max(0.0, start_s or 0.0)
+    s1 = min(total, end_s if end_s is not None else total)
+    if s1 - s0 < 1.0 / fps:
+        raise BadInput(f"the clip's window ({s0:.2f}–{s1:.2f} s) is empty")
+    if not 0.5 <= rate <= 2.0:
+        raise BadInput("rate must be from 0.5 to 2")
+    n = int(math.floor((s1 - s0) * fps / rate + 1e-6))
+    lu, ll, lf = (b.index(x) for x in ("LeftUpLeg", "LeftLeg", "LeftFoot"))
+    leg = (vlen(b.offset[ll]) + vlen(b.offset[lf])) * unit_m
+    hips, rots = [], {k: [] for k in mapping}
+    heel = {"l": [], "r": []}
+    toe = {"l": [], "r": []}
+    cache = {}
+
+    def frame_at(t):
+        x = first + t * src_fps
+        k = min(int(x), len(b.frames) - 1)
+        u = x - k
+        k2 = min(k + 1, len(b.frames) - 1)
+        for kk in (k, k2):
+            if kk not in cache:
+                cache[kk] = bvh_fk(b, b.frames[kk])
+        return cache[k], cache[k2], u
+
+    for f in range(n):
+        (pa, ra), (pb, rb), u = frame_at(s0 + f * rate / fps)
+        for bone, (rj, _, _) in mapping.items():
+            j = b.index(rj)
+            qa, qb = qmul(Q_BVH, ra[j]), qmul(Q_BVH, rb[j])
+            q = qslerp(qa, qb, u)
+            rots[bone].append(qnorm(qmul(qmul(q, rest_inv[bone]), corr[bone])))
+        mid = lambda P, R: vscale(vadd(to_canon(_pt(b, P, R, "LeftUpLeg")), to_canon(_pt(b, P, R, "RightUpLeg"))), 0.5 * unit_m)  # noqa: E731
+        hips.append(vlerp(mid(pa, ra), mid(pb, rb), u))
+        for s, side in (("l", "Left"), ("r", "Right")):
+            hp = lambda P, R: vscale(to_canon(_pt(b, P, R, side + "Foot")), unit_m)  # noqa: E731
+            tp = lambda P, R: vscale(to_canon(_pt(b, P, R, side + "ToeBase")), unit_m)  # noqa: E731
+            heel[s].append(vlerp(hp(pa, ra), hp(pb, rb), u))
+            toe[s].append(vlerp(tp(pa, ra), tp(pb, rb), u))
+        if len(cache) > 8:
+            for kk in sorted(cache)[:-4]:
+                del cache[kk]
+    clip = {"format": FORMAT, "fps": fps, "frames": n, "leg_m": round(leg, 4), "hips": hips, "rot": rots,
+            "feet": {"heel_l": heel["l"], "toe_l": toe["l"], "heel_r": heel["r"], "toe_r": toe["r"]}}
+    if meta:
+        clip.update(meta)
+    ground(clip)
+    clip["contacts"] = contacts(clip)
+    return clip
+
+
+# ── Cleaning a clip ──────────────────────────────────────────────────────────────────────────────────────────────
+
+def ground(clip):
+    """Put the floor at z = 0: the lowest the ankles and toes go (their 2nd percentile, so a glitch frame doesn't)."""
+    zs = sorted(p[2] for k, ps in clip["feet"].items() for p in ps)
+    if not zs:
+        return clip
+    floor = zs[int(len(zs) * 0.02)]
+    heel_rest = sorted(p[2] for k in ("heel_l", "heel_r") for p in clip["feet"][k])
+    # the ankle sits above the floor by its own height; the toe base touches it
+    toe_floor = sorted(p[2] for k in ("toe_l", "toe_r") for p in clip["feet"][k])
+    floor = toe_floor[int(len(toe_floor) * 0.02)] if toe_floor else floor
+    clip["ankle_h"] = round(heel_rest[int(len(heel_rest) * 0.05)] - floor, 4) if heel_rest else 0.08
+    down = lambda p: (p[0], p[1], p[2] - floor)  # noqa: E731
+    clip["hips"] = [down(p) for p in clip["hips"]]
+    clip["feet"] = {k: [down(p) for p in ps] for k, ps in clip["feet"].items()}
+    return clip
+
+
+def _runs(flags):
+    out, start = [], None
+    for i, f in enumerate(list(flags) + [0]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            out.append((start, i))
+            start = None
+    return out
+
+
+def tidy(flags, min_on=3, min_off=2):
+    """Contacts without flicker: gaps shorter than `min_off` frames filled, contacts shorter than `min_on` dropped."""
+    f = list(flags)
+    for a, b in _runs([1 - x for x in f]):
+        if 0 < a and b < len(f) and b - a < min_off:
+            for i in range(a, b):
+                f[i] = 1
+    for a, b in _runs(f):
+        if b - a < min_on:
+            for i in range(a, b):
+                f[i] = 0
+    return f
+
+
+def contacts(clip, height=None, speed=0.35):
+    """When each heel (ankle) and toe is on the floor: low (within `height` of where it stands) and slow (under
+    `speed` m/s across the floor). Returned as strings of 0/1, one per frame."""
+    fps = clip["fps"]
+    ah = clip.get("ankle_h", 0.08)
+    out = {}
+    for k, ps in clip["feet"].items():
+        rest = ah if k.startswith("heel") else 0.0
+        h = height if height is not None else 0.045 * clip.get("leg_m", 0.85) / 0.85
+        flags = []
+        for i, p in enumerate(ps):
+            a, b = ps[max(0, i - 1)], ps[min(len(ps) - 1, i + 1)]
+            dt = (min(len(ps) - 1, i + 1) - max(0, i - 1)) / fps or 1
+            v = math.hypot(b[0] - a[0], b[1] - a[1]) / dt
+            flags.append(1 if p[2] - rest < h and v < speed else 0)
+        out[k] = "".join(str(x) for x in tidy(flags))
+    return out
+
+
+def heading(clip, a=0, b=None):
+    """The direction the hips travel from frame a to b, as an angle about z (0 = toward -y), degrees."""
+    hp = clip["hips"]
+    b = len(hp) - 1 if b is None else b
+    d = vsub(hp[b], hp[a])
+    return math.degrees(math.atan2(d[0], -d[1]))
+
+
+def turn(clip, deg, origin=True):
+    """Turn the whole clip about z by `deg` (and move its first hips over x = y = 0 if `origin`)."""
+    q = qaxis(UP, deg)
+    o = clip["hips"][0] if origin else (0, 0, 0)
+    mv = lambda p: vadd(qrot(q, (p[0] - o[0], p[1] - o[1], 0)), (0, 0, p[2]))  # noqa: E731
+    clip["hips"] = [mv(p) for p in clip["hips"]]
+    clip["feet"] = {k: [mv(p) for p in ps] for k, ps in clip["feet"].items()}
+    clip["rot"] = {k: [qmul(q, r) for r in rs] for k, rs in clip["rot"].items()}
+    return clip
+
+
+def gaze_off(clip, a, b):
+    """How far, on average (degrees), the face looks away from where the hips travel between frames a and b: a model
+    on a runway looks ahead, a walker looking around doesn't."""
+    rot = clip["rot"].get("head")
+    if not rot:
+        return 0.0
+    hd = heading(clip, a, b - 1)
+    travel = qrot(qaxis(UP, hd), FWD)
+    tot = 0.0
+    for i in range(a, b):
+        face = qrot(tuple(rot[i]), FWD)
+        tot += math.degrees(math.acos(max(-1.0, min(1.0, vdot(vnorm(face), travel)))))
+    return tot / max(1, b - a)
+
+
+def walk_window(clip, seconds, min_speed=0.5, max_bend=25.0, gaze=0.01):
+    """The stretch of `seconds` (or the longest under it) where the hips travel straightest (a walk across a capture
+    floor turns at its ends) and, by `gaze` per degree, the face looks where it goes. Returns (first frame, end frame)."""
+    fps, hp = clip["fps"], clip["hips"]
+    n = len(hp)
+    want = max(2, int(round(seconds * fps)))
+    best = None
+    for length in range(min(want, n), max(fps, 2) - 1, -max(1, fps // 4)):
+        for a in range(0, n - length + 1, max(1, fps // 8)):
+            b = a + length - 1
+            dist = math.hypot(hp[b][0] - hp[a][0], hp[b][1] - hp[a][1])
+            path = sum(math.hypot(hp[i + 1][0] - hp[i][0], hp[i + 1][1] - hp[i][1]) for i in range(a, b))
+            sp = dist / (length / fps)
+            if sp < min_speed or path <= 0:
+                continue
+            # how far the heading wanders inside the window
+            h0 = heading(clip, a, b)
+            q = length // 4
+            bend = max(abs(((heading(clip, a + k * q, min(b, a + (k + 1) * q)) - h0) + 180) % 360 - 180) for k in range(4)) if q >= 2 else 0
+            if bend > max_bend:
+                continue
+            score = dist / path - (gaze * gaze_off(clip, a, b + 1) if gaze else 0.0)
+            if best is None or score > best[0] + 1e-3:
+                best = (score, a, b + 1)
+        if best:
+            return best[1], best[2]
+    return 0, n
+
+
+def cut(clip, a, b):
+    out = dict(clip)
+    out["frames"] = b - a
+    out["hips"] = clip["hips"][a:b]
+    out["rot"] = {k: v[a:b] for k, v in clip["rot"].items()}
+    out["feet"] = {k: v[a:b] for k, v in clip["feet"].items()}
+    out["contacts"] = {k: v[a:b] for k, v in clip.get("contacts", {}).items()}
+    return out
+
+
+def facing_walk(clip, seconds):
+    """The straightest walking stretch of a clip, turned to walk toward -y from x = y = 0 (toward render_walk's camera)."""
+    a, b = walk_window(clip, seconds)
+    c = cut(clip, a, b)
+    return turn(c, -heading(c)), (a, b)
+
+
+# ── The clip as JSON (compact) ───────────────────────────────────────────────────────────────────────────────────
+
+def pack(clip, digits=4):
+    r = lambda xs: [round(x, digits) for x in xs]  # noqa: E731
+    out = {k: v for k, v in clip.items() if k not in ("hips", "rot", "feet")}
+    out["hips"] = [r(p) for p in clip["hips"]]
+    out["rot"] = {k: [r(q) for q in v] for k, v in clip["rot"].items()}
+    out["feet"] = {k: [r(p) for p in v] for k, v in clip["feet"].items()}
+    return out
+
+
+def check_clip(c, where="motion"):
+    """A clip as JSON (from the library or a learned job) checked strictly; raises BadInput naming the field."""
+    if not isinstance(c, dict):
+        raise BadInput(f"{where} must be an object")
+    if c.get("format") != FORMAT:
+        raise BadInput(f"{where}.format must be {FORMAT!r}")
+    fps = c.get("fps")
+    if isinstance(fps, bool) or not isinstance(fps, int) or not 12 <= fps <= 60:
+        raise BadInput(f"{where}.fps must be a whole number from 12 to 60")
+    n = c.get("frames")
+    if isinstance(n, bool) or not isinstance(n, int) or not 2 <= n <= 60 * 120:
+        raise BadInput(f"{where}.frames must be a whole number from 2 to 7200")
+    leg = c.get("leg_m")
+    if isinstance(leg, bool) or not isinstance(leg, (int, float)) or not 0.4 <= leg <= 1.4:
+        raise BadInput(f"{where}.leg_m must be a leg length in metres from 0.4 to 1.4")
+    hp = c.get("hips")
+    if not isinstance(hp, list) or len(hp) != n or not all(isinstance(p, list) and len(p) == 3 and all(_finite(x) for x in p) for p in hp):
+        raise BadInput(f"{where}.hips must be {n} points [x, y, z] in metres")
+    rot = c.get("rot")
+    if not isinstance(rot, dict) or not rot:
+        raise BadInput(f"{where}.rot must name bones")
+    for k, qs in rot.items():
+        if k not in CANON:
+            raise BadInput(f"{where}.rot.{k} is not a bone: one of {', '.join(CANON)}")
+        if not isinstance(qs, list) or len(qs) != n:
+            raise BadInput(f"{where}.rot.{k} must have {n} quaternions")
+        for i, q in enumerate(qs):
+            if not isinstance(q, list) or len(q) != 4 or not all(_finite(x) for x in q) or abs(sum(x * x for x in q) - 1) > 0.02:
+                raise BadInput(f"{where}.rot.{k}[{i}] must be a unit quaternion [w, x, y, z]")
+    for k, v in (c.get("contacts") or {}).items():
+        if k not in ("heel_l", "toe_l", "heel_r", "toe_r"):
+            raise BadInput(f"{where}.contacts.{k} is not heel_l, toe_l, heel_r or toe_r")
+        if not isinstance(v, str) or len(v) != n or set(v) - {"0", "1"}:
+            raise BadInput(f"{where}.contacts.{k} must be {n} characters of 0 and 1")
+    return c
+
+
+def _finite(x):
+    return not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x)
+
+
+# ── Onto a target skeleton ───────────────────────────────────────────────────────────────────────────────────────
+# A target is its rest pose: {bone: {"parent": name|None, "head": [x,y,z], "tail": [x,y,z], "matrix": 3x3 rows}} in
+# world space (the armature at the origin, unscaled), as Blender gives bone.head_local / tail_local / matrix_local.
+
+# The Performer's limits (Thread app/src/sets/performer/anatomy.ts, JOINT_LIMITS and LIMB_LIMITS), degrees in the
+# character's own axes at rest (x to its left, y up, z forward), Euler YXZ.
+JOINT_LIMITS = {
+    "spine_01": {"x": (-8, 26), "y": (-12, 12), "z": (-11, 11)},
+    "spine_02": {"x": (-8, 27), "y": (-15, 15), "z": (-12, 12)},
+    "spine_03": {"x": (-9, 27), "y": (-18, 18), "z": (-12, 12)},
+    "neck_01": {"x": (-25, 30), "y": (-40, 40), "z": (-20, 20)},
+    "head": {"x": (-25, 30), "y": (-40, 40), "z": (-20, 20)},
+}
+KNEE_MAX, ELBOW_MAX = 140.0, 150.0
+# character axes (three: x left, y up, z forward) ↔ canonical (x left, z up, -y forward)
+Q_CHAR = qaxis((1, 0, 0), -90)   # canonical vector → character vector
+
+
+def soft_clamp(v, lo, hi, soft=0.1):
+    """Thread's softClamp: unchanged until the last 10 % of the range, then eased into the stop (never past it)."""
+    m = (hi - lo) * soft
+    if not m > 0:
+        return min(hi, max(lo, v))
+    if v > hi - m:
+        return hi - m + m * math.tanh((v - (hi - m)) / m)
+    if v < lo + m:
+        return lo + m - m * math.tanh((lo + m - v) / m)
+    return v
+
+
+def limit_joint(bone, q_rel_canon):
+    """A bone's rotation relative to its parent (in canonical axes, from rest) held to the Performer's range."""
+    lim = JOINT_LIMITS.get(bone)
+    if not lim:
+        return q_rel_canon, False
+    qc = qmul(qmul(Q_CHAR, q_rel_canon), qconj(Q_CHAR))
+    x, y, z = qeuler_yxz(qc)
+    x2, y2, z2 = soft_clamp(x, *lim["x"]), soft_clamp(y, *lim["y"]), soft_clamp(z, *lim["z"])
+    if abs(x2 - x) + abs(y2 - y) + abs(z2 - z) < 1e-6:
+        return q_rel_canon, False
+    q2 = qfrom_euler_yxz(x2, y2, z2)
+    return qmul(qmul(qconj(Q_CHAR), q2), Q_CHAR), True
+
+
+class Target:
+    def __init__(self, rest):
+        self.rest = rest
+        self.order = []
+        seen = set()
+
+        def visit(n):
+            if n in seen:
+                return
+            p = rest[n]["parent"]
+            if p:
+                visit(p)
+            seen.add(n)
+            self.order.append(n)
+        for n in rest:
+            visit(n)
+        self.R = {n: qfrommat(b["matrix"]) for n, b in rest.items()}
+        self.head = {n: tuple(b["head"]) for n, b in rest.items()}
+        self.tail = {n: tuple(b["tail"]) for n, b in rest.items()}
+        self.corr = {}
+        for n in CANON:
+            if n not in rest:
+                continue
+            d = CANON_DIR[n]
+            self.corr[n] = (1.0, 0.0, 0.0, 0.0) if d is None else qarc(vsub(self.tail[n], self.head[n]), d)
+        self.L = lambda n: vlen(vsub(self.tail[n], self.head[n]))
+        self.leg = vlen(vsub(self.head["calf_l"], self.head["thigh_l"])) + vlen(vsub(self.head["foot_l"], self.head["calf_l"]))
+        self.hipmid = vscale(vadd(self.head["thigh_l"], self.head["thigh_r"]), 0.5)
+        self.ankle_h = (self.head["foot_l"][2] + self.head["foot_r"][2]) / 2
+        self.ball_h = (self.head["ball_l"][2] + self.head["ball_r"][2]) / 2  # the toe joint over the floor, standing
+
+    def fk(self, W, pelvis_head):
+        """World heads of every bone from world rotations W (every bone) and the pelvis's head."""
+        H = {}
+        for n in self.order:
+            p = self.rest[n]["parent"]
+            if p is None:
+                H[n] = self.head[n]
+            elif n == "pelvis":
+                H[n] = pelvis_head
+            else:
+                off = qrot(qconj(self.R[p]), vsub(self.head[n], self.head[p]))
+                H[n] = vadd(H[p], qrot(W[p], off))
+        return H
+
+    def tip(self, W, H, n):
+        return vadd(H[n], qrot(W[n], qrot(qconj(self.R[n]), vsub(self.tail[n], self.head[n]))))
+
+
+def _fill(t, W):
+    """World rotations for the bones a clip doesn't move: they keep their rest pose under their parents."""
+    for n in t.order:
+        if n in W:
+            continue
+        p = t.rest[n]["parent"]
+        W[n] = t.R[n] if p is None else qmul(W[p], qmul(qconj(t.R[p]), t.R[n]))
+    return W
+
+
+def finger_curl(t, W, deg=12.0):
+    """A relaxed hand: each finger joint bends a little toward the palm (the capture has no fingers)."""
+    for n in t.order:
+        if re.match(r"(index|middle|ring|pinky)_0[123]_[lr]$", n):
+            p = t.rest[n]["parent"]
+            # curl about the axis across the hand: the bone's own x at rest (MakeHuman fingers' x runs across the palm)
+            axis_rest = qrot(t.R[n], (1, 0, 0))
+            rel = qmul(qconj(t.R[p]), t.R[n])
+            delta_world_rest = qaxis(axis_rest, deg)
+            W[n] = qmul(W[p], qmul(rel, qmul(qconj(t.R[n]), qmul(delta_world_rest, t.R[n]))))
+    return W
+
+
+def two_bone(hip, knee, ankle, target, a, b, pole, max_bend=KNEE_MAX):
+    """A new knee for the ankle to reach `target`: the knee stays on the side of `pole` (its own plane), the bend inside
+    0..max_bend (never backwards). Returns (knee, ankle) as reached."""
+    d = vsub(target, hip)
+    dist = vlen(d)
+    dn = vnorm(d) if dist > 1e-9 else (0, 0, -1)
+    far = (a + b) * 0.9995
+    near = math.sqrt(max(1e-12, a * a + b * b - 2 * a * b * math.cos(math.radians(180 - max_bend))))
+    dist = min(far, max(near, dist))
+    cos_a = max(-1.0, min(1.0, (a * a + dist * dist - b * b) / (2 * a * dist)))
+    side = vsub(pole, vscale(dn, vdot(pole, dn)))
+    if vlen(side) < 1e-9:
+        side = vsub((0, -1, 0), vscale(dn, dn[1] * -1))
+    side = vnorm(side)
+    k = vadd(hip, vadd(vscale(dn, cos_a * a), vscale(side, math.sqrt(max(0.0, 1 - cos_a * cos_a)) * a)))
+    return k, vadd(hip, vscale(dn, dist))
+
+
+def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0):
+    """The clip on a target skeleton: per frame {"rot": {bone: world quaternion}, "pelvis": head}, plus notes on what
+    was changed (frames with a joint held to its limit, centimetres of foot sliding removed)."""
+    t = Target(rest)
+    n = clip["frames"]
+    s = t.leg / clip["leg_m"]
+    rot = clip["rot"]
+    con = clip.get("contacts") or {}
+    notes = {"scale": round(s, 4), "held": 0, "slide_cm": 0.0, "lifted": 0, "arms_out_deg": 0.0}
+    frames = []
+    for f in range(n):
+        W = {}
+        for b in CANON:
+            if b in rot and b in t.R:
+                W[b] = qnorm(qmul(qmul(tuple(rot[b][f]), t.corr[b]), t.R[b]))
+        _fill(t, W)
+        if limits:
+            for b in CANON:
+                p = CANON_PARENT[b]
+                if b in JOINT_LIMITS and p in W and b in W:
+                    rel = qmul(qconj(qmul(W[p], qconj(t.R[p]))), qmul(W[b], qconj(t.R[b])))
+                    rel2, held = limit_joint(b, rel)
+                    if held:
+                        W[b] = qmul(qmul(qmul(W[p], qconj(t.R[p])), rel2), t.R[b])
+                        notes["held"] += 1
+                        # children keep their own world rotation from the clip
+        # the pelvis: the target's hip midpoint follows the source's, scaled by leg length
+        hp = vscale(tuple(clip["hips"][f]), s)
+        off = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), vsub(t.head["pelvis"], t.hipmid))
+        # the clip's floor is where its toe joints rest (z = 0); the target's toe joints rest at ball_h
+        ph = vadd(vadd(hp, off), (0, 0, lift + t.ball_h))
+        frames.append({"rot": W, "pelvis": ph})
+    if arms:
+        clear_arms(t, frames, notes)
+    if feet:
+        clean_feet(t, clip, frames, s, notes)
+    for fr in frames:
+        if fingers:
+            finger_curl(t, fr["rot"])
+        if limits:
+            hold_bends(t, fr, notes)
+    return t, frames, notes
+
+
+def clear_arms(t, frames, notes, flesh=0.075, margin=0.025, front=0.4, smooth=3):
+    """Hands and forearms out of the hips: a source with broad shoulders and narrow hips (the CMU actors) swings its
+    arms close to its own body, which on a body with wider hips goes through them, and a hand swinging across the body
+    lands in front of the crotch. Where the wrist or the middle of the forearm is beside or in front of the hips (up to
+    `front` metres ahead) and closer to the middle than the hips' side, the upper arm turns out about the body's forward
+    axis just enough (smoothed over a few frames, so it never jerks)."""
+    hip_r = abs(t.head["thigh_l"][0] - t.head["thigh_r"][0]) / 2 + flesh
+    top = t.head["pelvis"][2] + 0.25          # up to the navel: a hand swinging across stays off the belly too
+    bottom = t.head["thigh_l"][2] - 0.3
+    for side, sign in (("l", 1), ("r", -1)):
+        ua, la = f"upperarm_{side}", f"lowerarm_{side}"
+        need = []
+        for fr in frames:
+            W = fr["rot"]
+            H = t.fk(W, fr["pelvis"])
+            pel = qmul(W["pelvis"], qconj(t.R["pelvis"]))
+            inv = qconj(pel)
+            mid = vscale(vadd(H["thigh_l"], H["thigh_r"]), 0.5)
+            arm = vlen(vsub(t.tip(W, H, la), H[ua]))
+            worst = 0.0
+            for p in (t.tip(W, H, la), vlerp(H[la], t.tip(W, H, la), 0.5)):
+                lp = qrot(inv, vsub(p, mid))          # in the pelvis's rest frame: x left, -y forward, z up
+                z = p[2] - (mid[2] - t.hipmid[2])
+                if bottom < z < top and -lp[1] < front and lp[0] * sign > -0.02:
+                    worst = max(worst, hip_r + margin - lp[0] * sign)
+            need.append(math.degrees(math.atan2(worst, max(arm, 0.3))) if worst > 0 else 0.0)
+        need = [max(need[max(0, i - smooth):i + smooth + 1]) for i in range(len(need))]
+        need = [sum(need[max(0, i - smooth):i + smooth + 1]) / len(need[max(0, i - smooth):i + smooth + 1]) for i in range(len(need))]
+        for fr, deg in zip(frames, need):
+            if deg <= 0.05:
+                continue
+            W = fr["rot"]
+            fwd = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0))
+            # out (away from the body): the left arm turns about +forward (down → +x), the right about -forward
+            q = qaxis(vscale(fwd, sign), deg)
+            for b in (ua, la, f"hand_{side}"):
+                W[b] = qnorm(qmul(q, W[b]))
+            for n in t.order:  # fingers follow the hand
+                if n.endswith("_" + side) and re.match(r"(index|middle|ring|pinky|thumb)_0", n):
+                    W[n] = qnorm(qmul(q, W[n]))
+            notes["arms_out_deg"] = max(notes["arms_out_deg"], round(deg, 1))
+
+
+def hold_bends(t, fr, notes):
+    """Knees and elbows never bend backwards (and stop at their range): straighten a joint bent the wrong way."""
+    W, H = fr["rot"], t.fk(fr["rot"], fr["pelvis"])
+    for upper, lower, top in (("thigh_l", "calf_l", KNEE_MAX), ("thigh_r", "calf_r", KNEE_MAX),
+                              ("upperarm_l", "lowerarm_l", ELBOW_MAX), ("upperarm_r", "lowerarm_r", ELBOW_MAX)):
+        u = vnorm(vsub(H[lower], H[upper]))
+        lo_tip = t.tip(W, H, lower)
+        v = vnorm(vsub(lo_tip, H[lower]))
+        # the forward of the body at the pelvis (knees bend forward, elbows back): character -y turned by the pelvis
+        fwd = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0))
+        bend = math.degrees(math.acos(max(-1.0, min(1.0, vdot(u, v)))))
+        # which way it bends: the lower bone's sideways part against the body's forward
+        side = vsub(v, vscale(u, vdot(u, v)))
+        # a knee bends with the shin going back (its sideways part against the forward); a hyperextended knee's shin
+        # goes forward of the thigh's line. Elbows are only held to their range (the forearm can swing either way about
+        # the upper arm's twist, so its side says nothing alone).
+        wrong = upper.startswith("thigh") and bend > 5 and vdot(vnorm(side), fwd) > 0.5
+        if wrong or bend > top:
+            keep = 0.0 if wrong else top
+            ax = vnorm(vcross(u, v))
+            if vlen(ax) < 1e-9:
+                continue
+            want = qrot(qaxis(ax, keep), u)
+            q = qarc(v, want)
+            W[lower] = qnorm(qmul(q, W[lower]))
+            notes["held"] += 1
+
+
+def clean_feet(t, clip, frames, s, notes, blend=4):
+    """No sliding, no sinking: while a heel (or only the toe) is down its point stays where it landed; the leg reaches
+    the moved ankle by a two-bone solve in the knee's own plane; the foot keeps its world rotation."""
+    n = len(frames)
+    con = clip.get("contacts") or {}
+    for side in "lr":
+        thigh, calf, foot, ball = (f"{x}_{side}" for x in ("thigh", "calf", "foot", "ball"))
+        a, b = t.L(thigh), vlen(vsub(t.head[foot], t.head[calf]))
+        heel = [int(c) for c in con.get(f"heel_{side}", "0" * n)]
+        toe = [int(c) for c in con.get(f"toe_{side}", "0" * n)]
+        # where each frame's ankle and toe are, as retargeted
+        H = [t.fk(fr["rot"], fr["pelvis"]) for fr in frames]
+        ank = [h[foot] for h in H]
+        tp = [h[ball] for h in H]
+        corr = [(0.0, 0.0, 0.0)] * n
+        weight = [0.0] * n
+        down = [1 if (heel[i] or toe[i]) else 0 for i in range(n)]
+        for r0, r1 in _runs(down):
+            # the anchor: where the heel was when it landed; once only the toe is down, where the toe was (as already
+            # corrected) when the heel lifted, so the hand-over from heel to toe doesn't jump
+            anchor_heel = anchor_toe = last_toe = None
+            for i in range(r0, r1):
+                if heel[i]:
+                    anchor_heel = anchor_heel or ank[i]
+                    c = vsub(anchor_heel, ank[i])
+                    last_toe = vadd(tp[i], (c[0], c[1], 0.0))
+                else:
+                    anchor_toe = anchor_toe or last_toe or tp[i]
+                    c = vsub(anchor_toe, tp[i])
+                corr[i] = (c[0], c[1], 0.0)
+                weight[i] = 1.0
+                notes["slide_cm"] = max(notes["slide_cm"], round(100 * math.hypot(c[0], c[1]), 1))
+            # ease in and out of the contact
+            for k in range(1, blend + 1):
+                w = 1 - k / (blend + 1)
+                for i, j in ((r0 - k, r0), (r1 - 1 + k, r1 - 1)):
+                    if 0 <= i < n and not down[i] and weight[i] < w:
+                        corr[i], weight[i] = corr[j], w
+        for i, fr in enumerate(frames):
+            W = fr["rot"]
+            h = H[i]
+            c = vscale(corr[i], weight[i])
+            target = vadd(ank[i], c)
+            # never under the floor: a toe joint is never under where it rests standing, nor an ankle that is down
+            toe_z = tp[i][2] + c[2]
+            sink = max(t.ankle_h - target[2] if heel[i] else 0.0, t.ball_h - toe_z, 0.0)
+            if sink > 0:
+                target = (target[0], target[1], target[2] + sink)
+            if vlen(c) < 1e-5 and sink <= 1e-5:
+                continue
+            hip, knee = h[thigh], h[calf]
+            pole = vsub(knee, vadd(hip, vscale(vnorm(vsub(ank[i], hip)), vdot(vsub(knee, hip), vnorm(vsub(ank[i], hip))))))
+            fwd = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0))
+            pole = vadd(pole, vscale(fwd, 0.02))
+            k2, a2 = two_bone(hip, knee, ank[i], target, a, b, pole)
+            q1 = qarc(vsub(knee, hip), vsub(k2, hip))
+            W[thigh] = qnorm(qmul(q1, W[thigh]))
+            old_calf = qrot(q1, vsub(ank[i], knee))
+            q2 = qarc(old_calf, vsub(a2, k2))
+            W[calf] = qnorm(qmul(q2, qmul(q1, W[calf])))
+            # the foot and toes keep their world rotation (W[foot], W[ball] untouched)
+            if sink > 0:
+                notes["lifted"] += 1
+
+
+def local_pose(t, W, pelvis_head):
+    """Blender pose-bone values: {bone: (quaternion, location)}; location only for the pelvis."""
+    out = {}
+    for n in t.order:
+        p = t.rest[n]["parent"]
+        if p is None:
+            out[n] = ((1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+            continue
+        rel = qmul(qconj(t.R[p]), t.R[n])
+        basis = qnorm(qmul(qconj(rel), qmul(qconj(W[p]), W[n])))
+        loc = (0.0, 0.0, 0.0)
+        if n == "pelvis":
+            chain = qmul(W[p], rel)  # its world rotation with no basis rotation
+            loc = qrot(qconj(chain), vsub(pelvis_head, t.head[n]))
+        out[n] = (basis, loc)
+    return out
+
+
+def foot_slide(t, frames, clip):
+    """Measured: how far (cm) each contact point travels across the floor while the clip says it is down, at most."""
+    con = clip.get("contacts") or {}
+    worst = 0.0
+    for side in "lr":
+        for kind, bone in (("heel", f"foot_{side}"), ("toe", f"ball_{side}")):
+            flags = [int(c) for c in con.get(f"{kind}_{side}", "")]
+            for r0, r1 in _runs(flags):
+                pts = [t.fk(frames[i]["rot"], frames[i]["pelvis"])[bone] for i in range(r0, r1)]
+                worst = max(worst, max(math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) for p in pts) * 100)
+    return round(worst, 2)
+
+
+# ── The CMU library index ────────────────────────────────────────────────────────────────────────────────────────
+
+CMU_CREDIT = ("The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding "
+              "from NSF EIA-0196217. BVH conversion by B. Hahne (cgspeed.com).")
+# Words a search should also match: the library says "Sexy Lady Walk", the owner says "catwalk". Curated by looking at
+# the clips (docs/motion.md); 137_04 "Cat Walk" is someone walking like a cat, so it is not a catwalk.
+TAGS = {
+    "catwalk": ["137_38", "91_30", "142_18", "137_24", "142_10"],
+    "runway": ["137_38", "91_30", "142_18", "137_24", "142_10"],
+    "model": ["137_38", "91_30", "142_18", "137_24"],
+    "strut": ["137_38", "91_30", "142_18", "142_04", "08_07"],
+    "female": ["137_24", "137_38", "106_01", "111_01"],
+    "graceful": ["137_24"],
+    "confident": ["82_09", "142_04"],
+    "normal": ["137_29", "35_01", "08_01"],
+}
+SYNONYMS = {"catwalk": ("catwalk", "cat-walk", "runway", "fashion", "model", "modelwalk"), "strut": ("strut", "swagger", "sexy", "stride"),
+            "walk": ("walk", "walking", "walks", "stroll"), "run": ("run", "running", "jog", "jogging")}
+_IDX_LINE = re.compile(r"^(\d{1,3})_(\d{2})\s+(.*\S)\s*$")
+_SUBJ_LINE = re.compile(r"^Subject #(\d+)\s*\((.*)\)\s*$")
+
+
+def parse_cmu_index(text):
+    """The index Bruce Hahne compiled (cmu-mocap-index-text.txt) as entries {id, subject, trial, description, about}."""
+    out, about = [], ""
+    for line in text.splitlines():
+        m = _SUBJ_LINE.match(line.strip())
+        if m:
+            about = m.group(2).strip()
+            continue
+        m = _IDX_LINE.match(line.strip())
+        if m:
+            s, tr, d = int(m.group(1)), int(m.group(2)), m.group(3).strip()
+            out.append({"id": f"cmu-{s:02d}_{tr:02d}", "subject": s, "trial": tr, "description": d, "about": about})
+    return out
+
+
+def words(s):
+    return [w for w in re.split(r"[^a-z0-9]+", s.lower()) if w]
+
+
+def search(entries, q, limit=20):
+    """Library entries for a few words, best first: a word in the description counts most, in the subject's line less;
+    the curated tags (catwalk, runway, strut…) lift the clips they name."""
+    qw = words(q)
+    if not qw:
+        return []
+    expand = []
+    for w in qw:
+        group = next((k for k, syn in SYNONYMS.items() if w in syn or w == k), None)
+        expand.append((w, SYNONYMS.get(group, (w,)) if group else (w,), group))
+    scored = []
+    for e in entries:
+        dw, aw = set(words(e["description"])), set(words(e.get("about", "")))
+        key = e["id"].replace("cmu-", "")
+        score = 0.0
+        for w, syn, group in expand:
+            if any(x in dw for x in syn):
+                score += 3
+            elif any(x in aw for x in syn):
+                score += 1
+            tag = group if group in TAGS else (w if w in TAGS else None)
+            if tag and key in TAGS[tag]:
+                score += 4 + (len(TAGS[tag]) - TAGS[tag].index(key)) * 0.2
+        if "unknown" in dw or e["description"].endswith(".amc") or "bad" in dw:
+            score -= 2
+        if score > 0:
+            scored.append((score, -e["subject"], e))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [dict(e, score=round(sc, 2)) for sc, _, e in scored[:limit]]
+
+
+def cmu_path(entry_id):
+    """Where a CMU trial lives in the una-dinosauria/cmu-mocap mirror of the BVH release: data/137/137_38.bvh."""
+    m = re.fullmatch(r"cmu-(\d{1,3})_(\d{2})", entry_id or "")
+    if not m:
+        raise BadInput(f"not a CMU clip id: {entry_id!r} (e.g. cmu-137_38)")
+    s = int(m.group(1))
+    return f"data/{s:03d}/{s:02d}_{m.group(2)}.bvh"
+
+
+__all__ = [n for n in dir() if not n.startswith("_")]
+_ = os
