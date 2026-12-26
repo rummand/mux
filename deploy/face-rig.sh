@@ -60,6 +60,21 @@ if [ "${1:-}" = "--render" ]; then
   cat "$WORK/notes.txt"
   exit 0
 fi
+if [ "${1:-}" = "--walk" ]; then
+  # a catwalk on the Performer's body through a grey stand-in for the pavilion (server/rig/render_walk.py); the clip
+  # comes back as base64 in the log for job_log
+  JOB_IN="${2:-$ROOT/server/rig/walk_elin.json}"
+  WORK="$HOME/.mux/rig/walk-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$WORK/frames"
+  node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1]));j.out=process.argv[2];require("fs").writeFileSync(process.argv[3],JSON.stringify(j))' "$JOB_IN" "$WORK/frames" "$WORK/job.json"
+  t0=$(date +%s)
+  "$BLENDER" -b --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | head -60
+  n=$(ls "$WORK/frames" | wc -l | tr -d ' '); echo "  $n frames in $(( $(date +%s) - t0 )) s"
+  [ "$n" -gt 0 ] || { echo "✗ no frames"; exit 1; }
+  ffmpeg -v error -y -framerate 24 -i "$WORK/frames/f_%04d.png" -c:v libx264 -crf 20 -pix_fmt yuv420p "$WORK/walk.mp4"
+  echo "  $(du -k "$WORK/walk.mp4" | cut -f1) kB → $WORK/walk.mp4"
+  echo "B64-BEGIN"; base64 < "$WORK/walk.mp4" | fold -w 160; echo "B64-END"
+  exit 0
+fi
 if [ "${1:-}" = "--export-body" ]; then
   # the whole human with MPFB's game_engine skeleton for Thread's Performer (joint limits are Thread's), plus its bone
   # list and rest positions; gzip+base64 in the log for job_log

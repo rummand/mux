@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **`face-rig.sh --walk`** (owner: "Make her do a real catwalk in the house using the movements in the setup"): `server/rig/render_walk.py` walks the Performer's MakeHuman body (game_engine skeleton, shaped by macros; `walk_elin.json` for Elin) toward a camera dollying back through a grey stand-in for the pavilion room: feet planted on one line by a two-bone solve (knees forward), hip sway and drop, counter-turned shoulders, arm swing; Eevee clay, 1344x768, 5 s. The clip comes back as base64. **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · `export_head.py` / `export_body.py`: the macro bake is copied into `mesh.vertices` before bmesh (bmesh read the unbaked vertices and `to_mesh` undid the bake, so the skin exported as the raw base mesh with the eyelids over the fitted eyes). **On the Mac:** nothing; re-export with `face-rig.sh --export` and `--export-body`.
 
 - 2026-12-26 · (this commit) · **DR34ML4Y ready**: `adult-loras.sh` saved the owner's Civitai key (Civitai 200), moved `~/.mux/loras` to `/Volumes/PortableSSD/mux-cold/loras` (linked back), fetched `ltx-dr34ml4y` (ltx2) and `wan-dr34ml4y-high/-low` (wan22); with `wan-general-nsfw-high/-low` all five are `ready`, adult. No tenant has `+adult-loras`. **On the Mac:** nothing.
