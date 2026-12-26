@@ -60,6 +60,16 @@ if [ "${1:-}" = "--render" ]; then
   cat "$WORK/notes.txt"
   exit 0
 fi
+if [ "${1:-}" = "--export-body" ]; then
+  # the whole human with MPFB's game_engine skeleton for Thread's Performer (joint limits are Thread's), plus its bone
+  # list and rest positions; gzip+base64 in the log for job_log
+  OUT="$HOME/.mux/rig/performer-body.glb"; mkdir -p "$(dirname "$OUT")"
+  "$BLENDER" -b --python "$ROOT/server/rig/export_body.py" -- "$OUT" "${2:-game_engine}" 2>&1 | grep -E '^MUX|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | head -200
+  [ -s "$OUT" ] || { echo "✗ no glb"; exit 1; }
+  echo "  sha256 $(shasum -a 256 "$OUT" | cut -d' ' -f1)"
+  echo "B64GZ-BEGIN"; gzip -9 -c "$OUT" | base64 | fold -w 160; echo "B64GZ-END"
+  exit 0
+fi
 if [ "${1:-}" = "--export" ]; then
   # the Performer's head for Thread (same mesh and ARKit keys as --render), gzip+base64 in the log; read it whole
   # with the ops tool job_log (64 kB at a time)
