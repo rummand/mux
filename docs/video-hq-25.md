@@ -54,6 +54,12 @@ and bared teeth, tongue out, back to neutral, head still. The face is like the p
 earrings, top and light hold; the face drifts. Next: a Character reference sheet and higher `strength` on the look, and
 the Performer's own render (Thread, phase 1) in place of a generated clay clip.
 
+**With a real Blender rig (same day):** `deploy/face-rig.sh --render` (MPFB's MakeHuman head with the CC0 faceunits01
+ARKit units, keyed snarl → tongue out → neutral, Eevee on the Mac in ~2 min) as the layout clip, the same portrait and
+prompt: **5 s at 768×1344 in 833 s, 42.4 GB peak, and the face holds**: she stays the woman in the portrait, with the
+snarl, the tongue out and the return to neutral where the rig has them. The generated clay clip's face drift came from
+the clip, not the model. The tongue comes out longer than the rig's.
+
 ## 4K and "how big" (checked upstream 2026-12-25)
 
 - Native 1080p works on 2.5: upstream measured `--distilled` I2V **1088×1920×121 (5 s) at 53 GB peak, 15–19 min** on a

@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-26 · (this commit) · **A real Blender face rig drives the character and the face holds** (`face-rig.sh --render` as the layout clip on `video-hq-25`, 833 s, 42.4 GB; `docs/video-hq-25.md`). **On the Mac:** nothing.
+
 - 2026-12-26 · (this commit) · **`face-rig.sh --export`**: the Performer's head for Thread as a GLB (the same MPFB head and 52 ARKit face units `--render` uses; cut at the chest, helper geometry removed, macro keys baked), gzip+base64 in the log for `job_log`. **On the Mac:** nothing.
 
 - 2026-12-26 · (this commit) · Face rig render: the eyes (MPFB names them `high-poly`) get the dark material, and tongueOut goes to 3 (at 1 it stays in the mouth). **On the Mac:** nothing.
