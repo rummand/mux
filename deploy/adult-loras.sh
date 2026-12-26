@@ -54,6 +54,6 @@ fi
 echo "→ the adult LoRAs"
 say_loras
 echo "→ models they need"
-api GET /models | js 'for (const m of j.data.filter(m=>/^(ltx-2\.3|wan2\.2|video-hq$)/i.test(m.id)||/ltx-2\.3|wan 2\.2/i.test(m.name||""))) console.log("  "+m.id+": "+(m.status||m.state||"")+(m.enabled===false?" (disabled)":""))' || true
+api GET /models | js 'for (const m of (j.data||j).filter(m=>/^(ltx-2\.3|wan2\.2|video-hq$)/i.test(m.id)||/ltx-2\.3|wan 2\.2/i.test(m.name||""))) console.log("  "+m.id+": "+(m.status||m.state||"")+(m.enabled===false?" (disabled)":""))' || true
 echo "→ who may use them: tenants with +adult-loras (unchanged here)"
-api GET /tenants | js 'const t=j.data.filter(t=>(t.routes||[]).includes("+adult-loras")||t.adult_loras);console.log(t.length?t.map(t=>"  "+t.id).join("\n"):"  none")' || echo "  (could not list tenants)"
+api GET /tenants | js 'const t=(j.data||j).filter(t=>(t.routes||[]).includes("+adult-loras")||t.adult_loras);console.log(t.length?t.map(t=>"  "+t.id).join("\n"):"  none")' || echo "  (could not list tenants)"
