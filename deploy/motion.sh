@@ -8,7 +8,7 @@
 #                                        (about 1 GB, shallow); prints the licence lines and the index's size
 #   ./deploy/motion.sh --fetch-styles     professional walks to the drive and the library: Bandai Namco Research's
 #                                        (CC BY-NC 4.0) and 100STYLE's (CC BY 4.0), the files motion_lib.STYLED names
-#   ./deploy/motion.sh --walks ID[@rate]…  each walk 5 s full-body on the Performer (ACT_BODY_SHAPE shapes her), every
+#   ./deploy/motion.sh --walks ID[@rate][:k=v,…]…  each walk 5 s full-body on the Performer (ACT_BODY_SHAPE shapes her), every
 #                                        mp4 back as W<n>-BEGIN/END and one comparison sheet (a row a walk)
 #   ./deploy/motion.sh --search WORDS    the library's best matches for a few words (e.g. catwalk)
 #   ./deploy/motion.sh --walk [ID] [k=v…]  a CMU clip (default cmu-142_18) retargeted onto the Performer's MakeHuman
@@ -119,7 +119,8 @@ case "${1:-}" in
   [ -x "$BLENDER" ] || { echo "✗ no Blender at $BLENDER"; exit 1; }
   ALL="$WORKS/walks-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$ALL"; i=0; ROWS=
   for arg in "$@"; do
-    i=$((i + 1)); ID=${arg%@*}; RATE=1.0; case "$arg" in *@*) RATE=${arg#*@} ;; esac
+    i=$((i + 1)); KV=""; case "$arg" in *:*) KV=${arg#*:}; arg=${arg%%:*} ;; esac   # ID@rate:view=side,…
+    ID=${arg%@*}; RATE=1.0; case "$arg" in *@*) RATE=${arg#*@} ;; esac
     WORK="$ALL/$i"; mkdir -p "$WORK/frames"
     echo "→ $i: $ID at rate $RATE"
     case "$ID" in
@@ -127,16 +128,21 @@ case "${1:-}" in
              "$PY" -I "$TOOL" clip "$CMU/$rel" "$WORK/clip.json" --id "$ID" --walk --seconds 5 --rate "$RATE" | sed 's/^/  /' ;;
       *) "$PY" -I "$TOOL" styled "$WORKS/library" "$ID" "$WORK/clip.json" --walk --seconds 5 --rate "$RATE" | sed 's/^/  /' ;;
     esac
-    "$PY" -I - "$ROOT/server/rig/walk_elin.json" "$WORK" <<'EOF'
+    "$PY" -I - "$ROOT/server/rig/walk_elin.json" "$WORK" "$KV" <<'EOF'
 import json, os, sys
 j = json.load(open(sys.argv[1])); w = sys.argv[2]
 j.update(out=w + "/frames/", clip=w + "/clip.json")
+for kv in filter(None, sys.argv[3].split(",")):
+    k, v = kv.split("=", 1)
+    try: v = json.loads(v)
+    except ValueError: pass
+    j[k] = v
 shape = os.environ.get("ACT_BODY_SHAPE")
 if shape:
     sh = json.loads(shape); j["macros"] = sh.get("macros", j["macros"]); j["targets"] = sh.get("targets", {})
 json.dump(j, open(w + "/job.json", "w"))
 EOF
-    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX clip|Error|Traceback' | sed 's/^MUX /  /' | head -8
+    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX (clip|arms)|Error|Traceback' | sed 's/^MUX /  /' | head -8
     n=$(ls "$WORK/frames" | wc -l | tr -d ' '); [ "$n" -gt 0 ] || { echo "✗ no frames for $ID"; continue; }
     ffmpeg -v error -y -framerate 24 -i "$WORK/frames/f_%04d.png" -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart "$WORK/walk.mp4"
     ffmpeg -v error -y -i "$WORK/walk.mp4" -vf "select='not(mod(n\,15))',crop=iw/3:ih:iw/3:0,scale=-2:300,tile=8x1" -frames:v 1 "$WORK/row.png"

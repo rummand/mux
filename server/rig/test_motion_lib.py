@@ -185,7 +185,7 @@ class Retarget(unittest.TestCase):
         cls.clip = M.clip_from_bvh(b, fps=30)
 
     def test_raw_retarget_matches_directions(self):
-        T, frames, _ = M.retarget(self.clip, REST, feet=False, limits=False, fingers=False, arms=False)
+        T, frames, _ = M.retarget(self.clip, REST, feet=False, limits=False, fingers=False, arms=False, relax=False)
         b = self.b
         for f in (0, 30):
             P, R = M.bvh_fk(b, b.frames[1 + f])
@@ -278,6 +278,61 @@ class Retarget(unittest.TestCase):
         for n in T.order:
             self.assertLess(M.qangle(M.qmul(M.qconj(W2[n]), fr["rot"][n])), 1e-4, n)
             self.assertLess(M.vlen(M.vsub(H2[n], H[n])), 1e-6, n)
+
+
+class Arms(unittest.TestCase):
+    """A take's arms hang the way a relaxed arm does on the Performer, whatever the source held (Bandai Namco's narrow
+    skeleton holds its arms out to clear its hips, elbows bent)."""
+
+    def out_and_bend(self, T, frames, side="l", sign=1):
+        outs, bends = [], []
+        for fr in frames:
+            W = fr["rot"]
+            H = T.fk(W, fr["pelvis"])
+            C = M.qmul(W["spine_03"], M.qconj(T.R["spine_03"]))
+            u = M.vnorm(M.vsub(H["lowerarm_" + side], H["upperarm_" + side]))
+            l = M.vnorm(M.vsub(T.tip(W, H, "lowerarm_" + side), H["lowerarm_" + side]))
+            lat, up = M.qrot(C, (sign, 0, 0)), M.qrot(C, (0, 0, 1))
+            outs.append(math.degrees(math.atan2(M.vdot(u, lat), -M.vdot(u, up))))
+            bends.append(angle(u, l))
+        return sum(outs) / len(outs), sum(bends) / len(bends)
+
+    def test_arms_out_and_bent_come_in_and_ease(self):
+        src = M.SOURCES["bandai"]
+        b = M.parse_bvh(open(os.path.join(here, "fixtures", "bandai_walk_feminine_019_trim.bvh")).read())
+        c = M.clip_from_bvh(b, mapping=src["map"], unit_m=src["unit_m"], fps=24, skip_first=False, rest=src["rest"])
+        T, raw, _ = M.retarget(c, REST, relax=False, arms=False)
+        o0, b0 = self.out_and_bend(T, raw)
+        self.assertGreater(o0, 9)      # the source's arms: out and bent
+        self.assertGreater(b0, 25)
+        T, frames, notes = M.retarget(c, REST, arms=False)
+        for side, sign in (("l", 1), ("r", -1)):
+            o, bend = self.out_and_bend(T, frames, side, sign)
+            self.assertAlmostEqual(o, M.ARM_HANG_DEG, delta=2.0)
+            self.assertAlmostEqual(bend, M.ELBOW_MEAN_DEG, delta=3.0)
+        self.assertGreater(notes["arms_in_deg"], 0)
+
+    def test_arms_already_down_stay_down(self):
+        # an arms-down standing pose (every frame alike): upper arm 3 degrees out, elbow 8 degrees, lands as it was
+        c = M.clip_from_bvh(M.parse_bvh(BVH_TEXT), fps=30)
+        q_up = M.qarc(M.LEFT, M.vnorm((math.sin(math.radians(3)), 0, -math.cos(math.radians(3)))))
+        q_lo = M.qarc(M.LEFT, M.vnorm((math.sin(math.radians(3)), -math.sin(math.radians(8)), -math.cos(math.radians(8)))))
+        for k in ("pelvis", "spine_01", "spine_02", "spine_03"):
+            c["rot"][k] = [(1.0, 0.0, 0.0, 0.0)] * c["frames"]
+        c["rot"]["upperarm_l"] = [q_up] * c["frames"]
+        c["rot"]["lowerarm_l"] = [q_lo] * c["frames"]
+        T, frames, _ = M.retarget(c, REST, arms=False, limits=False)
+        o, bend = self.out_and_bend(T, frames)
+        self.assertAlmostEqual(o, 3, delta=1.0)
+        self.assertAlmostEqual(bend, 8, delta=1.0)
+
+    def test_no_toe_below_the_floor(self):
+        c = M.clip_from_bvh(M.parse_bvh(BVH_TEXT), fps=30)
+        T, frames, notes = M.retarget(c, REST)
+        for fr in frames:
+            H = T.fk(fr["rot"], fr["pelvis"])
+            for s in "lr":
+                self.assertGreater(T.tip(fr["rot"], H, "ball_" + s)[2], T.tail["ball_" + s][2] - 2e-3)
 
 
 class Acting(unittest.TestCase):

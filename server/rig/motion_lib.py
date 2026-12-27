@@ -982,7 +982,7 @@ def two_bone(hip, knee, ankle, target, a, b, pole, max_bend=KNEE_MAX):
     return k, vadd(hip, vscale(dn, dist))
 
 
-def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0):
+def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0, relax=True):
     """The clip on a target skeleton: per frame {"rot": {bone: world quaternion}, "pelvis": head}, plus notes on what
     was changed (frames with a joint held to its limit, centimetres of foot sliding removed)."""
     t = Target(rest)
@@ -990,7 +990,8 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
     s = t.leg / clip["leg_m"]
     rot = clip["rot"]
     con = clip.get("contacts") or {}
-    notes = {"scale": round(s, 4), "held": 0, "slide_cm": 0.0, "lifted": 0, "arms_out_deg": 0.0}
+    notes = {"scale": round(s, 4), "held": 0, "slide_cm": 0.0, "lifted": 0, "arms_out_deg": 0.0, "arms_in_deg": 0.0,
+             "elbow_eased_deg": 0.0, "toes_lifted": 0}
     frames = []
     for f in range(n):
         W = {}
@@ -1014,16 +1015,126 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
         # the clip's floor is where its toe joints rest (z = 0); the target's toe joints rest at ball_h
         ph = vadd(vadd(hp, off), (0, 0, lift + t.ball_h))
         frames.append({"rot": W, "pelvis": ph})
+    if relax:
+        relax_arms(t, frames, notes)
     if arms:
         clear_arms(t, frames, notes)
     if feet:
         clean_feet(t, clip, frames, s, notes)
+        toes_above_floor(t, frames, notes)
     for fr in frames:
         if fingers:
             finger_curl(t, fr["rot"])
         if limits:
             hold_bends(t, fr, notes)
     return t, frames, notes
+
+
+ARM_HANG_DEG = 5.0      # a relaxed arm hangs this far out from the body (upper arm, chest's frontal plane), on average
+CARRY_DEG = 6.0         # and its forearm this much further out (the carrying angle)
+ELBOW_MEAN_DEG = 16.0   # an elbow at most this bent on average through a walk
+
+
+def _rotate_chain(t, W, bones, q, side):
+    for b in bones:
+        W[b] = qnorm(qmul(q, W[b]))
+    for n in t.order:  # fingers follow the hand
+        if n.endswith("_" + side) and re.match(r"(index|middle|ring|pinky|thumb)_0", n):
+            W[n] = qnorm(qmul(q, W[n]))
+
+
+def relax_arms(t, frames, notes, hang=ARM_HANG_DEG, carry=CARRY_DEG, elbow=ELBOW_MEAN_DEG, wrist=0.5):
+    """The arms hanging the way they do on this body, not on the source's. A capture's arms are matched by direction,
+    so a source with narrow shoulders (Bandai Namco's skeleton: 20 cm) that holds its arms out to clear its own hips
+    holds them out as far on a body with broader shoulders, and its bent, flicked elbows and wrists come with them.
+    Per side, over the whole take (the swing itself is kept, frame by frame): the upper arm's mean angle out from the
+    chest is brought in to `hang`, the forearm's mean angle out from the upper arm to `carry`, the elbow's mean bend
+    down to `elbow` (never past nearly straight), and the wrist halfway back to straight. Only ever toward relaxed:
+    an arm already closer in is left alone, and clear_arms still keeps the hands out of the hips."""
+    for side, sign in (("l", 1), ("r", -1)):
+        ua, la, ha = f"upperarm_{side}", f"lowerarm_{side}", f"hand_{side}"
+        if not all(b in frames[0]["rot"] for b in (ua, la, ha, "spine_03")):
+            continue
+
+        def axes(W):
+            C = qmul(W["spine_03"], qconj(t.R["spine_03"]))
+            return qrot(C, (0, -1, 0)), qrot(C, (0, 0, 1)), qrot(C, (sign, 0, 0))
+
+        def dirs(W):
+            H = t.fk(W, (0.0, 0.0, 0.0))
+            return vnorm(vsub(H[la], H[ua])), vnorm(vsub(t.tip(W, H, la), H[la]))
+
+        def out_angle(d, up, lat):
+            return math.degrees(math.atan2(vdot(d, lat), -vdot(d, up)))
+
+        # 1. the upper arm in toward the body
+        mean_a = sum(out_angle(dirs(fr["rot"])[0], *axes(fr["rot"])[1:]) for fr in frames) / len(frames)
+        da = max(0.0, mean_a - hang)
+        # 2. the forearm's carrying angle
+        mean_c = sum(out_angle(dirs(fr["rot"])[1], *axes(fr["rot"])[1:]) - out_angle(dirs(fr["rot"])[0], *axes(fr["rot"])[1:])
+                     for fr in frames) / len(frames)
+        dc = max(0.0, mean_c - carry)
+        for fr in frames:
+            W = fr["rot"]
+            fwd = axes(W)[0]
+            if da > 0:   # in: the left arm turns about -forward (+x → down), the right about +forward
+                _rotate_chain(t, W, (ua, la, ha), qaxis(vscale(fwd, -sign), da), side)
+            if dc > 0:
+                _rotate_chain(t, W, (la, ha), qaxis(vscale(fwd, -sign), dc), side)
+        # 3. the elbow's bend, eased toward straight by the same amount every frame
+        bends = []
+        for fr in frames:
+            u, l = dirs(fr["rot"])
+            bends.append(math.degrees(math.acos(max(-1.0, min(1.0, vdot(u, l))))))
+        de = max(0.0, sum(bends) / len(bends) - elbow)
+        for fr, bend in zip(frames, bends):
+            W = fr["rot"]
+            ease = min(de, max(0.0, bend - 3.0))
+            if ease <= 0.01:
+                continue
+            u, l = dirs(W)
+            ax = vcross(l, u)
+            if vlen(ax) < 1e-6:
+                continue
+            _rotate_chain(t, W, (la, ha), qaxis(vnorm(ax), ease), side)
+        # 4. the wrist halfway back to straight (a flick becomes a soft hand)
+        for fr in frames:
+            W = fr["rot"]
+            rel = qmul(qconj(W[la]), W[ha])
+            rest_rel = qmul(qconj(t.R[la]), t.R[ha])
+            new = qmul(W[la], qslerp(rest_rel, rel, 1.0 - wrist))
+            q = qmul(new, qconj(W[ha]))
+            _rotate_chain(t, W, (ha,), q, side)
+        notes["arms_in_deg"] = max(notes["arms_in_deg"], round(da + dc, 1))
+        notes["elbow_eased_deg"] = max(notes["elbow_eased_deg"], round(de, 1))
+
+
+def toes_above_floor(t, frames, notes):
+    """No toe through the floor: where a toe joint or a toe's tip goes below its height standing (the foot's sole is
+    under the bones), the foot, then the toes, turn up about the ankle and the toe joint just enough."""
+    for fr in frames:
+        W = fr["rot"]
+        for s in "lr":
+            fo, ba = f"foot_{s}", f"ball_{s}"
+            if fo not in W or ba not in W:
+                continue
+            for bone, child_tip, need in ((fo, None, t.head[ba][2]), (ba, True, t.tail[ba][2])):
+                H = t.fk(W, fr["pelvis"])
+                p = t.tip(W, H, ba) if child_tip else H[ba]
+                if p[2] >= need - 1e-4:
+                    continue
+                v = vsub(p, H[bone])
+                r = vlen(v)
+                hz = math.hypot(v[0], v[1])
+                if r < 1e-6 or hz < 1e-6:
+                    continue
+                e0 = math.asin(max(-1.0, min(1.0, v[2] / r)))
+                e1 = math.asin(max(-1.0, min(1.0, (need - H[bone][2]) / r)))
+                ax = vnorm(vcross((v[0] / hz, v[1] / hz, 0.0), (0.0, 0.0, 1.0)))
+                q = qaxis(ax, math.degrees(e1 - e0))
+                for b in ((fo, ba) if bone == fo else (ba,)):
+                    W[b] = qnorm(qmul(q, W[b]))
+                notes["toes_lifted"] += 1
 
 
 def clear_arms(t, frames, notes, flesh=0.075, margin=0.025, front=0.4, smooth=3):

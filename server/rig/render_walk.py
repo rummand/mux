@@ -171,6 +171,8 @@ if CLIP:
     if HEAD: say("head", len(HEAD), "frames turned; held", notes.get("head_held", 0))
     say("clip", clip.get("id", "?"), clip["frames"], "frames at", clip["fps"], "fps; scale", notes["scale"], "held", notes["held"],
         "slide removed (cm, worst)", notes["slide_cm"], "lifted", notes["lifted"], "slide after (cm)", ML.foot_slide(T, frames, clip))
+    say("arms", "in (deg)", notes.get("arms_in_deg"), "elbow eased (deg)", notes.get("elbow_eased_deg"), "out of the hips (deg)",
+        notes.get("arms_out_deg"), "toes lifted", notes.get("toes_lifted"))
     if clip["fps"] != FPS:
         say("note: the clip is", clip["fps"], "fps; rendering at", FPS)
     N = min(N, len(frames)) if job.get("seconds") else len(frames)
