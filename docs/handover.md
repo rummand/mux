@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · `deploy/video-h3-tiny.sh` checks the external drive's room (and downloads and converts) before building mere.run, so a drive without ~120 GB free stops it in seconds, not after a 15–30 min build. **On the Mac:** nothing new; H3-Tiny waits on room on the drive (32 GB free after MAGI-2).
 - 2026-12-27 · (this commit) · lipsync: a video with no face found says so instead of a lag. No step for the owner.
 - 2026-12-27 · (this commit) · `deploy/lipsync.sh` declares its lanes (`--put` light, `--setup` download, `--run` gpu with a 24 GB floor). No step for the owner.
 - 2026-12-27 · (this commit) · `deploy/cold-diagnose.sh [model …]`: a read-only look at a stuck move in from the cold drive (mux's folder records and errors, where the files really are, storage events, the log's permission errors, a write/read probe from the server's own child, disks, memory). **On the Mac:** nothing; run by the session through ops.

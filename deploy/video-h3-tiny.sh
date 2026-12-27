@@ -44,9 +44,6 @@ while [ $# -gt 0 ]; do
 done
 command -v uv >/dev/null || { echo "uv is needed for the converter (brew install uv)"; exit 1; }
 
-echo "→ mere.run at ${MERE_REV%"${MERE_REV#????????}"} ($MERE_PATCH)"
-mere_build
-
 READY=
 if [ -d "$PKG" ] && [ -f "$PKG/transformer.safetensors" ] && [ -f "$PKG/adaln_cache.safetensors" ]; then READY=1; fi
 if [ -z "$READY" ] && drive_online && [ -f "$COLD/$(basename "$PKG")/transformer.safetensors" ] && [ -f "$COLD/$(basename "$PKG")/adaln_cache.safetensors" ]; then READY=1; fi
@@ -121,6 +118,8 @@ MOD
 fi
 echo "  package: $(du -sh "$PKG" 2>/dev/null | awk '{print $1}' || du -sh "$COLD/$(basename "$PKG")" | awk '{print $1}')"
 
+echo "→ mere.run at ${MERE_REV%"${MERE_REV#????????}"} ($MERE_PATCH)"
+mere_build
 PYBIN="$MUX_HOME/singularity-venv/bin/python"
 [ -x "$PYBIN" ] || { PYBIN=/opt/homebrew/bin/python3.11; "$PYBIN" -c 'import numpy, PIL' 2>/dev/null || { echo "✗ numpy and Pillow are needed: run deploy/video-h3.sh first"; exit 1; }; }
 echo "→ tests (stand-in mere.run)"
