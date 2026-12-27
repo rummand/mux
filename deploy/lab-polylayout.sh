@@ -114,28 +114,41 @@ if [ "$MODE" = --test ]; then
   echo "  rooms: $ROOMS"
   export MUX_POLYLAYOUT_CODE="$CODE" MUX_POLYLAYOUT_CKPT="$CKPT" MUX_POLYLAYOUT_RECON_PATH="$MA" PYTORCH_ENABLE_MPS_FALLBACK=1
   launchctl bootout "gui/$(id -u)/com.mux.lab-polylayout" 2>/dev/null || true
-  for dev in mps cpu; do
+  if [ -z "${SKIP_POSED:-}" ]; then
+  for dev in cpu mps; do
     echo "→ PolyLayout alone on the set's own cameras ($dev)"
-    MUX_POLYLAYOUT_DEVICE=$dev /usr/bin/time -l "$VENV/bin/python" "$ROOT/server/lab/polylayout_server.py" --try-posed "$V/views.json" --out "$OUT/posed-$dev" \
+    MUX_POLYLAYOUT_LAYOUT_DEVICE=$dev /usr/bin/time -l "$VENV/bin/python" "$ROOT/server/lab/polylayout_server.py" --try-posed "$V/views.json" --out "$OUT/posed-$dev" \
       > "$OUT/posed-$dev.log" 2>&1 || { tail -30 "$OUT/posed-$dev.log"; echo "  ✗ PolyLayout on $dev failed"; }
-    grep -E '^MUX|maximum resident|Error' "$OUT/posed-$dev.log" | sed 's/^/  /' | cut -c1-1500
+    grep -E '^MUX|maximum resident|Error' "$OUT/posed-$dev.log" | sed 's/^/  /' | cut -c1-300
   done
-  echo "→ the whole job: MapAnything's cameras, then PolyLayout (MPS)"
+  fi
   # shellcheck disable=SC2046
-  /usr/bin/time -l "$VENV/bin/python" "$ROOT/server/lab/polylayout_server.py" --try $(ls "$V"/view-*.png) --rooms "$ROOMS" --out "$OUT/job" \
-    > "$OUT/job.log" 2>&1 || { tail -30 "$OUT/job.log"; echo "  ✗ the job failed"; }
-  grep -E '^MUX|maximum resident|Error' "$OUT/job.log" | sed 's/^/  /' | cut -c1-3000
+  run_job() {   # NAME EXTRA-ARGS…: MapAnything's cameras, then PolyLayout
+    name=$1; shift
+    echo "→ the whole job ($name)"
+    /usr/bin/time -l "$VENV/bin/python" "$ROOT/server/lab/polylayout_server.py" --try "$@" --out "$OUT/$name" > "$OUT/$name.log" 2>&1 \
+      || { tail -30 "$OUT/$name.log"; echo "  ✗ $name failed"; }
+    grep -E '^MUX|maximum resident|Error' "$OUT/$name.log" | sed 's/^/  /' | cut -c1-300
+  }
+  LIV=$(node -e 'const v=require(process.argv[1]);console.log(v.rooms[0].map(i=>process.argv[2]+"/view-"+String(i).padStart(2,"0")+".png").join(" "))' "$V/views.json" "$V")
+  # shellcheck disable=SC2086
+  run_job job $(ls "$V"/view-*.png) --rooms "$ROOMS"
+  # shellcheck disable=SC2086
+  run_job job-focal $(ls "$V"/view-*.png) --rooms "$ROOMS" --intrinsics-from "$V/views.json"
+  printf '%s\n' "$(node -e 'const v=require(process.argv[1]);const c=v.rooms[0].map(i=>v.cameras[i]);console.log(JSON.stringify({rooms:[c.map((_,k)=>k)],cameras:c,truth:[v.truth[0]]}))' "$V/views.json")" > "$OUT/living.json"
+  # shellcheck disable=SC2086
+  run_job living-focal $LIV --intrinsics-from "$OUT/living.json"
   echo "→ the sizes against the set"
   node -e '
     const fs=require("fs"), v=require(process.argv[1]);
     const line=(f)=>{try{const l=fs.readFileSync(f,"utf8").split("\n").find(x=>x.startsWith("MUX "));return l&&JSON.parse(l.slice(l.indexOf("{")))}catch(e){return null}};
-    for (const [name,f] of [["posed mps",process.argv[2]],["posed cpu",process.argv[3]],["job",process.argv[4]]]) {
+    for (const [name,f] of process.argv.slice(2).map(f=>[f.split("/").pop().replace(".log",""),f])) {
       const r=line(f); if(!r){console.log("  "+name+": no result");continue}
       r.rooms.forEach((room,i)=>{const t=v.truth[i];const got=[room.bbox.width_m,room.bbox.depth_m].sort((a,b)=>b-a),want=[t.width_m,t.depth_m].sort((a,b)=>b-a);
         const pc=(a,b)=>((a-b)/b*100).toFixed(1)+"%";
         console.log(`  ${name} · ${t.name}: ${got[0].toFixed(2)} × ${got[1].toFixed(2)} × ${room.height_m.toFixed(2)} m (set ${want[0].toFixed(2)} × ${want[1].toFixed(2)} × ${t.height_m.toFixed(2)}: ${pc(got[0],want[0])}, ${pc(got[1],want[1])}, ${pc(room.height_m,t.height_m)}) · ${room.polygon.length} corners`)});
       if (r.confidence!==undefined) console.log("  "+name+" confidence "+r.confidence+" · "+r.scale_note);
-    }' "$V/views.json" "$OUT/posed-mps.log" "$OUT/posed-cpu.log" "$OUT/job.log"
+    }' "$V/views.json" "$OUT/posed-cpu.log" "$OUT/posed-mps.log" "$OUT/job.log" "$OUT/job-focal.log" "$OUT/living-focal.log"
   agent
   echo "→ once through the server (:$PORT), the living room's photos"
   node -e '
@@ -149,14 +162,14 @@ if [ "$MODE" = --test ]; then
       const p=await fetch(`http://127.0.0.1:${port}/v1/lab/polylayout/${j.id}/preview?photo=0`);
       fs.writeFileSync(dir+"/../server-preview-0.png",Buffer.from(await p.arrayBuffer()));
       const room=j.result.rooms[0];console.log(`  server: ${j.status} in ${((Date.now()-t)/1000).toFixed(0)} s · ${room.bbox.width_m} × ${room.bbox.depth_m} × ${room.height_m} m · confidence ${j.result.confidence} · stats ${JSON.stringify(j.result.stats)}`)})()' "$V/views.json" "$V" "$PORT" || true
-  for f in "$V/view-00.png" "$OUT/posed-mps/posed-preview-00.png" "$OUT/posed-mps/posed-preview-03.png" "$OUT/job/preview-00.png" "$OUT/job/preview-05.png" \
-           "$OUT/job/preview-$(node -e 'console.log(String(require(process.argv[1]).rooms[1][0]).padStart(2,"0"))' "$V/views.json").png"; do
+  for f in "$V/view-00.png" "$OUT/posed-mps/posed-preview-00.png" "$OUT/posed-mps/posed-preview-03.png" "$OUT/job-focal/preview-00.png" "$OUT/job-focal/preview-05.png" \
+           "$OUT/job-focal/preview-$(node -e 'console.log(String(require(process.argv[1]).rooms[1][0]).padStart(2,"0"))' "$V/views.json").png"; do
     [ -f "$f" ] || continue
     n=$(basename "$(dirname "$f")")-$(basename "$f" .png)
     sips -s format jpeg -s formatOptions 70 -Z 720 "$f" --out "$OUT/$n.jpg" >/dev/null 2>&1 || continue
     echo "JPG-$n-BEGIN"; base64 < "$OUT/$n.jpg" | fold -w 160; echo "JPG-$n-END"
   done
-  [ -f "$OUT/job/layout.json" ] && { echo "JSON-layout-BEGIN"; cat "$OUT/job/layout.json"; echo; echo "JSON-layout-END"; }
+  for j in job job-focal living-focal; do [ -f "$OUT/$j/layout.json" ] && { echo "JSON-$j-BEGIN"; cat "$OUT/$j/layout.json"; echo; echo "JSON-$j-END"; }; done
   tail -5 "$LOG" | sed 's/^/  server: /'
   exit 0
 fi

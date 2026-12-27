@@ -30,7 +30,9 @@ CODE = os.path.expanduser(os.environ.get("MUX_POLYLAYOUT_CODE", "~/.mux/lab/poly
 CKPT = os.path.expanduser(os.environ.get("MUX_POLYLAYOUT_CKPT", "~/.mux/models/polylayout/polylayout_scannetpp_fine_tuned/checkpoint_best.tar"))
 RECON_PATH = os.path.expanduser(os.environ.get("MUX_POLYLAYOUT_RECON_PATH", "~/.mux/models/map-anything-apache"))
 DEVICE = os.environ.get("MUX_POLYLAYOUT_DEVICE", "mps")            # MapAnything's device
-LAYOUT_DEVICE = os.environ.get("MUX_POLYLAYOUT_LAYOUT_DEVICE", DEVICE)   # PolyLayout's: mps, or cpu
+# PolyLayout's device: its optimiser is many small linear-algebra steps, 5x faster on the M3 Ultra's CPU than on MPS
+# (16 photos, 2 rooms: 18 s against 93 s, docs/polylayout.md); MPS stays an option
+LAYOUT_DEVICE = os.environ.get("MUX_POLYLAYOUT_LAYOUT_DEVICE", "cpu")
 MIN_PHOTOS, MAX_PHOTOS = 3, 30
 MAX_PHOTO = 16 * 1024 * 1024
 SHORT_SIDE = 512          # PolyLayout's eval: resize so the short side is 512
@@ -222,8 +224,10 @@ def poses(req, step):
     model = load_recon()
     views, metric = ms.recon_infer(model, req["photos"], req["intrinsics"] if any(req["intrinsics"]) else None, step)
     cams = [{"K": np.array(ms.k_to_photo(v["K"], v["tf"]), dtype=np.float64), "cam2world": np.array(v["cam2world"], dtype=np.float64)} for v in views]
-    valid = [float(v["mask"].mean()) for v in views]
-    return cams, views, metric, float(np.clip(np.median(valid) / 0.8, 0, 1))
+    # MapAnything's own confidence says little across scenes; what moved its metres most in the tests was a focal length
+    # it had to guess (renders without EXIF: 25 % short, the room 15 % short). Given or EXIF: 1; estimated: 0.7.
+    known = sum(1 for k in req["intrinsics"] if k is not None) / len(views)
+    return cams, views, metric, round(0.7 + 0.3 * known, 3)
 
 
 def measured_scale(req, views):
@@ -493,7 +497,7 @@ def solve(req, step):
     poses_s = time.time() - t0
     scale = measured_scale(req, views)
     del views
-    if LAYOUT_DEVICE == DEVICE:
+    if LAYOUT_DEVICE == DEVICE and DEVICE != "cpu":
         global _recon
         _recon = None                                            # one model on the device at a time
         gc.collect()
@@ -522,7 +526,8 @@ def solve(req, step):
               "stats": {"seconds": round(time.time() - t0, 1), "poses_s": round(poses_s, 1), "layout_s": round(layout_s, 1),
                         "peak_gb": peak_gb(), "pose_model": "mapanything-apache", "layout_model": "polylayout-scannetpp",
                         "photos": len(photos), "pose_score": round(pose_score, 3), "fit_score": round(fit, 3),
-                        "rooms_given": bool(req["rooms"]), "line_segments": "opencv-lsd"}}
+                        "rooms_given": bool(req["rooms"]), "line_segments": "opencv-lsd", "layout_device": LAYOUT_DEVICE,
+                        "intrinsics_known": sum(1 for k in req["intrinsics"] if k is not None)}}
     keep = {"photos": photos, "cams": cams, "polys": polys, "R": R, "scale": scale, "rooms": rooms}
     return result, keep
 
@@ -571,9 +576,11 @@ def preview_for(keep, i):
     return preview(keep["photos"][i], keep["cams"][i], keep["polys"], keep["R"], keep["scale"], keep["rooms"], i)
 
 
-def try_files(paths, rooms=None, ceiling=None, out="."):
+def try_files(paths, rooms=None, ceiling=None, out=".", intrinsics=None):
     """One job without HTTP (deploy's --test): prints the result and writes previews."""
     body = {"images_b64": [base64.b64encode(open(p, "rb").read()).decode() for p in paths]}
+    if intrinsics:
+        body["intrinsics"] = intrinsics
     if rooms:
         body["rooms"] = rooms
     if ceiling:
@@ -619,12 +626,16 @@ if __name__ == "__main__":
         sys.exit(0)
     if "--try" in sys.argv:
         a = sys.argv[sys.argv.index("--try") + 1:]
-        paths = [x for x in a if not x.startswith("--") and os.path.isfile(x)]
+        paths = [x for x in a if not x.startswith("--") and os.path.isfile(x) and not x.endswith(".json")]
         rooms = None
         if "--rooms" in a:
             rooms = [[int(x) for x in g.split(",")] for g in a[a.index("--rooms") + 1].split("/")]
         ceiling = float(a[a.index("--ceiling") + 1]) if "--ceiling" in a else None
         out = a[a.index("--out") + 1] if "--out" in a else "."
-        try_files(paths, rooms, ceiling, out)
+        intr = None
+        if "--intrinsics-from" in a:      # views.json: the set's own pinhole per photo, as EXIF would give a phone photo's
+            intr = [{"fx": c["K"][0][0], "fy": c["K"][1][1], "cx": c["K"][0][2], "cy": c["K"][1][2]}
+                    for c in json.load(open(a[a.index("--intrinsics-from") + 1]))["cameras"]]
+        try_files(paths, rooms, ceiling, out, intr)
         sys.exit(0)
     Server(PolyLayoutSpec()).serve().serve_forever()
