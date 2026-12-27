@@ -223,7 +223,8 @@ if CLIP:
                       "walk": {k: v for k, v in clip["walk"].items() if k != "planted"}}
         else:                                              # the provisional one: a captured walk and one turn, stretched
             clip, PNOTES = WP.follow(clip, turn_c, PLAN, secs_, scale=scale_, lateral=float(PATH.get("lateral", 0.08)))
-            clip["arm_min_deg"] = 7.0                      # MakeHuman's armpit cuts into the chest closer in (locomotion.md)
+            # MakeHuman's armpit cuts into the chest closer than 7° (locomotion.md); a shirt's sleeve and side add 8 mm each
+            clip["arm_min_deg"] = 7.0 if job.get("dress") != "worn" else float(job.get("arm_min_deg", 11.0))
             clip["plant_feet"] = True                      # soles on the floor, as walk_path's clips ask (motion_lib)
             clip["thigh_gap"] = 0.85                       # the leg in the air turns out where the thighs meet (the pivot)
         ML.check_clip(clip, "path clip")
@@ -469,10 +470,7 @@ if FACE_KEYS:                                              # the face, keyed eve
     if used and not hit:
         raise RuntimeError("the face has no ARKit shapes: install MakeHuman's faceunits01 pack (deploy/face-rig.sh --render once)")
 
-BODY_INTS = None
-if PATH:                                                   # the body through itself, before any cloth: the rest baseline
-    _a0, _a1 = (job.get("frames") or [1, N])                # puts the skeleton at rest, which would reset a cloth's cache
-    BODY_INTS = SC.read_intersections(scn, [h], [f + PRE for f in range(_a0, _a1 + 1, FPS)], rest_rig=rig)
+INT_BASE = None
 if job.get("dress"):                                       # the dress (haul_scene): worn and skinned, or held on its hanger
     if job["dress"] == "worn":
         dress, belt, dinfo = HC.make_worn(h, rig, dress_m, belt_m, PRE + N, long=bool(job.get("dress_long", PAV)))
@@ -481,6 +479,8 @@ if job.get("dress"):                                       # the dress (haul_sce
             cs_.settings.quality = int(job.get("cloth_quality", 8))
             cs_.collision_settings.collision_quality = int(job.get("cloth_collision_quality", 5))
             cs_.collision_settings.distance_min = float(job.get("cloth_distance", 0.008))
+            cs_.collision_settings.use_self_collision = bool(job.get("cloth_self", True))   # a stride folds the long skirt
+            cs_.collision_settings.self_distance_min = 0.004
     else:
         dress, dinfo = HC.make_held(h, rig, dress_m, dark, "hand_l", 1, PRE + N, lie=job.get("dress_lie", True),
                                    long=bool(job.get("dress_long", PAV)))
@@ -490,7 +490,9 @@ if job.get("dress"):                                       # the dress (haul_sce
     say("cloth", "simulating", PRE + N, "frames")
     if job["dress"] == "worn" and dinfo.get("covered"):    # the skin the dress hides: masked after the collision modifier,
         say("dress", "skin hidden under it", HC.mask_under(h, dinfo["covered"]), "vertices")   # so the cloth meets all of it
-    HC.simulate(1, PRE + N)
+    if PATH:                                               # what cuts at rest, read before the cloth is solved (putting
+        INT_BASE = SC.read_rest_pairs([h, dress] + ([belt] if job["dress"] == "worn" else []), rig)   # the skeleton at
+    HC.simulate(1, PRE + N)                                # rest afterwards would reset the cloth's cache)
     for f in (1, PRE + 1, PRE + N):
         scn.frame_set(f); dg = bpy.context.evaluated_depsgraph_get(); me = dress.evaluated_get(dg).to_mesh()
         vs = [dress.matrix_world @ v.co for v in me.vertices]
@@ -582,10 +584,9 @@ if PATH:                                                   # read the scene back
                         for sd, v in soles.items()}
     # surfaces through each other: the body and the dress (and the belt), every second of the window, past those at rest
     objs_ = [h] + [o for o in (globals().get("dress"), globals().get("belt")) if o is not None]
-    ints = list(BODY_INTS or [])                           # the body read before the cloth; now what the cloth adds
-    if len(objs_) > 1:                                     # (no rest baseline: it would reset the cloth's cache)
-        ints += [x for x in SC.read_intersections(scn, objs_, [f + PRE for f in range(a0, a1 + 1, FPS)])
-                 if not (x[1] == h.name and x[2] in (h.name, "crease")) and not (x[1] == "crease" and x[2] == h.name)]
+    if INT_BASE is None:                                   # no cloth: the rest baseline can be read now
+        INT_BASE = SC.read_rest_pairs(objs_, rig)
+    ints = SC.read_intersections(scn, objs_, [f + PRE for f in range(a0, a1 + 1, FPS)], rest_rig=rig, base=INT_BASE)
     fails["intersections"] = SC.check_intersections(ints)
     meas["intersections"] = [x for x in ints if x[3]][:40]
     json.dump({"measured": meas, "failures": fails}, open(os.path.join(OUT, "checks.json"), "w"), indent=1, default=str)

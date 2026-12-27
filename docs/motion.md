@@ -324,10 +324,15 @@ diagnosis; `checks_only: true` stops after the checks).
 | `intersections` | `read_intersections` over the body, the dress and the belt, every second | `check_intersections`: nothing through anything by more than 1 cm past what overlaps at rest |
 
 **What still fails (local, 16 s, provisional engine, 2026-12-27).** Room, inside, waypoints, path, framing (62–67 %)
-and feet pass. `intersections` fails in two places: the dress's waist, where the shirt bodice, the skirt's top and the
-belt are three separate layers that cross each other 2–4 cm deep below the belt (and the body's waist skin 1.3–2.4 cm
-into them); and the calves in the provisional turn (1.4 and 2.2 cm, the legs crossing in the pivot). `anyway=1`
-(`render_anyway`) renders past a failure for a look only, with `checks.json` beside it.
+and feet (soles −0.0 to +0.3 cm while planted) pass. `intersections` fails in three places, 1.4–3.2 cm deep: the shirt's
+sleeve against its own side under the arm (z 1.22–1.29: the sleeve and the bodice's side are each 8 mm off the skin,
+and the arm hangs 11° out); the long skirt folding through itself as she strides (z 0.36–0.57, with the cloth's self
+collision on); and the calves in the provisional turn (1.4 and 2.2 cm, the legs crossing in the pivot). The waist is
+fixed: the skirt's top and the belt now measure the waist skin of the spine too, and the bodice ends under the belt, so
+body, bodice, skirt and belt no longer cross there. `anyway=1` (`render_anyway`) renders past a failure for a look
+only, with `checks.json` beside it. The baseline of what cuts at rest is read before the cloth is solved
+(`scene_checks.read_rest_pairs`, passed as `base`): putting the skeleton at rest afterwards reset the cloth's cache and
+froze the dress where she started.
 
 ### The path from the set
 

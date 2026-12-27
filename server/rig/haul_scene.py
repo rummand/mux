@@ -138,6 +138,8 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
     nb = len(verts)
     # the skirt, ring by ring
     legs = [i for i in body if dom[i] in ("pelvis", "spine_01", "thigh_l", "thigh_r", "calf_l", "calf_r")]
+    if sleeves:   # the skirt's top and the belt sit at the waist, where the skin is the spine's too: measure all of it
+        legs += [i for i in torso_body if dom[i] not in ("pelvis", "spine_01") and co[i].z < waist_z + 0.08]
     top, hem = waist_z + 0.025, (ankle_z + 0.07 if long else knee_z - hem_below_knee)
     NR, NS = (28 if long else 18), 56
     rings = [top + (hem - top) * (k / (NR - 1)) ** 1.15 for k in range(NR)]

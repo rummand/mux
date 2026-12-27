@@ -244,58 +244,67 @@ def _near(ps, rings):
     return ring
 
 
-def read_intersections(scene, objects, frames, rest_rig=None, rings=8):
+def _pairs_at(objects, dg, regions, rest_rig, rings):
+    """Every intersecting triangle pair within and between the objects as evaluated in `dg` (see read_intersections)."""
+    from mathutils.bvhtree import BVHTree
+    trees, data = {}, {}
+    for o in objects:
+        ev = o.evaluated_get(dg)
+        me = ev.to_mesh()
+        mw = ev.matrix_world
+        vs = [mw @ v.co for v in me.vertices]
+        ps = [tuple(p.vertices) for p in me.polygons]
+        if o.name not in regions:          # each vertex's strongest group: says which parts meet (thigh_l / hand_r)
+            bones = {b.name for b in rest_rig.data.bones} if rest_rig is not None else None
+            gn = {g.index: g.name for g in o.vertex_groups if bones is None or g.name in bones}
+            regions[o.name] = [gn[max((g for g in v.groups if g.group in gn), key=lambda g: g.weight).group]
+                               if any(g.group in gn for g in v.groups) else "?" for v in me.vertices]
+        trees[o.name] = BVHTree.FromPolygons(vs, ps, all_triangles=False, epsilon=0.0)
+        data[o.name] = (vs, ps)
+        ev.to_mesh_clear()
+    res = {}
+    names = list(trees)
+    for i, a in enumerate(names):
+        va, pa = data[a]
+        near = _near(pa, rings)
+        allp = {(x, y) for x, y in trees[a].overlap(trees[a]) if x < y and not set(pa[x]) & set(pa[y])}
+        crease = {(x, y) for x, y in allp if y in near(x)}
+        res[(a, a)] = allp - crease
+        res[("crease", a)] = crease
+        for b in names[i + 1:]:
+            res[(a, b)] = set(trees[a].overlap(trees[b]))
+    return res, data
+
+
+def read_rest_pairs(objects, rest_rig, rings=8):
+    """The pairs already cutting with the armature at rest (read_intersections' baseline), to read once and pass as
+    `base`: putting a skeleton at rest resets a cloth's cache, so a scene with cloth reads its baseline before the
+    cloth is solved and passes it in, instead of giving read_intersections `rest_rig`."""
+    import bpy
+    old = rest_rig.data.pose_position
+    rest_rig.data.pose_position = "REST"
+    bpy.context.view_layer.update()
+    base, _ = _pairs_at(objects, bpy.context.evaluated_depsgraph_get(), {}, rest_rig, rings)
+    rest_rig.data.pose_position = old
+    bpy.context.view_layer.update()
+    return base
+
+
+def read_intersections(scene, objects, frames, rest_rig=None, rings=8, base=None):
     """Triangle pairs that cut each other on the given frames, within each object (faces sharing a vertex are
     neighbours, not cuts; faces within `rings` steps of each other are a crease of the skin, counted apart as
     "creases" and not as cuts) and between every two objects, less the pairs already cutting at rest (with `rest_rig`, the
-    armature put in its rest position once: MakeHuman's own toes overlap there), with the deepest pair's depth and where
-    it is. → [(frame, a, b, pairs, depth m, "x, y, z")]"""
+    armature put in its rest position once: MakeHuman's own toes overlap there; or `base` from read_rest_pairs), with the
+    deepest pair's depth and where it is. → [(frame, a, b, pairs, depth m, "x, y, z")]"""
     import bpy
-    from mathutils.bvhtree import BVHTree
 
     regions = {}
-
-    def pairs_at(dg):
-        trees, data = {}, {}
-        for o in objects:
-            ev = o.evaluated_get(dg)
-            me = ev.to_mesh()
-            mw = ev.matrix_world
-            vs = [mw @ v.co for v in me.vertices]
-            ps = [tuple(p.vertices) for p in me.polygons]
-            if o.name not in regions:          # each vertex's strongest group: says which parts meet (thigh_l / hand_r)
-                bones = {b.name for b in rest_rig.data.bones} if rest_rig is not None else None
-                gn = {g.index: g.name for g in o.vertex_groups if bones is None or g.name in bones}
-                regions[o.name] = [gn[max((g for g in v.groups if g.group in gn), key=lambda g: g.weight).group]
-                                   if any(g.group in gn for g in v.groups) else "?" for v in me.vertices]
-            trees[o.name] = BVHTree.FromPolygons(vs, ps, all_triangles=False, epsilon=0.0)
-            data[o.name] = (vs, ps)
-            ev.to_mesh_clear()
-        res = {}
-        names = list(trees)
-        for i, a in enumerate(names):
-            va, pa = data[a]
-            near = _near(pa, rings)
-            allp = {(x, y) for x, y in trees[a].overlap(trees[a]) if x < y and not set(pa[x]) & set(pa[y])}
-            crease = {(x, y) for x, y in allp if y in near(x)}
-            res[(a, a)] = allp - crease
-            res[("crease", a)] = crease
-            for b in names[i + 1:]:
-                res[(a, b)] = set(trees[a].overlap(trees[b]))
-        return res, data
-
-    base = {}
-    if rest_rig is not None:
-        old = rest_rig.data.pose_position
-        rest_rig.data.pose_position = "REST"
-        bpy.context.view_layer.update()
-        base, _ = pairs_at(bpy.context.evaluated_depsgraph_get())
-        rest_rig.data.pose_position = old
-        bpy.context.view_layer.update()
+    if base is None:
+        base = read_rest_pairs(objects, rest_rig, rings) if rest_rig is not None else {}
     out = []
     for f in frames:
         scene.frame_set(f)
-        res, data = pairs_at(bpy.context.evaluated_depsgraph_get())
+        res, data = _pairs_at(objects, bpy.context.evaluated_depsgraph_get(), regions, rest_rig, rings)
         for (a, b), prs in res.items():
             new = prs - base.get((a, b), set())
             if a == "crease":
