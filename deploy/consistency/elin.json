@@ -27,238 +27,238 @@
  "score_refs": [
   "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp"
  ],
- "identity": "A real photograph of the same 24-year-old woman as in the first two pictures, keep her identity exactly: her face shape, ice-blue eyes, straight light brows, nose, full lips, defined jaw, fair youthful skin with light freckles across her nose and cheeks, and ash-blonde hair; she is 24 years old, exactly as in the reference pictures, minimal natural make-up. New photograph:",
+ "identity": "A real photograph of the same 24-year-old woman as in the first two pictures, keep her identity exactly: her face shape, ice-blue eyes, straight light brows, nose, full lips, defined jaw, fair youthful skin with light freckles across her nose and cheeks, and ash-blonde hair; she is 24 years old, exactly as in the reference pictures, minimal natural make-up. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings. New photograph:",
  "edit_model": "image-edit",
  "edit_steps": 8,
  "shots": [
   {
    "id": "front-closeup-neutral",
    "size": "832x1216",
-   "prompt": "a straight-on close-up portrait, neutral expression, looking into the lens, soft overcast daylight, plain warm grey studio backdrop, a simple white t-shirt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a straight-on close-up portrait, neutral expression, looking into the lens, soft overcast daylight, plain warm grey studio backdrop, a simple white t-shirt. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "close-up portrait, front view, neutral expression, white t-shirt, plain grey backdrop, soft daylight",
    "seed": 100
   },
   {
    "id": "front-closeup-smile",
    "size": "832x1216",
-   "prompt": "a straight-on close-up portrait, a warm open smile, soft window light from the left, plain off-white wall, a black crew-neck sweater. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a straight-on close-up portrait, a warm open smile, soft window light from the left, plain off-white wall, a black crew-neck sweater. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "close-up portrait, front view, smiling, black sweater, off-white wall, window light",
    "seed": 107
   },
   {
    "id": "tq-left-neutral",
    "size": "832x1216",
-   "prompt": "a three-quarter view portrait turned to her left, calm expression, head and shoulders, soft studio light, plain beige backdrop, a cream cable knit sweater. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter view portrait turned to her left, calm expression, head and shoulders, soft studio light, plain beige backdrop, a cream cable knit sweater. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter view to the left, head and shoulders, calm, cream knit, beige backdrop",
    "seed": 114
   },
   {
    "id": "tq-right-smile",
    "size": "832x1216",
-   "prompt": "a three-quarter view portrait turned to her right, a small smile, head and shoulders, golden hour sun from behind, a blurred meadow, a navy linen shirt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter view portrait turned to her right, a small smile, head and shoulders, golden hour sun from behind, a blurred meadow, a navy linen shirt. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter view to the right, slight smile, navy linen shirt, meadow at golden hour, backlight",
    "seed": 121
   },
   {
    "id": "profile-left",
    "size": "832x1216",
-   "prompt": "a clean side profile facing left, hair in a low bun, neutral, plain light grey backdrop, even soft light, a white collared shirt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a clean side profile facing left, hair in a low bun, neutral, plain light grey backdrop, even soft light, a white collared shirt. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "side profile facing left, low bun, white collared shirt, grey backdrop",
    "seed": 128
   },
   {
    "id": "profile-right",
    "size": "832x1216",
-   "prompt": "a clean side profile facing right, looking ahead, plain dark charcoal backdrop, a single soft key light, a black turtleneck. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a clean side profile facing right, looking ahead, plain dark charcoal backdrop, a single soft key light, a black turtleneck. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "side profile facing right, black turtleneck, dark backdrop, single key light",
    "seed": 135
   },
   {
    "id": "closeup-hair-down",
    "size": "832x1216",
-   "prompt": "a close-up portrait with her ash-blonde hair worn down and loose over her shoulders, gentle smile, overcast daylight outdoors, a soft green garden behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a close-up portrait with her ash-blonde hair worn down and loose over her shoulders, gentle smile, overcast daylight outdoors, a soft green garden behind. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "close-up, hair down, gentle smile, outdoors, green garden, overcast",
    "seed": 142
   },
   {
    "id": "closeup-ponytail",
    "size": "832x1216",
-   "prompt": "a close-up portrait with her hair in a sleek low ponytail, serious expression, hard midday sun, a white plaster wall. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a close-up portrait with her hair in a sleek low ponytail, serious expression, hard midday sun, a white plaster wall. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "close-up, sleek ponytail, serious, hard sunlight, white plaster wall",
    "seed": 149
   },
   {
    "id": "half-length-blazer",
    "size": "832x1216",
-   "prompt": "a half-length portrait, arms relaxed, a tailored camel blazer over a white top, standing in a bright minimal room with a light oak floor. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a half-length portrait, arms relaxed, a tailored camel blazer over a white top, standing in a bright minimal room with a light oak floor. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "half-length, camel blazer, white top, bright minimal room",
    "seed": 156
   },
   {
    "id": "half-length-denim",
    "size": "832x1216",
-   "prompt": "a half-length portrait, hands in the pockets of a light blue denim jacket, laughing, a city street out of focus behind, afternoon light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a half-length portrait, hands in the pockets of a light blue denim jacket, laughing, a city street out of focus behind, afternoon light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "half-length, denim jacket, laughing, city street behind, afternoon",
    "seed": 163
   },
   {
    "id": "full-body-studio-dress",
    "size": "832x1216",
-   "prompt": "a full-length photograph standing, a simple black slip dress and flat sandals, plain white seamless studio backdrop, soft even light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph standing, a simple black slip dress and flat sandals, plain white seamless studio backdrop, soft even light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, standing, black slip dress, white studio backdrop",
    "seed": 170
   },
   {
    "id": "full-body-studio-jeans",
    "size": "832x1216",
-   "prompt": "a full-length photograph, walking towards the camera, straight-leg jeans and a grey t-shirt, white sneakers, plain light grey studio backdrop. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph, walking towards the camera, straight-leg jeans and a grey t-shirt, white sneakers, plain light grey studio backdrop. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, walking, jeans, grey t-shirt, sneakers, grey studio",
    "seed": 177
   },
   {
    "id": "full-body-meadow",
    "size": "832x1216",
-   "prompt": "a full-length photograph walking through tall meadow grass at golden hour, a long olive linen dress, low warm sun from the side. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph walking through tall meadow grass at golden hour, a long olive linen dress, low warm sun from the side. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, walking in a meadow, olive linen dress, golden hour",
    "seed": 184
   },
   {
    "id": "full-body-beach",
    "size": "1216x832",
-   "prompt": "a full-length photograph walking along a pale beach at dusk, a white linen shirt over a navy one-piece swimsuit, soft pink sky. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph walking along a pale beach at dusk, a white linen shirt over a navy one-piece swimsuit, soft pink sky. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, beach at dusk, white linen shirt, navy swimsuit",
    "seed": 191
   },
   {
    "id": "seated-chair",
    "size": "832x1216",
-   "prompt": "seated on a simple wooden chair, legs crossed, a soft grey knit dress, a plain warm white wall, window light from the right, looking at the camera. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "seated on a simple wooden chair, legs crossed, a soft grey knit dress, a plain warm white wall, window light from the right, looking at the camera. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "seated on a wooden chair, grey knit dress, white wall, window light",
    "seed": 198
   },
   {
    "id": "seated-floor",
    "size": "1216x832",
-   "prompt": "sitting on a light oak floor leaning back on her hands, relaxed smile, a loose white shirt and black trousers, a sunlit empty room. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "sitting on a light oak floor leaning back on her hands, relaxed smile, a loose white shirt and black trousers, a sunlit empty room. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "sitting on the floor, white shirt, black trousers, sunlit room, relaxed smile",
    "seed": 205
   },
   {
    "id": "low-angle",
    "size": "832x1216",
-   "prompt": "photographed from a low angle against a clear blue sky, chin slightly down, a black leather jacket, bright daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "photographed from a low angle against a clear blue sky, chin slightly down, a black leather jacket, bright daylight. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "low angle, blue sky, black leather jacket, daylight",
    "seed": 212
   },
   {
    "id": "high-angle",
    "size": "832x1216",
-   "prompt": "photographed from above, looking up at the camera, lying on white bed linen, hair spread out, soft morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "photographed from above, looking up at the camera, lying on white bed linen, hair spread out, soft morning light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "high angle from above, looking up, lying on white linen, morning light",
    "seed": 219
   },
   {
    "id": "night-city",
    "size": "832x1216",
-   "prompt": "a half-length portrait at night on a city street, neon and street lights, a dark wool coat, shallow depth of field. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a half-length portrait at night on a city street, neon and street lights, a dark wool coat, shallow depth of field. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "half-length, night, city lights, dark wool coat",
    "seed": 226
   },
   {
    "id": "rain",
    "size": "832x1216",
-   "prompt": "a half-length portrait in light rain under a clear umbrella, a yellow raincoat, a grey city behind, wet hair strands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a half-length portrait in light rain under a clear umbrella, a yellow raincoat, a grey city behind, wet hair strands. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "half-length, rain, clear umbrella, yellow raincoat, grey city",
    "seed": 233
   },
   {
    "id": "winter",
    "size": "832x1216",
-   "prompt": "a head-and-shoulders portrait outdoors in winter, a chunky oatmeal scarf and a camel coat, snow softly falling, overcast light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a head-and-shoulders portrait outdoors in winter, a chunky oatmeal scarf and a camel coat, snow softly falling, overcast light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "head and shoulders, winter, oatmeal scarf, camel coat, snow",
    "seed": 240
   },
   {
    "id": "forest",
    "size": "1216x832",
-   "prompt": "a half-length portrait in an autumn forest, warm leaves behind, a rust-coloured sweater, dappled light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a half-length portrait in an autumn forest, warm leaves behind, a rust-coloured sweater, dappled light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "half-length, autumn forest, rust sweater, dappled light",
    "seed": 247
   },
   {
    "id": "cafe",
    "size": "832x1216",
-   "prompt": "seated at a small café table by a window, holding a cup, a striped breton top, soft daylight, a blurred café interior. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "seated at a small café table by a window, holding a cup, a striped breton top, soft daylight, a blurred café interior. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "seated in a café, breton top, holding a cup, window daylight",
    "seed": 254
   },
   {
    "id": "kitchen",
    "size": "832x1216",
-   "prompt": "standing in a bright kitchen, a cream apron over a white t-shirt, smiling down at a bowl, morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "standing in a bright kitchen, a cream apron over a white t-shirt, smiling down at a bowl, morning light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "in a kitchen, apron, white t-shirt, smiling, morning light",
    "seed": 261
   },
   {
    "id": "pavilion-glass",
    "size": "832x1216",
-   "prompt": "standing inside a modern room with floor-to-ceiling glass and black steel frames, a meadow outside at golden hour, linen curtains, a black shirt dress with a cognac belt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "standing inside a modern room with floor-to-ceiling glass and black steel frames, a meadow outside at golden hour, linen curtains, a black shirt dress with a cognac belt. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "inside a glass room, black shirt dress, cognac belt, meadow outside, golden hour",
    "seed": 268
   },
   {
    "id": "pavilion-corten",
    "size": "832x1216",
-   "prompt": "standing outside against a weathered rust-brown corten steel wall, warm low sun, a long black trench coat. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "standing outside against a weathered rust-brown corten steel wall, warm low sun, a long black trench coat. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "outside by a corten steel wall, black trench coat, low sun",
    "seed": 275
   },
   {
    "id": "sofa",
    "size": "1216x832",
-   "prompt": "seated on a low rounded sand-coloured wool sofa, a round travertine table in front, an oak-panelled room, a cream knit cardigan, soft evening light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "seated on a low rounded sand-coloured wool sofa, a round travertine table in front, an oak-panelled room, a cream knit cardigan, soft evening light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "seated on a sand wool sofa, travertine table, oak room, cream cardigan, evening light",
    "seed": 282
   },
   {
    "id": "laughing-closeup",
    "size": "832x1216",
-   "prompt": "a close-up, laughing with her eyes half closed, a white linen shirt, bright outdoor daylight, a soft blurred sea behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a close-up, laughing with her eyes half closed, a white linen shirt, bright outdoor daylight, a soft blurred sea behind. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "close-up, laughing, white linen shirt, sea behind, bright daylight",
    "seed": 289
   },
   {
    "id": "pensive-window",
    "size": "832x1216",
-   "prompt": "a head-and-shoulders portrait looking out of a window, pensive, rim light on her face, a soft grey hoodie, a dim room. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a head-and-shoulders portrait looking out of a window, pensive, rim light on her face, a soft grey hoodie, a dim room. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "head and shoulders, looking out of a window, pensive, grey hoodie, rim light",
    "seed": 296
   },
   {
    "id": "evening-gown",
    "size": "832x1216",
-   "prompt": "a three-quarter length portrait in a simple emerald silk evening dress, small gold earrings, a dark warm interior, candle light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length portrait in a simple emerald silk evening dress, small gold earrings, a dark warm interior, candle light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, emerald silk dress, gold earrings, dark interior, candle light",
    "seed": 303
   },
   {
    "id": "sport",
    "size": "832x1216",
-   "prompt": "a half-length portrait after a run, a black sports top and a light grey zip jacket, a park path in morning light, a few loose hair strands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a half-length portrait after a run, a black sports top and a light grey zip jacket, a park path in morning light, a few loose hair strands. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "half-length, sportswear, park path, morning light",
    "seed": 310
   },
   {
    "id": "glasses",
    "size": "832x1216",
-   "prompt": "a close-up portrait wearing thin round tortoiseshell glasses, reading, a soft knit, warm lamp light, a bookshelf blurred behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a close-up portrait wearing thin round tortoiseshell glasses, reading, a soft knit, warm lamp light, a bookshelf blurred behind. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "close-up, round glasses, reading, warm lamp light, bookshelf",
    "seed": 317
   },
   {
    "id": "fb-walk-street-coat",
    "size": "832x1216",
-   "prompt": "a full-length photograph walking towards the camera on a quiet cobbled street, a long camel wool coat over a white shirt and dark jeans, ankle boots, morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph walking towards the camera on a quiet cobbled street, a long camel wool coat over a white shirt and dark jeans, ankle boots, morning light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, walking towards the camera, camel coat, dark jeans, cobbled street, morning light",
    "seed": 400,
    "body": true
@@ -266,7 +266,7 @@
   {
    "id": "fb-walk-side-dress",
    "size": "832x1216",
-   "prompt": "a full-length side view walking left to right along a white wall, a long rust midi dress and flat sandals, hard afternoon sun, her face in profile. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length side view walking left to right along a white wall, a long rust midi dress and flat sandals, hard afternoon sun, her face in profile. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, side view, walking, rust midi dress, white wall, afternoon sun",
    "seed": 407,
    "body": true
@@ -274,7 +274,7 @@
   {
    "id": "fb-back-three-quarter",
    "size": "832x1216",
-   "prompt": "a full-length photograph from behind three-quarters, looking back over her shoulder at the camera, a cream knit dress, standing on a wooden jetty by a lake at dusk. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph from behind three-quarters, looking back over her shoulder at the camera, a cream knit dress, standing on a wooden jetty by a lake at dusk. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, back three-quarter view, looking over her shoulder, cream knit dress, lake jetty, dusk",
    "seed": 414,
    "body": true
@@ -282,7 +282,7 @@
   {
    "id": "fb-stand-pavilion-oak",
    "size": "832x1216",
-   "prompt": "a full-length photograph standing in a calm room of light oak boards with floor-to-ceiling glass in black steel frames and a meadow outside, a black shirt dress with a cognac belt, golden hour. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph standing in a calm room of light oak boards with floor-to-ceiling glass in black steel frames and a meadow outside, a black shirt dress with a cognac belt, golden hour. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, standing in an oak room with floor-to-ceiling glass, black shirt dress, cognac belt, golden hour",
    "seed": 421,
    "body": true
@@ -290,7 +290,7 @@
   {
    "id": "fb-sit-floor-pavilion",
    "size": "1216x832",
-   "prompt": "a 24-year-old woman sitting on a light oak floor by floor-to-ceiling glass, both legs simply bent and resting together to one side, one hand resting on her knee and the other hand flat on the floor behind her, both arms and both hands clearly separate and visible, a soft oatmeal knit set, a meadow outside, warm evening light, full figure in frame. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a 24-year-old woman sitting on a light oak floor by floor-to-ceiling glass, both legs simply bent and resting together to one side, one hand resting on her knee and the other hand flat on the floor behind her, both arms and both hands clearly separate and visible, a soft oatmeal knit set, a meadow outside, warm evening light, full figure in frame. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full figure, sitting on an oak floor by tall glass, legs bent to one side, one hand on her knee, oatmeal knit set, evening light",
    "seed": 428,
    "body": true
@@ -298,7 +298,7 @@
   {
    "id": "fb-sit-chair-side",
    "size": "832x1216",
-   "prompt": "a full-length photograph seated sideways on a light oak lounge chair with cream cushions, legs crossed, a navy silk shirt and wide cream trousers, soft daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph seated sideways on a light oak lounge chair with cream cushions, legs crossed, a navy silk shirt and wide cream trousers, soft daylight. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, seated sideways on a lounge chair, navy silk shirt, cream trousers, soft daylight",
    "seed": 435,
    "body": true
@@ -306,7 +306,7 @@
   {
    "id": "fb-walk-meadow-back",
    "size": "832x1216",
-   "prompt": "a full-length photograph walking away through tall golden meadow grass, turning her head to look back at the camera, a white linen dress, low sun. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph walking away through tall golden meadow grass, turning her head to look back at the camera, a white linen dress, low sun. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, walking away in a meadow, looking back, white linen dress, low sun",
    "seed": 442,
    "body": true
@@ -314,7 +314,7 @@
   {
    "id": "fb-stand-studio-suit",
    "size": "832x1216",
-   "prompt": "a full-length photograph standing, hands in pockets, a charcoal trouser suit and white trainers, plain warm grey studio backdrop, soft light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph standing, hands in pockets, a charcoal trouser suit and white trainers, plain warm grey studio backdrop, soft light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, standing, charcoal trouser suit, white trainers, grey studio",
    "seed": 449,
    "body": true
@@ -322,7 +322,7 @@
   {
    "id": "fb-catwalk",
    "size": "832x1216",
-   "prompt": "a full-length photograph walking straight towards the camera down a long pale runway, a black sleeveless column dress, even fashion-show lighting, a blurred dark audience. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph walking straight towards the camera down a long pale runway, a black sleeveless column dress, even fashion-show lighting, a blurred dark audience. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, walking towards the camera on a runway, black column dress, show lighting",
    "seed": 456,
    "body": true
@@ -330,7 +330,7 @@
   {
    "id": "tq-lean-wall",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph leaning against a weathered rust-brown corten steel wall, arms folded, a cream cable knit and black trousers, low warm sun. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph leaning against a weathered rust-brown corten steel wall, arms folded, a cream cable knit and black trousers, low warm sun. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, leaning on a corten wall, arms folded, cream knit, black trousers, low sun",
    "seed": 463,
    "body": true
@@ -338,7 +338,7 @@
   {
    "id": "tq-kitchen-counter",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph leaning on a light oak kitchen counter, a grey t-shirt and jeans, smiling, bright morning light. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph leaning on a light oak kitchen counter, a grey t-shirt and jeans, smiling, bright morning light. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, leaning on a kitchen counter, grey t-shirt, jeans, smiling, morning light",
    "seed": 470,
    "body": true
@@ -346,7 +346,7 @@
   {
    "id": "tq-side-window",
    "size": "832x1216",
-   "prompt": "a three-quarter length side view standing at a tall window, a sheer cream linen curtain beside her, a soft white blouse and a long beige skirt, back light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length side view standing at a tall window, a sheer cream linen curtain beside her, a soft white blouse and a long beige skirt, back light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, side view at a tall window, white blouse, beige skirt, back light",
    "seed": 477,
    "body": true
@@ -354,7 +354,7 @@
   {
    "id": "fb-stairs",
    "size": "832x1216",
-   "prompt": "a full-length photograph sitting on concrete outdoor steps, elbows on her knees, a denim shirt and white trousers, city evening light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph sitting on concrete outdoor steps, elbows on her knees, a denim shirt and white trousers, city evening light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, sitting on outdoor steps, denim shirt, white trousers, evening light",
    "seed": 484,
    "body": true
@@ -362,7 +362,7 @@
   {
    "id": "fb-bicycle",
    "size": "832x1216",
-   "prompt": "a full-length photograph standing beside a vintage bicycle on a tree-lined path, a striped breton top and a navy skirt, dappled sunlight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph standing beside a vintage bicycle on a tree-lined path, a striped breton top and a navy skirt, dappled sunlight. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, standing by a bicycle, breton top, navy skirt, tree-lined path",
    "seed": 491,
    "body": true
@@ -370,7 +370,7 @@
   {
    "id": "fb-beach-walk-side",
    "size": "1216x832",
-   "prompt": "a full-length side view walking along the water's edge on a pale beach, trousers rolled up, a loose white shirt, soft morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length side view walking along the water's edge on a pale beach, trousers rolled up, a loose white shirt, soft morning light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, side view, walking on a beach, white shirt, rolled trousers, morning light",
    "seed": 498,
    "body": true
@@ -378,7 +378,7 @@
   {
    "id": "tq-market",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph at an outdoor flower market, holding a bunch of white tulips, a navy trench coat, overcast daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph at an outdoor flower market, holding a bunch of white tulips, a navy trench coat, overcast daylight. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, flower market, white tulips, navy trench coat, overcast",
    "seed": 600,
    "body": true
@@ -386,7 +386,7 @@
   {
    "id": "tq-gallery",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph in a white-walled art gallery, looking at the camera, a black turtleneck dress, soft gallery light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph in a white-walled art gallery, looking at the camera, a black turtleneck dress, soft gallery light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, art gallery, black turtleneck dress",
    "seed": 607,
    "body": true
@@ -394,7 +394,7 @@
   {
    "id": "tq-garden-bench",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph sitting on a wooden garden bench, a sage green linen dress, late afternoon sun, roses behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph sitting on a wooden garden bench, a sage green linen dress, late afternoon sun, roses behind. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, sitting on a garden bench, sage linen dress, late sun",
    "seed": 614,
    "body": true
@@ -402,7 +402,7 @@
   {
    "id": "tq-train-platform",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph standing on a train platform, a grey wool coat and a red scarf, cool morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph standing on a train platform, a grey wool coat and a red scarf, cool morning light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, train platform, grey coat, red scarf, morning",
    "seed": 621,
    "body": true
@@ -410,7 +410,7 @@
   {
    "id": "fb-dance-studio",
    "size": "832x1216",
-   "prompt": "a full-length photograph standing in a bright dance studio with a wooden floor and a mirror wall, a black leotard and a wrap skirt, soft daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph standing in a bright dance studio with a wooden floor and a mirror wall, a black leotard and a wrap skirt, soft daylight. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, dance studio, black leotard, wrap skirt, daylight",
    "seed": 628,
    "body": true
@@ -418,7 +418,7 @@
   {
    "id": "fb-park-lawn",
    "size": "1216x832",
-   "prompt": "a full-length photograph lying on her side on a park lawn propped on one elbow, a yellow sundress, warm afternoon light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph lying on her side on a park lawn propped on one elbow, a yellow sundress, warm afternoon light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, lying on a park lawn, yellow sundress, afternoon",
    "seed": 635,
    "body": true
@@ -426,7 +426,7 @@
   {
    "id": "tq-bookshop",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph browsing in a bookshop, a camel cardigan over a white t-shirt, warm lamp light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph browsing in a bookshop, a camel cardigan over a white t-shirt, warm lamp light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, bookshop, camel cardigan, lamp light",
    "seed": 642,
    "body": true
@@ -434,7 +434,7 @@
   {
    "id": "tq-terrace",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph leaning on a stone terrace balustrade over the sea, a white linen shirt dress, bright summer light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph leaning on a stone terrace balustrade over the sea, a white linen shirt dress, bright summer light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, sea terrace, white linen shirt dress, summer light",
    "seed": 649,
    "body": true
@@ -442,7 +442,7 @@
   {
    "id": "fb-snow-walk",
    "size": "832x1216",
-   "prompt": "a full-length photograph walking along a snowy path, a long navy puffer coat, a cream beanie and snow boots, soft winter light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a full-length photograph walking along a snowy path, a long navy puffer coat, a cream beanie and snow boots, soft winter light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, walking on a snowy path, navy puffer coat, beanie",
    "seed": 656,
    "body": true
@@ -450,7 +450,7 @@
   {
    "id": "tq-studio-white",
    "size": "832x1216",
-   "prompt": "a three-quarter length fashion photograph against a plain white backdrop, hands on her hips, a tailored white shirt and black wide trousers, soft studio light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length fashion photograph against a plain white backdrop, hands on her hips, a tailored white shirt and black wide trousers, soft studio light. Natural colour, real skin texture, unretouched, fully clothed, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "three-quarter length, white backdrop, hands on hips, white shirt, black trousers",
    "seed": 663,
    "body": true
@@ -458,7 +458,7 @@
   {
    "id": "lingerie-front",
    "size": "832x1216",
-   "prompt": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. A full-length photograph of her standing facing the camera, relaxed simple pose with arms at her sides, wearing a matching black lace bra and black lace G-string (thong back), opaque lace, nothing see-through, bare midriff and full bare legs visible, barefoot, plain white studio backdrop and pale floor, soft even catalogue light, an editorial lingerie catalogue photograph. Freckles across her nose, cheeks and forehead. Natural colour, real skin texture, unretouched, no text.",
+   "prompt": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. A full-length photograph of her standing facing the camera, relaxed simple pose with arms at her sides, wearing a matching black lace bra and black lace G-string (thong back), opaque lace, nothing see-through, bare midriff and full bare legs visible, barefoot, plain white studio backdrop and pale floor, soft even catalogue light, an editorial lingerie catalogue photograph. Freckles across her nose, cheeks and forehead. Natural colour, real skin texture, unretouched, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, front view, black lace lingerie, white studio",
    "seed": 700,
    "body": true
@@ -466,7 +466,7 @@
   {
    "id": "lingerie-back",
    "size": "832x1216",
-   "prompt": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. A full-length photograph of her standing with her back to the camera, her head and shoulders turned back toward the camera so her face is seen in three-quarter view, looking at the camera, simple relaxed pose with arms at her sides, wearing a matching black lace bra and a black lace thong G-string whose narrow back is visible from behind, opaque lace, nothing see-through, full bare legs visible, barefoot, plain white studio backdrop and pale floor, soft even catalogue light, an editorial lingerie catalogue photograph. Freckles across her nose, cheeks and forehead. Natural colour, real skin texture, unretouched, no text.",
+   "prompt": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. A full-length photograph of her standing with her back to the camera, her head and shoulders turned back toward the camera so her face is seen in three-quarter view, looking at the camera, simple relaxed pose with arms at her sides, wearing a matching black lace bra and a black lace thong G-string whose narrow back is visible from behind, opaque lace, nothing see-through, full bare legs visible, barefoot, plain white studio backdrop and pale floor, soft even catalogue light, an editorial lingerie catalogue photograph. Freckles across her nose, cheeks and forehead. Natural colour, real skin texture, unretouched, no text. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings.",
    "caption": "full-length, back view, looking over her shoulder, black lace lingerie, white studio",
    "seed": 710,
    "body": true
@@ -579,5 +579,5 @@
   "set_by": "the owner, 2026-12-27: 'Elin is 24 in all images'",
   "rule": "no picture whose estimated age reads under 24 (the safety floor) or over about 28 (InsightFace genderage or a local vision model's judgement, qwen3.6-35b-a3b, median of 3), and none that looks older than 24 to the eye"
  },
- "body_words": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands."
+ "body_words": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. No jewellery, no earrings, no necklace, no rings, no bracelets, no watch, no piercings."
 }

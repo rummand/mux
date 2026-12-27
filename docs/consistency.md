@@ -44,6 +44,37 @@ person's photographs went in, so `subject: "fictional"` is right and no consent 
 All four run with `./deploy/lora-training.sh --elin` (as `gateway-railway` speaking for thread, with a one-day key that is
 revoked at the end), and the proof alone with `--prove`.
 
+## Elin's training set, 2026-12-27 (the night run)
+
+The owner's rules for her set: age 24 in every picture, the face of image 7 (`pavilion-glass-269`), her body spec (slim
+runner's build, 174 cm, 84/63/90, flat firm tummy without abs, her own bottom), the hands of image 7 as redrawn to the
+owner's look (long, slender, tapering fingers, short nails), **no jewellery in any picture**, no near-duplicates; *when
+in doubt, leave it out*. What was done, in order:
+
+1. **Pool**: candidates with ArcFace ≥ 0.45 against image 7 and an InsightFace age of 24–31 (46 of 240), one or two per
+   shot, checked by eye at full size (head, ears, neck, both hands; MediaPipe Pose finds the hands).
+2. **Jewellery off**: the head-to-chest crop, upscaled to ~1024 px, is edited ("remove all jewellery…"); only the pixels
+   that changed (blurred difference over a threshold, outside the inner face, small blobs) go back, feathered; every
+   pixel outside the crop is the original's. Studs the edit kept were inpainted by hand (a few pixels each).
+3. **Hands**: each visible hand's crop (hand, wrist, forearm, context) is upscaled 4× to ~1024 px, the old hand blurred
+   so the model draws a new one, and klein's edit route draws it to the hand-reference words; only hand and wrist come
+   back, colour-matched; outside the crop nothing changes. Two seeds per hand; a redraw that looked worse than the
+   original hand was not used. At the picture's own size the model has no room for long fingers: that is why A–D (the
+   first try, at 1×) came out stubby.
+4. **Ages**: the vision check now runs at temperature 0 (3 question wordings × 2 face crops = 6 reads, deterministic:
+   the same picture twice gives the same answers). It answers 25 for nearly every face, a 40-year-old included, so it
+   cannot tell young from old; InsightFace (24–31) and the eye decide. The earlier sampled reads (temperature 0.7) were
+   noisy but did hit 22 on some faces, and that was taken as doubt.
+5. **Close-ups**: none survived. New head-and-shoulder shots edited from image 7 (12) all look 40 or older; the
+   regenerated drifted close-ups read 35–70 on InsightFace. The set is full and three-quarter length.
+6. **The set**: 16 pictures (one lingerie view, the back, with image 7's face by HyperSwap), captions describing
+   everything but her identity, trained as `lt_9118b6974532` (rank 16, 1200 steps, lr 1e-4, 768 px).
+
+Licences of what was used: FLUX.2 [klein] 4B (Apache-2.0), InsightFace buffalo_l models (non-commercial research; the
+owner's rule allows it), HyperSwap 1c (ResearchRAIL-MS), GFPGAN 1.4 (Apache-2.0), MediaPipe Pose Landmarker (Apache-2.0),
+Qwen 3.6 35B-A3B (the vision ages; Apache-2.0), mflux 0.24.0 (MIT). Elin's pictures and LoRA weights stay on the Mac and
+in the owner's scratch space; none are committed here.
+
 ## The pavilion: the real set as the picture to edit
 
 A house drawn from words is a new house every time. The pavilion's shots start from a picture of the set itself and
