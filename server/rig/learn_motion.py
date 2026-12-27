@@ -35,7 +35,8 @@ def download(yt, folder):
     url = f"https://www.youtube.com/watch?v={yt['id']}"
     # ffmpeg sometimes can't cut the 720p stream (it exits 8 on a refused read): then 480p, as --yt-pick reads it
     last = None
-    for fmt in (opts["format"], "bv*[height<=480][ext=mp4]/bv*[height<=480]", "b[height<=480]"):
+    fmts = (opts["format"], "bv*[height<=480][ext=mp4]/bv*[height<=480]", "bv*[height<=720]/bv*/b")
+    for fmt in fmts:
         for p in glob.glob(os.path.join(folder, "video.*")):
             os.remove(p)
         try:
@@ -46,8 +47,8 @@ def download(yt, folder):
         except yt_dlp.utils.DownloadError as e:
             say("download failed at", fmt.split("/")[0], type(e).__name__)
             last = e
-    if last is not None:
-        raise last
+    if last is not None:   # yt-dlp's own message names the video: the log keeps counts only
+        raise RuntimeError(f"the YouTube segment could not be downloaded ({len(fmts)} formats tried)")
     got = [p for p in glob.glob(os.path.join(folder, "video.*")) if not p.endswith((".part", ".ytdl"))]
     if not got:
         raise RuntimeError("yt-dlp gave no video for that segment")

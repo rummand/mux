@@ -217,11 +217,14 @@ EOF
   MID=$(printf %s "$ST" | js 'console.log(j.stats.motion_id)')
   curl -s "http://127.0.0.1:8319/v1/scenes/motions/$MID" > "$W/clip.json"
   "$PY" -I -c "import json;c=json.load(open('$W/clip.json'));print('  clip:', c.get('frames'), 'frames', c.get('error', ''))"
-  # the walk starts 3.5 m further down the room, so the sofa and table at its far end stay small behind her
+  # the walk starts 3.5 m further down the room (the sofa and table at its far end stay small behind her) and on the
+  # room's middle line (a walk that drifts sideways keeps clear of the curtains by the glass); the path is printed
   "$PY" -I -c "
 import json; p='$W/clip.json'; c=json.load(open(p))
-c['hips']=[[h[0], h[1] - 3.5, h[2]] for h in c['hips']]
-c['feet']={k: [[q[0], q[1] - 3.5, q[2]] for q in v] for k, v in c['feet'].items()}
+h=c['hips']; mx=sum(q[0] for q in h)/len(h); st=max(1, c['fps']//2)
+print('  path (m, every 0.5 s):', [(round(q[0]-h[0][0],2), round(q[1]-h[0][1],2)) for q in h[::st]])
+c['hips']=[[q[0] - mx, q[1] - 3.5, q[2]] for q in h]
+c['feet']={k: [[q[0] - mx, q[1] - 3.5, q[2]] for q in v] for k, v in c['feet'].items()}
 json.dump(c, open(p, 'w'))"
   echo "→ 5 s full-body on the Performer"
   render "$W/clip.json" "$W/r" seconds=5
