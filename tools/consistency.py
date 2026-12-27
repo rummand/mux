@@ -307,6 +307,10 @@ def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
                     face_fix(mux, recipe, path, r["box"], loras, seed, face)
                     path.with_suffix(".fixed").write_text("")
                     r = sc(path); r["before_fix"] = before
+                    if (r["score"] or -1) < (before or -1):   # the fix made her less herself: keep the picture as it came
+                        raw = path.with_name(path.stem + ".raw.jpeg")
+                        Image.open(raw).save(path, quality=93)
+                        r = sc(path); r["before_fix"] = before; r["fix_kept"] = False
                     print(f"  face fixed: {before} → {r['score']}", flush=True)
                 r.update(file=path.name, shot=s["id"], seed=seed, slot=k, tries=extra + 1)
                 print(f"  score {r['score']} (faces {r['faces']})", flush=True)
@@ -330,7 +334,7 @@ def _font(size: int):
 def ai_label(im: Image.Image) -> Image.Image:
     """The AI label every picture made here carries (Thread's rule): a dark pill, bottom right."""
     d = ImageDraw.Draw(im)
-    f = _font(max(12, im.height // 40))
+    f = _font(min(28, max(12, im.height // 40)))
     text = "AI-generated"
     w = d.textlength(text, font=f)
     pad = f.size // 2
@@ -371,7 +375,7 @@ def cmd_sheet(a, recipe: dict, work: Path):
         row = ts + [gap] + ns
         W = sum(t.width for t in row) + 6 * len(row)
         img = Image.new("RGB", (W, H + 30 + 34), (250, 248, 244))
-        ImageDraw.Draw(img).text((6, 4), f"{s['id']}   old (lookbook, 4 models) | new (LoRA{' + the set plate' if s.get('plate') else ''})", font=fb, fill=(10, 10, 10))
+        ImageDraw.Draw(img).text((6, 4), f"{s['id']}   old (lookbook, 4 models) | new ({'image-edit, her face crop' if a.lora == 'none' else 'LoRA'}{' + the set plate' if s.get('plate') else ''})", font=fb, fill=(10, 10, 10))
         x = 0
         for t in row:
             img.paste(t, (x, 34)); x += t.width + 6
