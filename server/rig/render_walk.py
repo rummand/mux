@@ -45,6 +45,12 @@ if TARGETS:
     say("targets", json.dumps(TARGETS))
 rig = HS.add_builtin_rig(h, "game_engine")
 ud = LS.get_user_data()
+# Thread's real pavilion (pavilion_scene: its geometry, the bible's materials, its cameras and golden-hour sun) and the
+# look: "clay" (grey, as before), "paper" (white card in the real light) or "shaded" (skin, hair, a black dress)
+PAV = job.get("room") == "pavilion"
+LOOK = job.get("look", "shaded" if PAV else "clay")
+if PAV:
+    import pavilion_scene as PS, haul_scene as HC
 # the try-on haul (film_lib): a hand-keyed shot, or any clip in the haul's room; the shot decides outfit, dress and face
 SHOT, HAUL, ROOM_OFF = None, bool(job.get("shot") or job.get("room") == "haul"), (0.0, 0.0)
 if HAUL:
@@ -53,6 +59,7 @@ if HAUL:
     _AW = rig.matrix_world
     REST = {b.name: {"parent": b.parent.name if b.parent else None, "head": list(_AW @ b.head_local), "tail": list(_AW @ b.tail_local),
                      "matrix": [list(r) for r in (_AW.to_3x3() @ b.matrix_local.to_3x3())]} for b in rig.data.bones}
+    if PAV: FL.SEAT_H = PS.SEAT_TOP                       # the real sofa's seat
     ROOM = FL.haul_room(FL.Target(REST))
     if job.get("shot"):
         SHOT = FL.shot(job["shot"], REST, fps=FPS, seed=int(job.get("seed", 0)))
@@ -85,20 +92,27 @@ if FACE_KEYS:                                              # the 52 ARKit face s
 
 # --- materials, room, camera, lights ---------------------------------------------------------------------------------
 def mat(name, rgb, rough=0.6):
-    m = bpy.data.materials.new(name); m.use_nodes = True
+    m = bpy.data.materials.new(name); m.use_nodes = True; m.use_fake_user = True
     b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (*rgb, 1); b.inputs["Roughness"].default_value = rough
     return m
 clay, dark, room = mat("clay", (0.42, 0.42, 0.42)), mat("dark", (0.06, 0.06, 0.06), 0.4), mat("room", (0.30, 0.30, 0.31), 0.8)
 teeth_m, tongue_m = mat("teeth", (0.7, 0.7, 0.68), 0.35), mat("tongue", (0.36, 0.3, 0.3), 0.5)
 cloth_m, dress_m, belt_m = mat("outfit", (0.55, 0.55, 0.54), 0.75), mat("dress", (0.66, 0.65, 0.63), 0.7), mat("belt", (0.2, 0.2, 0.2), 0.5)
-for o in [o for o in bpy.data.objects if o.type == "MESH"]:
-    n = o.name.lower()
-    o.data.materials.clear()
-    o.data.materials.append(cloth_m if "suit" in n else teeth_m if "teeth" in n else tongue_m if "tongue" in n else dark if any(k in n for k in ("eye", "high-poly", "brow", "lash")) else clay)
+if LOOK == "clay":
+    for o in [o for o in bpy.data.objects if o.type == "MESH"]:
+        n = o.name.lower()
+        o.data.materials.clear()
+        o.data.materials.append(cloth_m if "suit" in n else teeth_m if "teeth" in n else tongue_m if "tongue" in n else dark if any(k in n for k in ("eye", "high-poly", "brow", "lash")) else clay)
+else:
+    import person_look as PLK
+    say("look", LOOK, json.dumps(PLK.dress_person(h, LOOK, ud, teeth_m, tongue_m, cloth_m)))
+    dress_m, belt_m = PLK.dress_materials(LOOK)        # after the skin: MPFB clears unused materials as it sets one
 def box(name, x, y, z, sx, sy, sz, m=room):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x + ROOM_OFF[0], y + ROOM_OFF[1], z)); o = bpy.context.object; o.name = name
     o.scale = (sx, sy, sz); o.data.materials.append(m); return o
 Y0, Y1 = -10.0, 7.0                                          # the room's length along the walk (she walks toward -Y)
+if PAV:                                                      # the real room comes once the walk's line is known
+    box = lambda *a, **k: None
 box("floor", 0, (Y0 + Y1) / 2, -0.01, 3.6, Y1 - Y0, 0.02)
 box("ceiling", 0, (Y0 + Y1) / 2, 2.71, 3.6, Y1 - Y0, 0.02)
 box("wall_right", -1.8, (Y0 + Y1) / 2, 1.35, 0.1, Y1 - Y0, 2.7)          # her right: the oak wall, sofa, sideboard
@@ -110,11 +124,14 @@ box("sill", 1.8, (Y0 + Y1) / 2, 0.02, 0.08, Y1 - Y0, 0.04, dark)
 for y in (4.5, 3.6, -3.0, -6.5): box("curtain", 1.45, y, 1.33, 0.12, 0.7, 2.62)
 # only a sofa and a low table, far behind her start (the owner, 2026-12-27: grey boxes near the camera become stone
 # blocks once LTX paints the room)
-if HAUL:                                                     # the haul: a real sofa she sits on, a low table by the glass
+if HAUL and not PAV:                                         # the haul: a real sofa she sits on, a low table by the glass
     SOFA = HC.build_sofa(ROOM, ROOM_OFF, room, mat("cushion", (0.36, 0.36, 0.36), 0.85))
     HC.collide([bpy.data.objects["floor"]], friction=0.5, thickness=0.012)
 else:
     box("sofa", -1.15, 5.6, 0.36, 0.9, 2.3, 0.72); box("table", -0.55, 5.0, 0.2, 0.8, 0.8, 0.4)
+if PAV:
+    for o in [o for o in bpy.data.objects if o.type == "MESH" and o.name.startswith(("floor", "ceiling", "wall", "door", "mullion", "sill", "curtain"))]:
+        bpy.data.objects.remove(o, do_unlink=True)
 
 cam_d, cam_z = float(job.get("camera_distance", 3.1)), float(job.get("camera_height", 0.95))
 cd = bpy.data.cameras.new("cam"); cd.lens = float(job.get("lens", 35)); cam = bpy.data.objects.new("cam", cd)
@@ -124,8 +141,8 @@ def light(name, kind, energy, loc, rot=(0, 0, 0), size=1.0):
     d = bpy.data.lights.new(name, kind); d.energy = energy
     if kind == "AREA": d.size = size
     o = bpy.data.objects.new(name, d); o.location = loc; o.rotation_euler = rot; bpy.context.scene.collection.objects.link(o); return o
-sun = light("window", "SUN", 3.0, (0, 0, 5), (math.radians(60), math.radians(-35), math.radians(-70)))
-key = light("key", "AREA", 220, (0, 0, 2.6), (0, 0, 0), 2.5)
+sun = light("window", "SUN", 0.0 if PAV else 3.0, (0, 0, 5), (math.radians(60), math.radians(-35), math.radians(-70)))
+key = light("key", "AREA", 0.0 if PAV else 220, (0, 0, 2.6), (0, 0, 0), 2.5)
 w = bpy.context.scene.world or bpy.data.worlds.new("w"); bpy.context.scene.world = w; w.use_nodes = True
 w.node_tree.nodes["Background"].inputs[0].default_value = (0.32, 0.33, 0.34, 1); w.node_tree.nodes["Background"].inputs[1].default_value = 0.8
 
@@ -219,6 +236,22 @@ if CLIP:
         dist = float(job["view_m"]) * cd.lens / 24
         cam.rotation_euler = (math.radians(90), 0, 0)
         say("framing", job.get("framing"), "aim", AIM, "distance %.2f m" % dist)
+    PAVR = None
+    if PAV:                                               # stand the take on its line in the real room, Thread's camera
+        fr0, frN = frames[0]["pelvis"], frames[N - 1]["pelvis"]
+        ROOT = PS.root_for((fr0[0], fr0[1]), (frN[0], frN[1]), float(job.get("line_z", -0.9)), float(job.get("end_x", 2.1)))
+        PAVR = PS.build(ROOT, "paper" if LOOK == "paper" else "shaded")
+        CAMN = job.get("pavilion_camera", "inside")
+        cpos, ctarget, cf = PS.camera(CAMN, cam, ROOT, W, H)
+        CAM_Q = cam.rotation_quaternion.copy(); CAM_P = cam.location.copy()
+        sun_o, toward, az = PS.sky(ROOT, strength=float(job.get("sky", 0.6)))
+        sun_o.data.energy *= float(job.get("sun_gain", 5.0))
+        DRIFT = PS.drift(N, FPS, int(job.get("seed", 0)) + 11, deg=float(job.get("handheld", 0.12)))
+        cd.dof.use_dof = True; cd.dof.focus_object = rig; cd.dof.focus_subtarget = "spine_03"
+        cd.dof.aperture_fstop = float(job.get("fstop", 2.8))
+        say("pavilion", CAMN, "lens", cf, "f/%s" % cd.dof.aperture_fstop, "sun az %.1f" % az, "line z", job.get("line_z", -0.9),
+            "ends at x", job.get("end_x", 2.1), "parts", len(PAVR["objects"]),
+            "walk %.2f,%.2f -> %.2f,%.2f" % (fr0[0], fr0[1], frN[0], frN[1]))
     FIXED = None                                          # a still camera (learning a render back: travel must show)
     if job.get("camera") == "fixed":
         FIXED = (((cam_d + 3.0, (ys[0] + ys[-1]) / 2, cam_z), (math.radians(90), 0, math.radians(90))) if job.get("view") == "side"
@@ -230,7 +263,13 @@ if CLIP:
             pb = pbs[name]; pb.rotation_quaternion = q; pb.location = loc
             for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
                 pb.keyframe_insert("rotation_quaternion", frame=kf); pb.keyframe_insert("location", frame=kf)
-        if FIXED:
+        if PAV:                                           # Thread's camera, held: a small seeded wander
+            pan, tilt, roll, dx, dy, dz = DRIFT[f - 1]
+            from mathutils import Euler
+            cam.rotation_quaternion = CAM_Q @ Euler((math.radians(tilt), math.radians(pan), math.radians(roll))).to_quaternion()
+            cam.location = CAM_P + CAM_Q @ Vector((dx, dy, dz))
+            cam.keyframe_insert("rotation_quaternion", frame=f + PRE)
+        elif FIXED:
             cam.location, cam.rotation_euler = FIXED
             if job.get("view") == "side":
                 for o in bpy.data.objects:
@@ -255,6 +294,20 @@ elif SHOT:
         ML.add_head(T, fr, *SHOT["head"].get(f, (0, 0, 0)))
     scn.frame_end = N
     cd.sensor_fit = "HORIZONTAL"
+    if PAV:                                               # the shot about the real sofa's seat, in the real room
+        ROOT = PS.root_seat()
+        PAVR = PS.build(ROOT, "paper" if LOOK == "paper" else "shaded")
+        sun_o, toward, az = PS.sky(ROOT, strength=float(job.get("sky", 0.6)))
+        sun_o.data.energy *= float(job.get("sun_gain", 5.0))
+        HC.collide([o for o in PAVR["objects"] if o.name.startswith(("pav_sofa", "pav_table", "pav_House"))], friction=2.0)
+        DRIFT = PS.drift(N, FPS, int(job.get("seed", 0)) + 11, deg=float(job.get("handheld", 0.12)))
+        cd.dof.use_dof = True; cd.dof.focus_object = rig; cd.dof.focus_subtarget = "spine_03"
+        cd.dof.aperture_fstop = float(job.get("fstop", 2.8))
+        moved = 0
+        for k_, (loc, look, lens) in enumerate(SHOT["camera"]):
+            nl, nlens, m_ = PS.keep_inside(loc, look, lens, ROOT); moved += m_
+            SHOT["camera"][k_] = (nl, look, nlens)
+        say("pavilion", "seat", PS.SEAT, "seat top", PS.SEAT_TOP, "camera keys moved inside", moved, "of", len(SHOT["camera"]))
     for f in range(1, N + 1):
         fr = frames[f - 1]
         lp = ML.local_pose(T, fr["rot"], fr["pelvis"])
@@ -264,6 +317,10 @@ elif SHOT:
                 pb.keyframe_insert("rotation_quaternion", frame=kf); pb.keyframe_insert("location", frame=kf)
         loc, look, lens = SHOT["camera"][f - 1]
         HC.look_at(cam, loc, look); cd.lens = lens
+        if PAV:
+            from mathutils import Euler
+            pan, tilt, roll, dx, dy, dz = DRIFT[f - 1]
+            cam.rotation_euler.rotate(cam.rotation_euler.to_quaternion() @ Euler((math.radians(tilt), math.radians(pan), math.radians(roll))).to_quaternion() @ cam.rotation_euler.to_quaternion().inverted())
         for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
             cam.keyframe_insert("location", frame=kf); cam.keyframe_insert("rotation_euler", frame=kf); cd.keyframe_insert("lens", frame=kf)
         key.location = (loc[0] + 0.9, loc[1] + 0.8, 2.5); key.keyframe_insert("location", frame=f + PRE)
@@ -328,9 +385,10 @@ if FACE_KEYS:                                              # the face, keyed eve
 
 if job.get("dress"):                                       # the dress (haul_scene): worn and skinned, or held on its hanger
     if job["dress"] == "worn":
-        dress, belt, dinfo = HC.make_worn(h, rig, dress_m, belt_m, PRE + N)
+        dress, belt, dinfo = HC.make_worn(h, rig, dress_m, belt_m, PRE + N, long=bool(job.get("dress_long", PAV)))
     else:
-        dress, dinfo = HC.make_held(h, rig, dress_m, dark, "hand_l", 1, PRE + N, lie=job.get("dress_lie", True))
+        dress, dinfo = HC.make_held(h, rig, dress_m, dark, "hand_l", 1, PRE + N, lie=job.get("dress_lie", True),
+                                   long=bool(job.get("dress_long", PAV)))
     say("dress", job["dress"], json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in dinfo.items()}))
     HC.collide([h] + [o for o in bpy.data.objects if o.type == "MESH" and "suit" in o.name.lower()])
     say("cloth", "simulating", PRE + N, "frames")
@@ -347,6 +405,14 @@ if job.get("engine") == "workbench":                      # a quick look (no mat
     r.engine = "BLENDER_WORKBENCH"; scn.display.shading.light = "STUDIO"; scn.display.shading.color_type = "SINGLE"
 elif job.get("engine") == "cycles":                       # a check on a machine with no GPU (few samples, the CPU)
     r.engine = "CYCLES"; scn.cycles.device = "CPU"; scn.cycles.samples = int(job.get("samples", 16))
+elif PAV or job.get("engine") == "cycles_gpu":            # the real room: path traced on the Mac's GPU (Metal)
+    r.engine = "CYCLES"; scn.cycles.samples = int(job.get("samples", 64))
+    try:
+        cp = bpy.context.preferences.addons["cycles"].preferences; cp.compute_device_type = "METAL"; cp.get_devices()
+        for d in cp.devices: d.use = True
+        scn.cycles.device = "GPU"
+    except Exception as e:  # noqa: BLE001
+        say("gpu", "not used:", type(e).__name__)
 else:
     try: r.engine = "BLENDER_EEVEE_NEXT"
     except TypeError: r.engine = "BLENDER_EEVEE"
@@ -354,6 +420,14 @@ r.resolution_x, r.resolution_y, r.resolution_percentage = W, H, int(job.get("per
 r.image_settings.file_format = "PNG"; r.filepath = os.path.join(OUT, "f_")
 try: scn.view_settings.view_transform = "AgX"
 except TypeError: pass
+if r.engine == "CYCLES":
+    scn.cycles.use_denoising = True
+if PAV:                                                   # a camera: shutter 180 degrees, the room's exposure, AgX punchy
+    r.use_motion_blur = bool(job.get("motion_blur", True)); r.motion_blur_shutter = 0.5
+    scn.view_settings.exposure = float(job.get("exposure", -1.0))
+    try: scn.view_settings.look = "AgX - Punchy"
+    except TypeError: pass
+    scn.cycles.max_bounces = 6
 try: scn.eevee.taa_render_samples = int(job.get("samples", 32))
 except AttributeError: pass
 say("render", N, "frames", f"{W}x{H}")
@@ -362,8 +436,14 @@ if job.get("only"):                                       # a few stills (a chec
     for f in job["only"]:
         scn.frame_set(PRE + int(f)); r.filepath = os.path.join(OUT, "f_%04d.png" % int(f)); bpy.ops.render.render(write_still=True)
 else:
-    bpy.ops.render.render(animation=True)
-    if PRE:                                               # numbered from 1 again, as the encoders expect
-        for f in range(1, N + 1):
-            os.replace(os.path.join(OUT, "f_%04d.png" % (f + PRE)), os.path.join(OUT, "f_%04d.png" % f))
+    def sequence(prefix):
+        r.filepath = os.path.join(OUT, prefix); bpy.ops.render.render(animation=True)
+        if PRE:                                           # numbered from 1 again, as the encoders expect
+            for f in range(1, N + 1):
+                os.replace(os.path.join(OUT, "%s%04d.png" % (prefix, f + PRE)), os.path.join(OUT, "%s%04d.png" % (prefix, f)))
+    sequence("f_")
+    if PAV and CLIP and job.get("passes", True):                   # what the AI pass and the plate comp need (ai_pass.py)
+        import pavilion_passes as PP
+        PP.write_camera(os.path.join(OUT, "camera.json"), cam, CAM_P, CAM_Q, DRIFT, W, H, CAMN, ROOT, PRE)
+        PP.passes(OUT, PAVR["objects"], sequence, scn, PRE)
 say("done")

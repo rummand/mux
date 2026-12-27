@@ -59,8 +59,9 @@ def build_sofa(room, off, room_m, cushion_m):
     return out
 
 
-def _shaped(h):
-    """The base mesh's vertices as shaped (targets on), at rest, every vertex (helpers too): masks and the armature off."""
+def _shaped(h, normals=False):
+    """The base mesh's vertices as shaped (targets on), at rest, every vertex (helpers too): masks and the armature off.
+    With normals: (co, normals)."""
     keep = []
     for m in h.modifiers:
         keep.append((m, m.show_viewport)); m.show_viewport = False
@@ -68,10 +69,12 @@ def _shaped(h):
     dg = bpy.context.evaluated_depsgraph_get()
     me = h.evaluated_get(dg).to_mesh()
     co = [h.matrix_world @ v.co for v in me.vertices]
+    R = h.matrix_world.to_3x3()
+    nr = [(R @ v.normal).normalized() for v in me.vertices] if normals else None
     h.evaluated_get(dg).to_mesh_clear()
     for m, v in keep:
         m.show_viewport = v
-    return co
+    return (co, nr) if normals else co
 
 
 def _dominant(h, bones):
@@ -83,10 +86,15 @@ def _dominant(h, bones):
     return out
 
 
-def dress_parts(h, rig, hem_below_knee=0.08):
+SLEEVE = ("upperarm_l", "upperarm_r", "upperarm_twist_01_l", "upperarm_twist_01_r")
+
+
+def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=False):
     """The dress on this body, at rest: (verts, faces, weights {vert: {bone: w}}, pins [0..1], info). Bodice from the
-    tights helper over the torso, skirt an A-line from the waist to just under the knee."""
-    co = _shaped(h)
+    tights helper over the torso, skirt an A-line from the waist to just under the knee. long: a maxi skirt to just
+    over the ankle (the shirt dress); flare: how much the skirt widens per metre below the hips; sleeves: the upper arms
+    covered to the elbow (a shirt's sleeves rolled up), from the body's own skin pushed out 6 mm."""
+    co, nr = _shaped(h, normals=True)
     bones = {b.name for b in rig.data.bones}
     dom = _dominant(h, bones)
     gi = {g.name: g.index for g in h.vertex_groups}
@@ -95,6 +103,7 @@ def dress_parts(h, rig, hem_below_knee=0.08):
     AW = rig.matrix_world
     hip_z = (AW @ rig.data.bones["thigh_l"].head_local).z
     knee_z = (AW @ rig.data.bones["calf_l"].head_local).z
+    ankle_z = (AW @ rig.data.bones["foot_l"].head_local).z
     body = [i for i, v in enumerate(h.data.vertices) if ing(v, "body")]
     torso_body = [i for i in body if dom[i] in TORSO]
     # the waist: the narrowest torso between a little above the hips and the ribs
@@ -108,17 +117,22 @@ def dress_parts(h, rig, hem_below_knee=0.08):
     waist_z = best[0] if best else hip_z + 0.18
     # the bodice: the tights helper's torso above the waist
     names = {g.index: g.name for g in h.vertex_groups}
-    sel = [i for i, v in enumerate(h.data.vertices) if ing(v, "helper-tights") and dom[i] in TORSO and co[i].z >= waist_z - 0.035]
-    idx = {i: k for k, i in enumerate(sel)}
-    verts = [tuple(co[i]) for i in sel]
+    if sleeves:   # a shirt's top: the body's own skin over the torso and the upper arms, 5 mm out, one piece (no seam)
+        sel = [i for i in body if dom[i] in TORSO + SLEEVE and co[i].z >= waist_z - 0.035]
+        idx = {i: k for k, i in enumerate(sel)}
+        verts = [tuple(co[i] + nr[i] * 0.005) for i in sel]
+    else:
+        sel = [i for i, v in enumerate(h.data.vertices) if ing(v, "helper-tights") and dom[i] in TORSO and co[i].z >= waist_z - 0.035]
+        idx = {i: k for k, i in enumerate(sel)}
+        verts = [tuple(co[i]) for i in sel]
     faces = [[idx[i] for i in p.vertices] for p in h.data.polygons if all(i in idx for i in p.vertices)]
     weights = [{names[g.group]: g.weight for g in h.data.vertices[i].groups if names[g.group] in bones and g.weight > 0.01} for i in sel]
     pins = [1.0] * len(sel)
     nb = len(verts)
     # the skirt, ring by ring
     legs = [i for i in body if dom[i] in ("pelvis", "spine_01", "thigh_l", "thigh_r", "calf_l", "calf_r")]
-    top, hem = waist_z + 0.025, knee_z - hem_below_knee
-    NR, NS = 18, 56
+    top, hem = waist_z + 0.025, (ankle_z + 0.07 if long else knee_z - hem_below_knee)
+    NR, NS = (28 if long else 18), 56
     rings = [top + (hem - top) * (k / (NR - 1)) ** 1.15 for k in range(NR)]
     cy_of = lambda zz: sum(co[i].y for i in torso_body if abs(co[i].z - zz) < 0.02) / max(1, sum(1 for i in torso_body if abs(co[i].z - zz) < 0.02))
     cy = cy_of(hip_z + 0.05)
@@ -134,7 +148,7 @@ def dress_parts(h, rig, hem_below_knee=0.08):
         for s in range(NS):
             th = 2 * math.pi * s / NS
             ease = 0.012 + 0.012 * min(1.0, (top - zz) / max(0.01, top - widest))
-            r = r_body(zz, th) + ease if zz >= widest else max(r_body(zz, th) + 0.02, r_hip[s] + 0.016 + (widest - zz) * 0.27)
+            r = r_body(zz, th) + ease if zz >= widest else max(r_body(zz, th) + 0.02, r_hip[s] + 0.016 + (widest - zz) * flare)
             rs.append(r)
         rs = [sum(rs[(s + j) % NS] for j in (-2, -1, 0, 1, 2)) / 5 for s in range(NS)]
         if k == 0:
@@ -175,9 +189,10 @@ def _cloth(o, pin, quality=8, bending=0.4, mass=0.25, start=1, end=250):
     return c
 
 
-def make_worn(h, rig, dress_m, belt_m, end):
-    """The dress she wears: skinned, its skirt a cloth pinned at the waist, a belt band at the waist."""
-    verts, faces, weights, pins, info = dress_parts(h, rig)
+def make_worn(h, rig, dress_m, belt_m, end, long=False):
+    """The dress she wears: skinned, its skirt a cloth pinned at the waist, a belt band at the waist. long: the long
+    shirt dress (to the ankle, a narrower flare, sleeves to the elbow)."""
+    verts, faces, weights, pins, info = dress_parts(h, rig, long=long, flare=0.15 if long else 0.27, sleeves=long)
     o = _mesh("dress", verts, faces, dress_m)
     groups = {}
     for i, w in enumerate(weights):
@@ -209,11 +224,11 @@ def make_worn(h, rig, dress_m, belt_m, end):
     return o, belt, info
 
 
-def make_held(h, rig, dress_m, hanger_m, bone, frame, end, flat=0.18, lie=True):
+def make_held(h, rig, dress_m, hanger_m, bone, frame, end, flat=0.18, lie=True, long=False):
     """The dress held up on its hanger in a hand: the same dress, flattened, its shoulders pinned to the hanger, the
     hanger in the hand's grip. It starts lying out toward the camera above her lap (clear of everything) and drapes by
     cloth during the shot's pre-roll."""
-    verts, faces, _, _, info = dress_parts(h, rig)
+    verts, faces, _, _, info = dress_parts(h, rig, long=long, flare=0.15 if long else 0.27, sleeves=long)
     cy, top = info["cy"], info["top"]
     v2 = [(x, cy + (y - cy) * flat, z) for x, y, z in verts]
     hook = Vector((0.0, cy, top + 0.02))
