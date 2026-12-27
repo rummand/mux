@@ -39,8 +39,8 @@ server/rig/render_performance.py (MPFB's MakeHuman human with the CC0 faceunits0
 Motions (Thread's Character Studio: body motion clips from CMU's capture or learned from a video; motions.py and
 docs/motion.md). Learning is a job like the others (queue, memory gate, watchdog), run in the motion venv.
   GET  /v1/scenes/motions?q=&limit=  ·  GET /v1/scenes/motions/{id}?walk=&seconds=&start=&end=&fps=&rate=
-  POST /v1/scenes/motions/learn {video_b64 | youtube_url+start+end, name?, fps?} → 202 {id: "motion_…", status}
-  GET  /v1/scenes/motions/learn/{id} → {…, stats?: {motion_id, frames, found, of}}  ·  POST …/learn/{id}/cancel
+  POST /v1/scenes/motions/learn {video_b64 | youtube_url+start+end, name?, fps?, engine?} → 202 {id: "motion_…", status}
+  GET  /v1/scenes/motions/learn/{id} → {…, engine, stats?: {motion_id, engine, frames, found, of, root, metres}}  ·  POST …/learn/{id}/cancel
   POST /v1/scenes/motions/youtube-search {q, limit?} → {object: "list", data: [{id, title, channel, duration, url, thumbnail}]}
 A performance with take.body ({motion, start?, rate?} or {clip}) renders the whole body walking (server/rig/render_walk.py).
 
@@ -122,6 +122,7 @@ class Job:
         self.stats = None
         self.cameras = [c["id"] for c in req["cameras"]] if kind == "render" else []
         self.passes = list(req["passes"]) if kind == "render" else []
+        self.engine = req.get("engine") if kind == "motion" else None   # learning: which pose engine reads the video
         self.need_gb = {"render": NEED_GB, "performance": PERF_NEED_GB, "motion": MO.NEED_GB, "bodyfit": BODYFIT_NEED_GB, "body": BODY_NEED_GB}[kind]
         self.result = None   # bodies: what the caller reads (dials and numbers; never anything of a photo)
         self.overlays = []   # a fit's overlay files, when asked for
@@ -136,6 +137,8 @@ class Job:
                "progress": round(self.progress, 3), "model": ROUTE, "created_at": int(self.created)}
         if self.kind == "render":
             out.update(cameras=self.cameras, passes=self.passes)
+        if self.engine:
+            out["engine"] = self.engine
         if self.error:
             out["error"] = self.error
         if self.stats:
@@ -405,10 +408,10 @@ def learn(job, req):
 
     state, took = blender(job, cmd, env, on_line)
     clip = json.load(open(spec["out"]))
-    mid = MO.save_learned(clip, req["name"], req["kind"], {k: got[k] for k in ("found", "of") if k in got})
+    mid = MO.save_learned(clip, req["name"], req["kind"], {k: got[k] for k in ("found", "of", "engine", "root") if k in got})
     os.unlink(spec["out"])
     log(f"motion learned: {got.get('frames')} frames, a person in {got.get('found')} of {got.get('of')}")
-    return {"motion_id": mid, "seconds": round(took, 1), "peak_gb": round(state["peak"], 2), **got}
+    return {"motion_id": mid, "seconds": round(took, 1), "peak_gb": round(state["peak"], 2), "engine": req["engine"], **got}
 
 
 def mpfb_data():
@@ -838,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
                 req = MO.validate_learn(b)
             except MO.BadInput as e:
                 return self._error(400, str(e))
-            missing = MO.backend_missing()
+            missing = MO.backend_missing(req["engine"])
             if missing:
                 return self._error(503, missing, "backend_missing")
             why = busy_reason(MO.NEED_GB, "learning a motion")

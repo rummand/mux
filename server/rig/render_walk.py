@@ -194,13 +194,22 @@ if CLIP:
         dist = float(job["view_m"]) * cd.lens / 24
         cam.rotation_euler = (math.radians(90), 0, 0)
         say("framing", job.get("framing"), "aim", AIM, "distance %.2f m" % dist)
+    FIXED = None                                          # a still camera (learning a render back: travel must show)
+    if job.get("camera") == "fixed":
+        FIXED = (((cam_d + 3.0, (ys[0] + ys[-1]) / 2, cam_z), (math.radians(90), 0, math.radians(90))) if job.get("view") == "side"
+                 else ((sum(xs) / len(xs), ys[-1] - cam_d, cam_z), (math.radians(90 + float(job.get("camera_tilt", -2))), 0, 0)))
     for f in range(1, N + 1):
         fr = frames[f - 1]
         lp = ML.local_pose(T, fr["rot"], fr["pelvis"])
         for name, (q, loc) in lp.items():
             pb = pbs[name]; pb.rotation_quaternion = q; pb.location = loc
             pb.keyframe_insert("rotation_quaternion", frame=f); pb.keyframe_insert("location", frame=f)
-        if job.get("view") == "side":                     # a check of knees and posture: from her left, level
+        if FIXED:
+            cam.location, cam.rotation_euler = FIXED
+            if job.get("view") == "side":
+                for o in bpy.data.objects:
+                    if o.name.startswith(("mullion", "curtain", "sill")): o.hide_render = True
+        elif job.get("view") == "side":                     # a check of knees and posture: from her left, level
             cam.rotation_euler = (math.radians(90), 0, math.radians(90))
             cam.location = (cam_d + 1.0, ys[f - 1], cam_z)
             for o in bpy.data.objects:                    # through the glass side: no frames or curtains in the way

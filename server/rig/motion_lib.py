@@ -163,7 +163,8 @@ def vlerp(a, b, u):
 
 FORMAT = "mux.motion/1"
 # The bones a clip moves, named as the Performer's game_engine skeleton names them (Unreal-mannequin style), parents
-# first. Fingers are not in a clip (the CMU capture has none); the renderer gives the hands a relaxed curl.
+# first. Fingers are not bones of a clip (the CMU capture has none): the renderer gives the hands a relaxed curl, or
+# the clip's optional `curl` (each hand's finger bend in degrees per frame) when it was learned with the hands seen.
 CANON = ("pelvis", "spine_01", "spine_02", "spine_03", "neck_01", "head",
          "clavicle_l", "upperarm_l", "lowerarm_l", "hand_l", "clavicle_r", "upperarm_r", "lowerarm_r", "hand_r",
          "thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r")
@@ -786,6 +787,8 @@ def cut(clip, a, b):
     out["rot"] = {k: v[a:b] for k, v in clip["rot"].items()}
     out["feet"] = {k: v[a:b] for k, v in clip["feet"].items()}
     out["contacts"] = {k: v[a:b] for k, v in clip.get("contacts", {}).items()}
+    if "curl" in clip:
+        out["curl"] = {k: v[a:b] for k, v in clip["curl"].items()}
     return out
 
 
@@ -841,6 +844,13 @@ def check_clip(c, where="motion"):
             raise BadInput(f"{where}.contacts.{k} is not heel_l, toe_l, heel_r or toe_r")
         if not isinstance(v, str) or len(v) != n or set(v) - {"0", "1"}:
             raise BadInput(f"{where}.contacts.{k} must be {n} characters of 0 and 1")
+    cu = c.get("curl")   # optional (a clip learned with the hands seen): each finger joint's bend, degrees per frame
+    if cu is not None:
+        if not isinstance(cu, dict) or set(cu) - {"l", "r"}:
+            raise BadInput(f"{where}.curl must be {{l, r}}: each hand's finger bend in degrees per frame")
+        for k, v in cu.items():
+            if not isinstance(v, list) or len(v) != n or not all(_finite(x) and 0 <= x <= 90 for x in v):
+                raise BadInput(f"{where}.curl.{k} must be {n} numbers of degrees from 0 to 90")
     return c
 
 
@@ -952,9 +962,12 @@ def _fill(t, W):
 
 
 def finger_curl(t, W, deg=12.0):
-    """A relaxed hand: each finger joint bends a little toward the palm (the capture has no fingers)."""
+    """A relaxed hand: each finger joint bends a little toward the palm (the capture has no fingers). `deg` is one bend
+    for both hands or (left, right)."""
+    dl, dr = deg if isinstance(deg, (tuple, list)) else (deg, deg)
     for n in t.order:
         if re.match(r"(index|middle|ring|pinky)_0[123]_[lr]$", n):
+            deg = dl if n.endswith("_l") else dr
             p = t.rest[n]["parent"]
             # curl about the axis across the hand: the bone's own x at rest (MakeHuman fingers' x runs across the palm)
             axis_rest = qrot(t.R[n], (1, 0, 0))
@@ -1023,10 +1036,13 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
     if feet:
         clean_feet(t, clip, frames, s, notes)
         toes_above_floor(t, frames, notes)
+    cu = clip.get("curl")     # a clip learned with the hands seen carries each hand's finger bend per frame
     if human:
-        humanize(t, frames, clip["fps"], notes, seed=seed, fingers=fingers)
-    for fr in frames:
-        if fingers and not human:
+        humanize(t, frames, clip["fps"], notes, seed=seed, fingers=fingers and not cu)
+    for fi, fr in enumerate(frames):
+        if fingers and cu and fi < len(cu["l"]):
+            finger_curl(t, fr["rot"], deg=(cu["l"][fi], cu["r"][fi]))
+        elif fingers and not human:
             finger_curl(t, fr["rot"])
         if limits:
             hold_bends(t, fr, notes)

@@ -649,6 +649,7 @@ class Motions(unittest.TestCase):
         self.assertRegex(mid, r"^learned-[0-9a-f]{16}$")
         S._queue.join()
         self.assertEqual((done["stats"]["found"], done["stats"]["of"]), (118, 120))
+        self.assertEqual((done["engine"], done["stats"]["engine"]), ("mediapipe", "mediapipe"), "without the pose3d venv: mediapipe")
         self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])), "nothing of the video stays")
         self.assertTrue(os.path.exists(os.path.join(S.WORK, j["id"]) + ".deleted"))
         st, c, _ = call("GET", f"/v1/scenes/motions/{mid}")
@@ -684,10 +685,14 @@ class Motions(unittest.TestCase):
                             ({"youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "end": 5}, "start"),
                             ({"youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "start": 0, "end": 31}, "at most 30"),
                             ({"youtube_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "start": 9, "end": 5}, "end"),
-                            ({"video_b64": MP4, "fps": 5}, "fps"), ({"video_b64": MP4, "name": ""}, "name")):
+                            ({"video_b64": MP4, "fps": 5}, "fps"), ({"video_b64": MP4, "name": ""}, "name"),
+                            ({"video_b64": MP4, "engine": "openpose"}, "engine")):
             st, e, _ = call("POST", "/v1/scenes/motions/learn", body)
             self.assertEqual(st, 400, (body.keys(), e))
             self.assertIn(words, e["error"]["message"])
+        st, e, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4, "engine": "rtmw-motionbert"})
+        self.assertEqual((st, e["error"]["type"]), (503, "backend_missing"))
+        self.assertIn("--setup-pose3d", e["error"]["message"])
         mode("fail")
         st, j, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4})
         done = wait(j["id"])

@@ -32,6 +32,11 @@ PYTHON = os.environ.get("MUX_MOTION_PYTHON", os.path.join(MOTION_HOME, "venv", "
 YTDLP = os.environ.get("MUX_MOTION_YTDLP", os.path.join(MOTION_HOME, "venv", "bin", "yt-dlp"))
 POSE_MODEL = os.environ.get("MUX_MOTION_POSE_MODEL", os.path.join(MOTION_HOME, "models", "pose_landmarker_heavy.task"))
 LEARN_SCRIPT = os.path.join(RIG, "learn_motion.py")
+# The "rtmw-motionbert" engine (deploy/motion.sh --setup-pose3d): its own venv (torch, onnxruntime, rtmlib) and models
+# copied in from the drive (det.onnx, rtmw.onnx, motionbert/ with its code and weights)
+POSE3D_PYTHON = os.environ.get("MUX_MOTION_POSE3D_PYTHON", os.path.join(MOTION_HOME, "pose3d-venv", "bin", "python"))
+POSE3D_MODELS = os.environ.get("MUX_MOTION_POSE3D_MODELS", os.path.join(MOTION_HOME, "pose3d"))
+ENGINES = ("rtmw-motionbert", "mediapipe")
 MAX_VIDEO_S = 30.0
 MAX_VIDEO_BYTES = 48 * 1024 * 1024
 MAX_BODY = 70 * 1024 * 1024
@@ -230,6 +235,8 @@ def retime(c, start, rate, fps):
     out["rot"] = {k: [v[i] for i in idx] for k, v in c["rot"].items()}
     out["feet"] = {k: [v[i] for i in idx] for k, v in c["feet"].items()}
     out["contacts"] = {k: "".join(v[i] for i in idx) if isinstance(v, str) else [v[i] for i in idx] for k, v in c.get("contacts", {}).items()}
+    if "curl" in c:
+        out["curl"] = {k: [v[i] for i in idx] for k, v in c["curl"].items()}
     return out
 
 
@@ -261,7 +268,10 @@ def validate_learn(b):
     fps = b.get("fps", 24)
     if isinstance(fps, bool) or not isinstance(fps, int) or not 12 <= fps <= 60:
         raise BadInput("fps must be a whole number from 12 to 60")
-    out = {"name": name.strip() if name else None, "fps": fps}
+    engine = b.get("engine")
+    if engine is not None and engine not in ENGINES:
+        raise BadInput("engine must be " + " or ".join(f'"{e}"' for e in ENGINES) + " (or left out: the best one installed)")
+    out = {"name": name.strip() if name else None, "fps": fps, "engine": engine or default_engine()}
     if has_v:
         v = b["video_b64"]
         if not isinstance(v, str):
@@ -297,7 +307,9 @@ def validate_learn(b):
 def learn_spec(req, job_dir):
     """What learn_motion.py reads; the uploaded video goes to the job's folder (and is deleted by the script)."""
     spec = {"out": os.path.join(job_dir, "clip.json"), "model": POSE_MODEL, "max_seconds": MAX_VIDEO_S, "fps": req["fps"],
-            "kind": req["kind"]}
+            "kind": req["kind"], "engine": req.get("engine", "mediapipe")}
+    if spec["engine"] == "rtmw-motionbert":
+        spec["pose3d"] = {"python": POSE3D_PYTHON, "models": POSE3D_MODELS}
     if req["kind"] == "video":
         path = os.path.join(job_dir, "video.upload")
         with open(path, "wb") as f:
@@ -309,10 +321,26 @@ def learn_spec(req, job_dir):
     return spec
 
 
-def backend_missing():
-    """Why learning can't run on this Mac, or None."""
+def pose3d_missing():
+    """Why the "rtmw-motionbert" engine can't run, or None."""
+    need = [POSE3D_PYTHON] + [os.path.join(POSE3D_MODELS, f) for f in ("det.onnx", "rtmw.onnx", "motionbert/best_epoch.bin",
+                                                                       "motionbert/lib/model/DSTformer.py")]
+    gone = [p for p in need if not os.path.isfile(p)]
+    return f"the rtmw-motionbert engine is not installed ({gone[0]}): run deploy/motion.sh --setup-pose3d" if gone else None
+
+
+def default_engine():
+    """The engine a request without one gets: rtmw-motionbert when it is installed, else mediapipe."""
+    return "rtmw-motionbert" if pose3d_missing() is None else "mediapipe"
+
+
+def backend_missing(engine="mediapipe"):
+    """Why learning (with this engine) can't run on this Mac, or None. Both engines download and delete the video in
+    the motion venv, so it is needed either way."""
     if not os.path.isfile(PYTHON):
         return f"the motion tools are not installed ({PYTHON}): run deploy/motion.sh --setup"
+    if engine == "rtmw-motionbert":
+        return pose3d_missing()
     if not os.path.isfile(POSE_MODEL):
         return "the pose model is not installed: run deploy/motion.sh --setup"
     return None
