@@ -187,7 +187,7 @@ def cmd_score(a, recipe: dict, work: Path, folder: str = "candidates"):
 def cmd_pick(a, recipe: dict, work: Path):
     rows = json.loads((work / "scores-candidates.json").read_text())
     caps = {s["id"]: s["caption"] for s in recipe["shots"]}
-    ok = [r for r in rows if r["score"] is not None and r["score"] >= a.bar and (r["age"] or 99) >= 21]
+    ok = [r for r in rows if r["score"] is not None and r["score"] >= a.bar and (r["age"] or 99) >= a.min_age]
     ok.sort(key=lambda r: -r["score"])
     # one picture per shot first (variety), then the next best
     seen, first, rest = set(), [], []
@@ -240,6 +240,36 @@ def cmd_train(a, mux: Mux, recipe: dict, work: Path):
         time.sleep(20)
 
 
+def face_fix(mux: Mux, recipe: dict, path: Path, box, loras, seed: int, face_png: bytes | None):
+    """A face smaller than ~160 px is too small for any model to draw a likeness into. Cut a square around it, make
+    that square again at 768 px with the LoRA (image-edit: the crop as the picture, so the pose, light and hair stay),
+    and lay it back with a soft edge. The rest of the picture is untouched."""
+    from PIL import ImageFilter
+    im = Image.open(path).convert("RGB")
+    x0, y0, x1, y1 = box
+    cx, cy, side = (x0 + x1) / 2, (y0 + y1) / 2, max(x1 - x0, y1 - y0) * 2.4
+    l, t = int(max(0, cx - side / 2)), int(max(0, cy - side / 2 - side * 0.05))
+    r, b = int(min(im.width, l + side)), int(min(im.height, t + side))
+    crop = im.crop((l, t, r, b)).resize((768, 768), Image.LANCZOS)
+    prompt = (f"Keep this photograph exactly: the same framing, crop, pose, head size and position, hair, clothes, background, "
+              f"light and colour. Only her face becomes sharp and detailed: she is {recipe['trigger']}. A real photograph, real "
+              "skin texture, unretouched. No text.")
+    ims = [png(crop)] + ([face_png] if face_png else [])
+    if face_png:
+        prompt += " Her face is exactly the woman's in the second picture."
+    data, _ = mux.edit(ims, prompt, "768x768", seed, recipe.get("edit_model", "image-edit"), loras, steps=recipe.get("proof_steps"))
+    new = Image.open(io.BytesIO(data)).convert("RGB").resize((r - l, b - t), Image.LANCZOS)
+    # only the face and a little around it is laid back (an ellipse over the face box, feathered), so a background the
+    # edit moved never shows
+    fx0, fy0, fx1, fy1 = x0 - l, y0 - t, x1 - l, y1 - t
+    fw, fh = fx1 - fx0, fy1 - fy0
+    mask = Image.new("L", new.size, 0)
+    ImageDraw.Draw(mask).ellipse((fx0 - fw * 0.25, fy0 - fh * 0.35, fx1 + fw * 0.25, fy1 + fh * 0.2), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(max(2, fw * 0.15)))
+    im.paste(new, (l, t), mask)
+    im.save(path, quality=93)
+
+
 def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
     lora_id = a.lora or json.loads((work / "training.json").read_text())["lora_id"]
     sc = scorer(a.models, ensure_ref(recipe, work))
@@ -269,7 +299,16 @@ def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
                         data, model = mux.generate(s["prompt"], s.get("size", "832x1216"), seed, recipe.get("gen_model", "image"), loras, steps=recipe.get("proof_steps"))
                     save_jpg(data, path, 1344)
                     print(f"prove {s['id']} seed {seed}: {time.time() - t:.0f} s ({model})", flush=True)
-                r = sc(path); r.update(file=path.name, shot=s["id"], seed=seed, slot=k, tries=extra + 1)
+                r = sc(path)
+                if a.face_fix and r["box"] and (r["box"][2] - r["box"][0]) < 160 and not path.with_suffix(".fixed").exists():
+                    loras = None if lora_id == "none" else [{"id": lora_id, "scale": s.get("lora_scale", a.scale)}]
+                    before = r["score"]
+                    Image.open(path).save(path.with_name(path.stem + ".raw.jpeg"), quality=93)
+                    face_fix(mux, recipe, path, r["box"], loras, seed, face)
+                    path.with_suffix(".fixed").write_text("")
+                    r = sc(path); r["before_fix"] = before
+                    print(f"  face fixed: {before} → {r['score']}", flush=True)
+                r.update(file=path.name, shot=s["id"], seed=seed, slot=k, tries=extra + 1)
                 print(f"  score {r['score']} (faces {r['faces']})", flush=True)
                 if best is None or (r["score"] or -1) > (best["score"] or -1):
                     best = r
@@ -281,9 +320,77 @@ def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
     print(f"proof: {len(rows)} pictures, mean {sum(r['score'] for r in ok) / max(1, len(ok)):.3f}, {sum(1 for r in ok if r['score'] >= a.bar)} at or over {a.bar}", flush=True)
 
 
+def _font(size: int):
+    for f in ("/System/Library/Fonts/Helvetica.ttc", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        if Path(f).exists():
+            return ImageFont.truetype(f, size)
+    return ImageFont.load_default()
+
+
+def ai_label(im: Image.Image) -> Image.Image:
+    """The AI label every picture made here carries (Thread's rule): a dark pill, bottom right."""
+    d = ImageDraw.Draw(im)
+    f = _font(max(12, im.height // 40))
+    text = "AI-generated"
+    w = d.textlength(text, font=f)
+    pad = f.size // 2
+    x1, y1 = im.width - pad, im.height - pad
+    d.rounded_rectangle((x1 - w - 2 * pad, y1 - f.size - pad * 1.4, x1, y1), radius=f.size, fill=(20, 20, 20))
+    d.text((x1 - w - pad, y1 - f.size - pad * 0.8), text, font=f, fill=(255, 255, 255))
+    return im
+
+
+def cmd_sheet(a, recipe: dict, work: Path):
+    """Old beside new: per proof shot, the lookbook's pictures (every model, its score) and the new ones (their score)."""
+    old = Path(a.old)
+    sc = scorer(a.models, ensure_ref(recipe, work))
+    rows = json.loads((work / f"{a.out}.json").read_text())
+    H = 300
+    f, fb = _font(18), _font(22)
+    lines = []
+    for s in recipe["proof"]:
+        olds = []
+        for key in ("flux3", "qwen", "klein4b", "chroma"):
+            p = next(iter(sorted(old.glob(f"{s['old']}*/{key}-1.png"))), None)
+            if p:
+                olds.append((key, p, sc(p)["score"]))
+        news = [r for r in rows if r["shot"] == s["id"]]
+        lines.append((s, olds, news))
+    def tile(p, label):
+        im = ImageOps.exif_transpose(Image.open(p)).convert("RGB")
+        im = ai_label(im.resize((int(im.width * H / im.height), H), Image.LANCZOS))
+        out = Image.new("RGB", (im.width, H + 30), (250, 248, 244))
+        out.paste(im, (0, 0))
+        ImageDraw.Draw(out).text((6, H + 5), label, font=f, fill=(30, 30, 30))
+        return out
+    rendered = []
+    for s, olds, news in lines:
+        ts = [tile(p, f"{k} {sc_:.2f}" if sc_ is not None else f"{k} no face") for k, p, sc_ in olds]
+        gap = Image.new("RGB", (24, H + 30), (250, 248, 244))
+        ns = [tile(work / a.out / r["file"], f"new {r['score']:.2f}" if r["score"] is not None else "new no face") for r in news]
+        row = ts + [gap] + ns
+        W = sum(t.width for t in row) + 6 * len(row)
+        img = Image.new("RGB", (W, H + 30 + 34), (250, 248, 244))
+        ImageDraw.Draw(img).text((6, 4), f"{s['id']}   old (lookbook, 4 models) | new (LoRA{' + the set plate' if s.get('plate') else ''})", font=fb, fill=(10, 10, 10))
+        x = 0
+        for t in row:
+            img.paste(t, (x, 34)); x += t.width + 6
+        rendered.append(img)
+    W = max(r.width for r in rendered)
+    sheet = Image.new("RGB", (W, sum(r.height for r in rendered) + 60), (250, 248, 244))
+    ImageDraw.Draw(sheet).text((6, 14), f"{recipe['name']}: face score against her reference (ArcFace cosine; ≥ {a.bar} = the same woman)", font=fb, fill=(10, 10, 10))
+    y = 60
+    for r in rendered:
+        sheet.paste(r, (0, y)); y += r.height
+    ai_label(sheet)
+    dest = Path(a.dest) if a.dest else work / f"{a.out}-sheet.jpg"
+    sheet.save(dest, quality=88)
+    print(f"sheet: {dest} ({sheet.width}x{sheet.height})", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["gen", "score", "pick", "train", "prove"])
+    ap.add_argument("command", choices=["gen", "score", "pick", "train", "prove", "sheet"])
     ap.add_argument("--recipe", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--api", default="http://127.0.0.1:7070")
@@ -294,6 +401,7 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--bar", type=float, default=0.45)
     ap.add_argument("--max", type=int, default=32)
+    ap.add_argument("--min-age", type=float, default=24, help="pick: leave out a picture whose estimated age is under this (the trainer refuses under 21; a margin)")
     ap.add_argument("--steps", type=int)
     ap.add_argument("--existing")
     ap.add_argument("--detach", action="store_true", help="train: start it and return")
@@ -302,6 +410,9 @@ def main():
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("-n", type=int, default=4)
     ap.add_argument("--folder", default="candidates")
+    ap.add_argument("--old", help="sheet: the lookbook's folder (shot-NN/<model>-1.png)")
+    ap.add_argument("--dest", help="sheet: where the sheet goes")
+    ap.add_argument("--face-fix", action="store_true", help="prove: a face under 160 px is made again close up with the LoRA and laid back")
     ap.add_argument("--face-ref", action="store_true", help="prove: give the plate shots her face crop as a second picture")
     ap.add_argument("--out", default="proof", help="prove: the folder (and <out>.json) the pictures go in")
     a = ap.parse_args()
@@ -309,7 +420,7 @@ def main():
     work = Path(a.work); work.mkdir(parents=True, exist_ok=True)
     mux = Mux(a.api, a.auth, a.as_tenant)
     {"gen": lambda: cmd_gen(a, mux, recipe, work), "score": lambda: cmd_score(a, recipe, work, a.folder), "pick": lambda: cmd_pick(a, recipe, work),
-     "train": lambda: cmd_train(a, mux, recipe, work), "prove": lambda: cmd_prove(a, mux, recipe, work)}[a.command]()
+     "train": lambda: cmd_train(a, mux, recipe, work), "prove": lambda: cmd_prove(a, mux, recipe, work), "sheet": lambda: cmd_sheet(a, recipe, work)}[a.command]()
 
 
 if __name__ == "__main__":
