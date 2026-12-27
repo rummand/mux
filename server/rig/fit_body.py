@@ -269,24 +269,26 @@ def main():
         zs = fit.to_z(ms, t0d)
         zm, fm, _ = nelder_mead(lambda zz: fit.loss(np.concatenate([zz, z0[8:]])), zs[:8], step=0.8, iters=int(hints.get("iters", 500)))
         say(f"start {k + 1}: loss {fm:.2f}")
+        say("stage", f"start{k + 1}")
         if best is None or fm < best[1]: best = (zm, fm)
     zm, fm = best
     z1 = np.concatenate([zm, z0[8:]])
     z2, f2, it2 = nelder_mead(fit.loss, z1, step=0.5, iters=int(hints.get("iters", 500)) * 2)
     m, t = fit.to_dials(z2)
+    say("stage", "targets")
     fit.find_yaws(m, t)
     z3, f3, it3 = nelder_mead(fit.loss, z2, step=0.2, iters=int(hints.get("iters", 500)))
     m, t = fit.to_dials(z3)
     say(f"search: {fit.evals} evaluations in {time.time() - t0:.0f} s (loss {fm:.2f} -> {f2:.2f} -> {f3:.2f})")
     if m["age"] < bm.AGE_FLOOR + 0.005:
         say("REFUSED: the fit wants an age at or under 18 years")
-        json.dump({"refused": "age under 18"}, open(os.path.join(run, "result.json"), "w")); return
+        json.dump({"refused": "age under 18"}, open(os.path.join(run, "result.json"), "w")); say("done"); return
     V = b.shape(m, t); J = b.joints(V)
     meas = b.measure(V); meas0 = b.measure(V0)
     per = {}
     for ph in photos:
         r = fit.score_photo(ph, V, J, ph.yaw, keep=True)
-        draw(ph, r, run, b)
+        if hints.get("overlays", True): draw(ph, r, run, b)
         bf = before[ph.name]
         per[ph.name] = {"yaw_deg": ph.yaw, "iou_upper": round(r["iou_upper"], 3), "iou_whole": round(r["iou_all"], 3),
                         "outside_lower": round(r["outside_lower"], 3), "joint_err_pct_height": round(100 * r["joint_err"], 2),
@@ -297,12 +299,13 @@ def main():
             f"joints {100 * bf['joint_err']:.2f}% -> {100 * r['joint_err']:.2f}% of height ({r['joint_err_px']:.1f} px), "
             f"rig outside the outline below the hips {bf['outside_lower']:.3f} -> {r['outside_lower']:.3f}")
     macros = {k: round(v, 3) for k, v in m.items() if k != "race"}; macros["race"] = {k: round(v, 3) for k, v in m["race"].items()}
-    res = {"macros": macros, "targets": {k: round(v, 3) for k, v in t.items()}, "age_years": round(bm.age_years(m["age"]), 1),
+    res = {"macros": macros, "thread": bm.to_thread(m), "targets": {k: round(v, 3) for k, v in t.items()}, "age_years": round(bm.age_years(m["age"]), 1),
            "measurements": meas, "start_measurements": meas0, "start_macros": {k: v for k, v in fit.start.items()},
-           "photos": per, "evaluations": fit.evals, "seconds": round(time.time() - t0, 1), "hints": {k: v for k, v in hints.items() if k != "weights"}}
+           "photos": per, "evaluations": fit.evals, "seconds": round(time.time() - t0, 1), "hints": {k: v for k, v in hints.items() if k not in ("weights", "overlays")}}
     json.dump(res, open(os.path.join(run, "result.json"), "w"), indent=1)
     say("dials", json.dumps(res["macros"]), json.dumps(res["targets"]))
     say("measurements", json.dumps(meas), "start", json.dumps(meas0))
+    say("done")
 
 
 if __name__ == "__main__":

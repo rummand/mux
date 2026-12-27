@@ -19,9 +19,25 @@ open(STUB, "w").write(f'''#!{sys.executable}
 import json, os, sys, time
 sys.path.insert(0, {here!r})
 import scene_lib as L
-job = json.load(open(sys.argv[sys.argv.index("--") + 1]))
+job = json.load(open(sys.argv[-1]))  # the job is the last argument (export_body.py: -- out.glb job.json)
 mode = open({CTRL!r}).read().strip() if os.path.exists({CTRL!r}) else "ok"
 print("Blender 5.3.1 (stub)", flush=True)
+if "dials" in job and sys.argv[sys.argv.index("--python") + 1].endswith("export_body.py"):  # a shaped body (export_body.py)
+    assert "--factory-startup" not in sys.argv, "MPFB is a user extension"
+    out = sys.argv[sys.argv.index("--") + 1]
+    json.dump(job, open(os.path.dirname(out) + ".seen.json", "w"))
+    if mode == "fail":
+        print("RuntimeError: the stub fails", flush=True)
+        sys.exit(1)
+    print("MUX rig game_engine Game_engine bones 53", flush=True)
+    print("MUX numpy vs MPFB basis: max 0.142 mm", flush=True)
+    print("MUX joint check target:upperLegLength max 0.20 mm, after the common shift 0.10 mm (shift [0.0, 0.1, 0.0] mm)", flush=True)
+    print("MUX measurements " + json.dumps({{"height_cm": 165.9, "waist_cm": 64.1}}), flush=True)
+    print("MUX morphs 3 dial:sex dial:sex:min target:upperLegLength", flush=True)
+    print("MUX bones Root pelvis head", flush=True)
+    open(out, "wb").write(b"glTF stub body")
+    print("MUX done", flush=True)
+    sys.exit(0)
 if "keys" in job or "clip" in job:  # a Performer take (render_performance.py) or a take with a body (render_walk.py)
     assert "--factory-startup" not in sys.argv, "MPFB is a user extension"
     if "clip" in job:
@@ -65,6 +81,54 @@ json.dump({{"triangles": 12, "device": "STUB", "cameras": [{{"id": c["id"]}} for
 print("MUX done", flush=True)
 ''')
 os.chmod(STUB, os.stat(STUB).st_mode | stat.S_IEXEC)
+BFPY = os.path.join(tmp, "bodyfit-python")  # stands in for the body-fit venv's python running body_detect.py / fit_body.py
+open(BFPY, "w").write(f'''#!{sys.executable}
+import glob, json, os, sys, time
+assert sys.argv[1] == "-I"
+script = os.path.basename(sys.argv[2])
+mode = open({CTRL!r}).read().strip() if os.path.exists({CTRL!r}) else "ok"
+if script == "body_detect.py":
+    inbox, out = sys.argv[3], sys.argv[4]
+    assert oct(os.stat(os.path.dirname(inbox)).st_mode & 0o777) == "0o700", "the job folder is private"
+    photos = sorted(glob.glob(os.path.join(inbox, "*")))
+    json.dump([os.path.basename(p) for p in photos], open(os.path.dirname(os.path.dirname(inbox)) + "." + os.path.basename(os.path.dirname(inbox)) + ".inbox.json", "w"))
+    print("MUX models loaded in 0.1 s", flush=True)
+    for p in photos:
+        name = os.path.splitext(os.path.basename(p))[0]
+        open(os.path.join(out, name + ".jpg"), "wb").write(open(p, "rb").read())
+        open(os.path.join(out, name + "_mask.png"), "wb").write(b"mask")
+        if mode == "nobody":
+            print("MUX", name, "640x480", "no person found", flush=True); continue
+        json.dump({{"name": name}}, open(os.path.join(out, name + ".json"), "w"))
+        print("MUX", name, "640x480", "outline 0.1 s", flush=True)
+    print("MUX done", flush=True)
+    sys.exit(0)
+assert script == "fit_body.py"
+run, hints = sys.argv[3], json.load(open(sys.argv[4]))
+json.dump(hints, open(os.path.dirname(run) + ".hints.json", "w"))
+print("MUX stage start1", flush=True)
+if mode == "wait":
+    while not os.path.exists({CTRL!r} + ".go"):
+        time.sleep(0.02)
+if mode == "fail":
+    print("ValueError: the stub fails", flush=True)
+    sys.exit(1)
+names = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(run, "*.json")) if not p.endswith("result.json"))
+if mode == "young":
+    json.dump({{"refused": "age under 18"}}, open(os.path.join(run, "result.json"), "w"))
+    print("MUX done", flush=True); sys.exit(0)
+print("MUX stage targets", flush=True)
+if hints.get("overlays"):
+    for n in names:
+        open(os.path.join(run, n + "_overlay.jpg"), "wb").write(b"\\xff\\xd8\\xff overlay " + n.encode())
+        open(os.path.join(run, n + "_side.jpg"), "wb").write(b"\\xff\\xd8\\xff side " + n.encode())
+json.dump({{"macros": {{"gender": 0.003, "age": 0.51, "race": {{"african": 0, "asian": 0, "caucasian": 1}}}}, "thread": {{"sex": 0.003, "age": 0.51, "european": 1.0}},
+           "targets": {{"waist": 0.028, "upperLegLength": 0.03}}, "age_years": 26.3, "measurements": {{"height_cm": 175.9}},
+           "start_measurements": {{"height_cm": 176.0}}, "photos": {{n: {{"yaw_deg": -12, "iou_upper": 0.93}} for n in names}}, "evaluations": 2199}},
+          open(os.path.join(run, "result.json"), "w"))
+print("MUX done", flush=True)
+''')
+os.chmod(BFPY, os.stat(BFPY).st_mode | stat.S_IEXEC)
 FFMPEG = os.path.join(tmp, "ffmpeg")  # writes "MP4 <n frames>" to its last argument
 open(FFMPEG, "w").write(f'''#!{sys.executable}
 import glob, os, sys
@@ -130,6 +194,8 @@ os.chmod(YTDLP, os.stat(YTDLP).st_mode | stat.S_IEXEC)
 os.environ.update({"MUX_MOTION_DRIVE": os.path.join(tmp, "no-drive"), "MUX_MOTION_HOME": MOTION, "MUX_MOTION_COLD": os.path.join(MOTION, "cold"), "MUX_MOTION_CMU": os.path.join(MOTION, "cmu"),
                    "MUX_MOTION_PYTHON": MPY, "MUX_MOTION_YTDLP": YTDLP, "MUX_MOTION_POSE_MODEL": os.path.join(MOTION, "models", "pose.task"),
                    "MUX_MOTION_NEED_GB": "0"})
+os.environ.update({"MUX_BODYFIT_PYTHON": BFPY, "MUX_BODYFIT_NEED_GB": "0", "MUX_BODY_NEED_GB": "0", "MPFB_DATA": os.path.join(tmp, "mpfb-data"),
+                   "MUX_BODYFIT_WEIGHTS": os.path.join(tmp, "weights")})
 os.environ.update({"MUX_SCENE_FFMPEG": FFMPEG, "MUX_PERF_NEED_GB": "0", "MUX_SCENE_BLENDER": STUB, "MUX_SCENE_WORK": os.path.join(tmp, "jobs"), "MUX_SCENE_ASSETS": os.path.join(tmp, "assets"),
                    "MUX_SCENE_NEED_GB": "0", "MUX_SCENE_QUEUE": "3"})
 spec = importlib.util.spec_from_file_location("scene_server", os.path.join(here, "scene_server.py"))
@@ -176,7 +242,8 @@ def call(method, path, body=None):
 
 def wait(jid, until=("succeeded", "failed", "cancelled"), timeout=20):
     t = time.time()
-    kind = "performances" if jid.startswith("perf_") else "motions/learn" if jid.startswith("motion_") else "renders"
+    kind = ("performances" if jid.startswith("perf_") else "motions/learn" if jid.startswith("motion_") else "bodies/fit" if jid.startswith("bodyfit_")
+            else "bodies" if jid.startswith("body_") else "renders")
     while time.time() - t < timeout:
         st, j, _ = call("GET", f"/v1/scenes/{kind}/{jid}")
         if j["status"] in until:
@@ -391,6 +458,130 @@ class Performances(unittest.TestCase):
         S._jobs[j["id"]].finished -= S.KEEP_S + 1
         self.assertEqual(call("GET", f"/v1/scenes/performances/{j['id']}")[0], 404)
         self.assertFalse(os.path.exists(os.path.join(S.WORK, j["id"])))
+
+
+def photo(marker=b"lark-8812"):
+    return base64.b64encode(b"\xff\xd8\xff\xe0" + marker + b"\x00" * 2048).decode()
+
+
+class Bodies(unittest.TestCase):
+    setUp = Jobs.setUp
+    tearDown = Jobs.tearDown
+
+    def left(self, jid):
+        d = os.path.join(S.WORK, jid)
+        return sorted(os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) for f in fs) if os.path.isdir(d) else None
+
+    def test_a_fit_from_photos_to_dials_and_the_photos_are_gone(self):
+        st, j, _ = call("POST", "/v1/scenes/bodies/fit", {"images_b64": [photo(), "data:image/jpeg;base64," + photo()],
+                                                          "hints": {"height_cm": 176, "age_years": 25, "weights": {"1": 0.7}}})
+        self.assertEqual(st, 202, j)
+        self.assertRegex(j["id"], r"^bodyfit_[0-9a-f]{24}$")
+        self.assertEqual((j["object"], j["status"]), ("scene.body_fit", "queued"))
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "succeeded", done)
+        r = done["result"]
+        self.assertEqual((r["macros"]["gender"], r["thread"]["european"], r["targets"]["upperLegLength"], r["age_years"]), (0.003, 1.0, 0.03, 26.3))
+        self.assertEqual([p["photo"] for p in r["photos"]], [0, 1])
+        self.assertEqual(r["overlays"], [])
+        self.assertEqual((done["stats"]["photos"], done["stats"]["found"]), (2, 2))
+        self.assertEqual(self.left(j["id"]), [], "every photo and copy of it is deleted")
+        self.assertEqual(json.load(open(S.WORK + "." + j["id"] + ".inbox.json")), ["0.jpg", "1.jpg"])
+        hints = json.load(open(os.path.join(S.WORK, j["id"]) + ".hints.json"))
+        self.assertEqual(hints, {"height_cm": 176.0, "age_years": 25.0, "weights": {"1": 0.7}, "overlays": False})
+        self.assertEqual(call("GET", f"/v1/scenes/bodies/fit/{j['id']}/overlay?photo=0")[0], 404)
+        self.assertEqual(call("GET", f"/v1/scenes/bodies/{j['id']}")[0], 404, "a fit is not a body")
+        self.assertNotIn("lark-8812", err.getvalue())
+
+    def test_overlays_only_when_asked_and_kept_an_hour(self):
+        st, j, _ = call("POST", "/v1/scenes/bodies/fit", {"images_b64": [photo()], "overlays": True})
+        done = wait(j["id"])
+        self.assertEqual(done["result"]["overlays"], [{"photo": 0, "view": "overlay"}, {"photo": 0, "view": "side"}])
+        self.assertEqual(self.left(j["id"]), ["run/0_overlay.jpg", "run/0_side.jpg"])
+        st, body, ctype = call("GET", f"/v1/scenes/bodies/fit/{j['id']}/overlay?photo=0&view=side")
+        self.assertEqual((st, ctype, body[3:]), (200, "image/jpeg", b" side 0"))
+        self.assertEqual(call("GET", f"/v1/scenes/bodies/fit/{j['id']}/overlay?photo=1")[0], 404)
+        self.assertEqual(call("GET", f"/v1/scenes/bodies/fit/{j['id']}/overlay?photo=../result&view=x")[0], 404)
+        S._jobs[j["id"]].finished -= S.KEEP_S + 1
+        self.assertEqual(call("GET", f"/v1/scenes/bodies/fit/{j['id']}")[0], 404)
+        self.assertIsNone(self.left(j["id"]))
+
+    def test_under_18_is_422_and_a_young_fit_is_refused(self):
+        for body in ({"images_b64": [photo()], "hints": {"age_years": 16}}, {"images_b64": [photo()], "hints": {"macros": {"age": 0.2}}}):
+            st, e, _ = call("POST", "/v1/scenes/bodies/fit", body)
+            self.assertEqual((st, e["error"]["type"]), (422, "age_floor"), e)
+        st, e, _ = call("POST", "/v1/scenes/bodies", {"macros": {"age": 0.3}})
+        self.assertEqual((st, e["error"]["type"]), (422, "age_floor"))
+        mode("young")
+        st, j, _ = call("POST", "/v1/scenes/bodies/fit", {"images_b64": [photo()], "overlays": True})
+        done = wait(j["id"])
+        self.assertEqual((done["status"], done["error"]["type"]), ("failed", "age_floor"))
+        self.assertNotIn("result", done)
+        self.assertIsNone(self.left(j["id"]))
+
+    def test_failures_say_why_and_delete_the_photos(self):
+        for m, words in (("nobody", "no person was found in any of the 1 photos"), ("fail", "the stub fails")):
+            mode(m)
+            st, j, _ = call("POST", "/v1/scenes/bodies/fit", {"images_b64": [photo()]})
+            done = wait(j["id"])
+            self.assertEqual(done["status"], "failed")
+            self.assertIn(words, done["error"]["message"])
+            self.assertIsNone(self.left(j["id"]))
+        self.assertNotIn("lark-8812", err.getvalue())
+
+    def test_cancel_deletes_the_photos(self):
+        mode("wait")
+        st, j, _ = call("POST", "/v1/scenes/bodies/fit", {"images_b64": [photo()]})
+        wait(j["id"], until=("running",))
+        t = time.time()
+        while S._jobs[j["id"]].progress < 0.35 and time.time() - t < 10:
+            time.sleep(0.02)
+        self.assertEqual(call("POST", f"/v1/scenes/bodies/fit/{j['id']}/cancel")[1]["status"], "cancelled")
+        self.assertEqual(wait(j["id"])["status"], "cancelled")
+        S._queue.join()
+        self.assertIsNone(self.left(j["id"]))
+
+    def test_bad_input_is_400_and_missing_backend_503(self):
+        for body, words in (({}, "images_b64"), ({"images_b64": ["!!"]}, "not base64"), ({"images_b64": [photo()], "x": 1}, "unknown field"),
+                            ({"images_b64": [base64.b64encode(b"GIF89a" + b"\0" * 3000).decode()]}, "JPEG, PNG or WebP")):
+            st, e, _ = call("POST", "/v1/scenes/bodies/fit", body)
+            self.assertEqual(st, 400, body)
+            self.assertIn(words, e["error"]["message"])
+        st, e, _ = call("POST", "/v1/scenes/bodies", {"targets": {"tail": 1}})
+        self.assertEqual((st, e["error"]["message"]), (400, "unknown target tail"))
+        old = S.BODYFIT_PYTHON
+        S.BODYFIT_PYTHON = os.path.join(tmp, "no-venv")
+        try:
+            st, e, _ = call("POST", "/v1/scenes/bodies/fit", {"images_b64": [photo()]})
+            self.assertEqual((st, e["error"]["type"]), (503, "backend_missing"))
+        finally:
+            S.BODYFIT_PYTHON = old
+        self.assertEqual(call("GET", "/v1/scenes/bodies/fit/bodyfit_nope")[0], 404)
+        self.assertEqual(call("POST", "/v1/scenes/bodies/body_nope/cancel")[0], 404)
+
+    def test_a_body_glb_with_thread_names(self):
+        st, j, _ = call("POST", "/v1/scenes/bodies", {"macros": {"sex": 0.003, "age": 0.51, "european": 1, "bustSize": 0.48},
+                                                       "targets": {"upperLegLength": 0.03, "lowerLegLength": -0.081}})
+        self.assertEqual(st, 202, j)
+        self.assertRegex(j["id"], r"^body_[0-9a-f]{24}$")
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "succeeded", done)
+        self.assertEqual(done["result"]["morphs"], ["dial:sex", "dial:sex:min", "target:upperLegLength"])
+        self.assertEqual(done["result"]["measurements"]["height_cm"], 165.9)
+        self.assertEqual(done["result"]["bones"], ["Root", "pelvis", "head"])
+        self.assertIn("target:upperLegLength", done["stats"]["joint_checks"][0])
+        seen = json.load(open(os.path.join(S.WORK, j["id"]) + ".seen.json"))
+        self.assertEqual((seen["macros"]["gender"], seen["macros"]["cupsize"], seen["macros"]["race"]["caucasian"], seen["dials"]), (0.003, 0.48, 1.0, True))
+        self.assertEqual(seen["targets"], {"upperLegLength": 0.03, "lowerLegLength": -0.081})
+        st, body, ctype = call("GET", f"/v1/scenes/bodies/{j['id']}/glb")
+        self.assertEqual((st, ctype, body), (200, "model/gltf-binary", b"glTF stub body"))
+        self.assertEqual(self.left(j["id"]), ["body.glb"], "the job file is gone")
+        self.assertEqual(call("GET", f"/v1/scenes/bodies/fit/{j['id']}")[0], 404, "a body is not a fit")
+        mode("fail")
+        st, j, _ = call("POST", "/v1/scenes/bodies", {})
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "failed")
+        self.assertIn("the stub fails", done["error"]["message"])
 
 
 MP4 = base64.b64encode(b"\x00\x00\x00\x18ftypisom" + b"\x00" * 2048).decode()

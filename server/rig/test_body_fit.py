@@ -135,6 +135,27 @@ class Contract(unittest.TestCase):
         with self.assertRaises(BL.AgeFloorError): BL.validate_build({"macros": {"age": 0.1}})
         with self.assertRaises(ValueError): BL.validate_build({"dials": "yes"})
 
+    def test_thread_names(self):
+        r = BL.validate_build({"macros": {"sex": 0.1, "bustSize": 0.7, "european": 1, "weight": 0.6}, "targets": {"upperLegLength": 0.2}})
+        self.assertEqual((r["macros"]["gender"], r["macros"]["cupsize"], r["macros"]["weight"]), (0.1, 0.7, 0.6))
+        self.assertEqual(r["macros"]["race"], {"african": 0.0, "asian": 0.0, "caucasian": 1.0})
+        self.assertEqual(r["targets"], {"upperLegLength": 0.2})
+        self.assertEqual(bm.to_thread(r["macros"])["european"], 1.0)
+        self.assertEqual(bm.to_thread(r["macros"])["sex"], 0.1)
+        for bad in ({"sex": 0.1, "gender": 0.2}, {"european": 1, "race": {"asian": 1}}):
+            with self.assertRaises(ValueError): BL.validate_build({"macros": bad})
+
+    def test_fit_overlays_and_weights(self):
+        r = BL.validate_fit({"images_b64": [jpeg(), jpeg()], "hints": {"weights": {"1": 0.5}}, "overlays": True})
+        self.assertEqual((r["overlays"], r["hints"]["weights"]), (True, {"1": 0.5}))
+        for b in ({"images_b64": [jpeg()], "hints": {"weights": {"1": 0.5}}}, {"images_b64": [jpeg()], "overlays": "yes"},
+                  {"images_b64": [jpeg()], "hints": {"weights": {"walk": 1}}}):
+            with self.assertRaises(ValueError, msg=str(b)[:80]): BL.validate_fit(b)
+
+    def test_length_targets_are_known(self):
+        for n in bm.LENGTH_TARGETS: self.assertIn(n, bm.TARGETS)
+        self.assertTrue(set(bm.FIT_TARGETS) <= set(bm.TARGETS))
+
 
 @unittest.skipUnless(os.environ.get("MPFB_DATA"), "set MPFB_DATA to MPFB's data folder")
 class RealBody(unittest.TestCase):

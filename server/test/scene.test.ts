@@ -74,6 +74,27 @@ async function fakeSceneServer() {
       if (req.method === "GET" && cm && cm[1] === "cmu-137_38") return send(200, { format: "mux.motion/1", id: cm[1], fps: Number(new URLSearchParams(query ?? "").get("fps") ?? 24), frames: 2 });
       if (cm) return send(404, { error: { message: `no such motion: ${cm[1]}`, type: "not_found" } });
     }
+    if (path.startsWith("/v1/scenes/bodies")) {
+      if (req.method === "POST" && (path === "/v1/scenes/bodies/fit" || path === "/v1/scenes/bodies")) {
+        const b = JSON.parse(Buffer.concat(chunks).toString()) as Record<string, unknown>;
+        const fit = path.endsWith("/fit");
+        if (fit && (b.images_b64 as string[]).some((s) => s === "bad")) return send(400, { error: { message: "images_b64[0]: JPEG, PNG or WebP", type: "invalid_request_error" } });
+        if (!fit && (b.targets as Record<string, unknown> | undefined)?.tail != null) return send(400, { error: { message: "unknown target tail", type: "invalid_request_error" } });
+        state.created.push(b);
+        const id = `${fit ? "bodyfit" : "body"}_up_${state.created.length}`;
+        state.jobs.set(id, "queued");
+        return send(202, { id, object: fit ? "scene.body_fit" : "scene.body", status: "queued", model: "scene-render" });
+      }
+      const bm = /^\/v1\/scenes\/bodies\/(?:(fit)\/)?([^/]+)(?:\/(glb|overlay|cancel))?$/.exec(path);
+      if (bm && state.jobs.has(bm[2])) {
+        if (bm[3] === "cancel") { state.jobs.set(bm[2], "cancelled"); return send(200, { id: bm[2], status: "cancelled" }); }
+        if (bm[3] === "glb") { res.statusCode = 200; res.setHeader("content-type", "model/gltf-binary"); return res.end(Buffer.from("glTF body")); }
+        if (bm[3] === "overlay") { res.statusCode = 200; res.setHeader("content-type", "image/jpeg"); return res.end(Buffer.from(`\xff\xd8 ${query}`)); }
+        return send(200, bm[1] ? { id: bm[2], object: "scene.body_fit", status: "succeeded", progress: 1, result: { macros: { gender: 0.003 }, thread: { sex: 0.003 }, targets: { upperLegLength: 0.03 }, age_years: 26.3, measurements: { height_cm: 175.9 }, photos: [], overlays: [] } }
+          : { id: bm[2], object: "scene.body", status: "succeeded", progress: 1, result: { morphs: ["dial:sex"], measurements: { height_cm: 165.9 }, bones: ["Root"], bytes: 9 } });
+      }
+      return send(404, { error: { message: "no such body job", type: "not_found" } });
+    }
     const pm = /^\/v1\/scenes\/performances\/([^/]+)(?:\/(video|cancel))?$/.exec(path);
     if (pm && state.jobs.has(pm[1])) {
       if (pm[2] === "cancel") { state.jobs.set(pm[1], "cancelled"); return send(200, { id: pm[1], status: "cancelled" }); }
@@ -467,6 +488,99 @@ test("motions: the library, YouTube's search and learning a motion, from the Rai
     const logged = db.prepare("SELECT * FROM requests WHERE endpoint LIKE 'scene.motion%'").all() as Record<string, unknown>[];
     assert.ok(logged.length >= 4);
     assert.ok(!JSON.stringify(logged).includes(video), "the video is never logged");
+  } finally {
+    await gw.close();
+    await node.close();
+    up.close();
+  }
+});
+
+test("bodies: a fit to photos and a shaped body GLB, from the Railway gateway through the Mac node; adults only, only the tenant's own jobs, photos never logged", async () => {
+  const Fastify = (await import("fastify")).default;
+  const { upsertModel, upsertRoute } = await import("../src/models.js");
+  const { upsertTenant, createKey } = await import("../src/tenants.js");
+  const { saveProvider } = await import("../src/providers.js");
+  const { registerGateway } = await import("../src/api/gateway.js");
+  const { db } = await import("../src/db.js");
+  const up = await fakeSceneServer();
+  const node = Fastify({ bodyLimit: 80 * 1024 * 1024 });
+  registerGateway(node);
+  await node.listen({ port: 0, host: "127.0.0.1" });
+  const nodeUrl = `http://127.0.0.1:${(node.server.address() as AddressInfo).port}`;
+  upsertModel({ id: "bnode", backend: "external", kind: "scene-render", base_url: up.url, upstream_model: "blender-test" });
+  upsertTenant({ id: "gateway-on-node-b", name: "the gateway" });
+  saveProvider({ id: "mac-b", name: "Mac test", kind: "mux", base_url: nodeUrl, api_key: createKey("gateway-on-node-b", "g").key, enabled: true, status: "online" });
+  upsertModel({ id: "mac-b/bnode", backend: "node", kind: "scene-render", provider_id: "mac-b", upstream_model: "bnode", base_url: `${nodeUrl}/v1` });
+  upsertTenant({ id: "thread-b", name: "Thread", allowed: ["scene-render"] });
+  upsertTenant({ id: "other-b", name: "Someone else", allowed: ["scene-render"] });
+  upsertTenant({ id: "chat-only-b", name: "Chat only", allowed: ["agent"] });
+  const thread = { authorization: `Bearer ${createKey("thread-b", "t").key}` };
+  const other = { authorization: `Bearer ${createKey("other-b", "o").key}` };
+  const chatOnly = { authorization: `Bearer ${createKey("chat-only-b", "c").key}` };
+  const gw = Fastify({ bodyLimit: 1024 * 1024 });
+  registerGateway(gw);
+  try {
+    upsertRoute({ name: "scene-render", kind: "scene-render", strategy: "priority", candidates: ["mac-b/bnode"] });
+    const photo = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(" lark-8812 face "), Buffer.alloc(2048)]).toString("base64");
+    const ask = { images_b64: [photo, photo], hints: { height_cm: 176, age_years: 25 }, overlays: true };
+    const made = await gw.inject({ method: "POST", url: "/v1/scenes/bodies/fit", headers: thread, payload: ask });
+    assert.equal(made.statusCode, 202, made.body);
+    const fit = JSON.parse(made.body);
+    assert.match(fit.id, /^bodyfit_[0-9a-f]{24}$/);
+    assert.equal(fit.object, "scene.body_fit");
+    assert.deepEqual(up.state.created.at(-1)!.images_b64, [photo, photo], "the photos go on untouched");
+    assert.equal(up.state.created.at(-1)!.model, "blender-test");
+    const poll = await gw.inject({ method: "GET", url: `/v1/scenes/bodies/fit/${fit.id}`, headers: thread });
+    assert.equal(poll.statusCode, 200, poll.body);
+    assert.equal(JSON.parse(poll.body).id, fit.id);
+    assert.equal(JSON.parse(poll.body).result.thread.sex, 0.003);
+    const ov = await gw.inject({ method: "GET", url: `/v1/scenes/bodies/fit/${fit.id}/overlay?photo=1&view=side&x=../../etc`, headers: thread });
+    assert.equal(ov.statusCode, 200, ov.body);
+    assert.equal(ov.headers["content-type"], "image/jpeg");
+    assert.ok(up.state.asked.some((u) => /\/overlay\?photo=1&view=side$/.test(u)), "only photo and view go on");
+    for (const h of [other, chatOnly]) assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/bodies/fit/${fit.id}`, headers: h })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/bodies/fit/${fit.id}/overlay`, headers: other })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "POST", url: `/v1/scenes/bodies/fit/${fit.id}/cancel`, headers: other })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/bodies/${fit.id}`, headers: thread })).statusCode, 404, "a fit is not a body");
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/bodies/fit/${fit.id}` })).statusCode, 401);
+    assert.equal((await gw.inject({ method: "POST", url: "/v1/scenes/bodies/fit", headers: chatOnly, payload: ask })).statusCode, 403);
+
+    const built = await gw.inject({ method: "POST", url: "/v1/scenes/bodies", headers: thread, payload: { macros: { sex: 0.003, age: 0.51, european: 1 }, targets: { upperLegLength: 0.03 } } });
+    assert.equal(built.statusCode, 202, built.body);
+    const body = JSON.parse(built.body);
+    assert.match(body.id, /^body_[0-9a-f]{24}$/);
+    assert.deepEqual(up.state.created.at(-1)!.targets, { upperLegLength: 0.03 });
+    const st = await gw.inject({ method: "GET", url: `/v1/scenes/bodies/${body.id}`, headers: thread });
+    assert.equal(JSON.parse(st.body).result.morphs[0], "dial:sex");
+    const glb = await gw.inject({ method: "GET", url: `/v1/scenes/bodies/${body.id}/glb`, headers: thread });
+    assert.equal(glb.statusCode, 200);
+    assert.equal(glb.headers["content-type"], "model/gltf-binary");
+    assert.equal(glb.body, "glTF body");
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/bodies/${body.id}/glb`, headers: other })).statusCode, 404);
+    assert.equal((await gw.inject({ method: "GET", url: `/v1/scenes/bodies/fit/${body.id}`, headers: thread })).statusCode, 404, "a body is not a fit");
+    const cancel = await gw.inject({ method: "POST", url: `/v1/scenes/bodies/${body.id}/cancel`, headers: thread });
+    assert.deepEqual(JSON.parse(cancel.body), { id: body.id, status: "cancelled" });
+
+    const n = up.state.created.length;
+    for (const [url, payload] of [["/v1/scenes/bodies/fit", { images_b64: [photo], hints: { age_years: 17 } }], ["/v1/scenes/bodies/fit", { images_b64: [photo], hints: { macros: { age: 0.2 } } }],
+      ["/v1/scenes/bodies", { macros: { age: 0.3 } }]] as const) {
+      const r = await gw.inject({ method: "POST", url, headers: thread, payload });
+      assert.equal(r.statusCode, 422, r.body);
+      assert.equal(JSON.parse(r.body).error.type, "age_floor");
+    }
+    for (const bad of [{}, { images_b64: [] }, { images_b64: [photo, photo, photo, photo, photo] }, { images_b64: [1] }]) {
+      assert.equal((await gw.inject({ method: "POST", url: "/v1/scenes/bodies/fit", headers: thread, payload: bad })).statusCode, 400);
+    }
+    assert.equal(up.state.created.length, n, "refused input never reaches the Mac");
+    const badPhoto = await gw.inject({ method: "POST", url: "/v1/scenes/bodies/fit", headers: thread, payload: { images_b64: ["bad"] } });
+    assert.equal(badPhoto.statusCode, 400);
+    assert.equal(JSON.parse(badPhoto.body).error.message, "images_b64[0]: JPEG, PNG or WebP", "the Mac's reason comes back");
+    assert.equal((await gw.inject({ method: "POST", url: "/v1/scenes/bodies", headers: thread, payload: { targets: { tail: 1 } } })).statusCode, 400);
+    assert.equal((await gw.inject({ method: "POST", url: "/v1/scenes/bodies", headers: { ...thread, "content-type": "application/json" }, payload: Buffer.alloc(64 * 1024 + 1, 0x20) })).statusCode, 413);
+
+    const logged = db.prepare("SELECT * FROM requests WHERE endpoint LIKE 'scene.body%'").all() as Record<string, unknown>[];
+    assert.ok(logged.length >= 6);
+    assert.ok(!JSON.stringify(logged).includes(photo.slice(8, 60)) && !JSON.stringify(logged).includes("lark"), "nothing of a photo is logged");
   } finally {
     await gw.close();
     await node.close();

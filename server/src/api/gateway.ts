@@ -15,7 +15,7 @@ import { cancelImageJob, createImageJob, IMAGE_JOB_BODY_LIMIT, imageJobContent, 
 import { cancelReconstruction, createReconstruction, measureName, reconstructionStatus } from "../router/measure.js";
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
-import { cancelMotionLearn, cancelPerformance, cancelScene, createMotionLearn, createPerformance, createScene, MOTION_BODY_LIMIT, motionLearnStatus, motionLibrary, PERFORMANCE_BODY_LIMIT, performanceStatus, performanceVideo, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
+import { BODY_BUILD_LIMIT, BODY_FIT_LIMIT, bodyFile, bodyStatus, cancelBody, createBody, createBodyFit, cancelMotionLearn, cancelPerformance, cancelScene, createMotionLearn, createPerformance, createScene, MOTION_BODY_LIMIT, motionLearnStatus, motionLibrary, PERFORMANCE_BODY_LIMIT, performanceStatus, performanceVideo, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
 import { authenticate, mayUse } from "../tenants.js";
 import { asTenant, currentWait } from "../activity.js";
 import { registerStatus } from "./status.js";
@@ -569,6 +569,43 @@ async function motionLearnJob(req: FastifyRequest, reply: FastifyReply, what: "s
   }
 }
 
+/** POST /v1/scenes/bodies/fit and /v1/scenes/bodies: a fit to photos or a shaped body; 202 with mux's id. Never logged. */
+async function bodyCreate(req: FastifyRequest, reply: FastifyReply, what: "fit" | "build") {
+  const ctx = begin(req, reply, what === "fit" ? "scene.body.fit" : "scene.body", "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await (what === "fit" ? createBodyFit : createBody)(ctx, (req.body ?? {}) as Record<string, unknown>, ac.signal);
+    finish(ctx, 202);
+    reply.headers(muxHeaders(ctx));
+    return reply.code(202).send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
+/** Status, the file (a body's GLB, a fit's overlay) and cancel of a body job: the caller's key, only its own jobs; not metered. */
+async function bodyJob(req: FastifyRequest, reply: FastifyReply, what: "bodies/fit" | "bodies", op: "status" | "cancel" | "file") {
+  const who = authenticate(bearer(req));
+  if (!who) return sendError(reply, "openai", new MuxError(401, "invalid_api_key", "a mux API key is required (Authorization: Bearer mux-sk-… or x-api-key)"));
+  const id = (req.params as { id: string }).id;
+  try {
+    const signal = abortOnClose(reply).signal;
+    if (op === "file") {
+      const f = await bodyFile(who.tenant, id, what, (req.query ?? {}) as Record<string, unknown>, signal);
+      return reply.type(f.type).send(f.body);
+    }
+    return await (op === "status" ? bodyStatus(who.tenant, id, what, signal) : cancelBody(who.tenant, id, what, signal));
+  } catch (e) {
+    return sendError(reply, "openai", toMuxError(e));
+  }
+}
+
 /** Status, pictures (one camera at a time) and cancel of a scene render: the caller's key, only its own jobs; not metered. */
 async function sceneJob(req: FastifyRequest, reply: FastifyReply, what: "status" | "cancel" | ScenePass) {
   const who = authenticate(bearer(req));
@@ -634,6 +671,15 @@ export function registerGateway(app: FastifyInstance) {
   app.get("/v1/scenes/motions/learn/:id", (req, reply) => motionLearnJob(req, reply, "status"));
   app.post("/v1/scenes/motions/learn/:id/cancel", (req, reply) => motionLearnJob(req, reply, "cancel"));
   app.get("/v1/scenes/motions/:id", (req, reply) => motionRead(req, reply, "clip"));
+  // Bodies (Thread's body sculpt and fit): dials fitted to photos, and a shaped body GLB with live morphs
+  app.post("/v1/scenes/bodies/fit", { bodyLimit: BODY_FIT_LIMIT }, (req, reply) => bodyCreate(req, reply, "fit"));
+  app.get("/v1/scenes/bodies/fit/:id", (req, reply) => bodyJob(req, reply, "bodies/fit", "status"));
+  app.get("/v1/scenes/bodies/fit/:id/overlay", (req, reply) => bodyJob(req, reply, "bodies/fit", "file"));
+  app.post("/v1/scenes/bodies/fit/:id/cancel", (req, reply) => bodyJob(req, reply, "bodies/fit", "cancel"));
+  app.post("/v1/scenes/bodies", { bodyLimit: BODY_BUILD_LIMIT }, (req, reply) => bodyCreate(req, reply, "build"));
+  app.get("/v1/scenes/bodies/:id", (req, reply) => bodyJob(req, reply, "bodies", "status"));
+  app.get("/v1/scenes/bodies/:id/glb", (req, reply) => bodyJob(req, reply, "bodies", "file"));
+  app.post("/v1/scenes/bodies/:id/cancel", (req, reply) => bodyJob(req, reply, "bodies", "cancel"));
   app.post("/v1/chat/completions", (req, reply) => chat(req, reply, "openai"));
   app.post("/v1/messages", (req, reply) => chat(req, reply, "anthropic"));
   app.post("/v1/embeddings", (req, reply) => simple(req, reply, "openai.embeddings", (ctx, s) => runEmbeddings(ctx, req.body as never, s)));

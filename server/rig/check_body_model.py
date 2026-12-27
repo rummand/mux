@@ -19,9 +19,11 @@ arg = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 cases = [json.loads(arg[0])] if arg and arg[0] else []
 cases += [{}, {"gender": 0.0, "age": 0.5, "muscle": 0.5, "weight": 0.42, "height": 0.78, "proportions": 0.8, "cupsize": 0.45,
                "firmness": 0.6, "race": {"african": 0.0, "asian": 0.0, "caucasian": 1.0}},
-          {"gender": 0.8, "age": 0.36, "muscle": 0.7, "weight": 0.3, "height": 0.2, "proportions": 0.3, "cupsize": 0.5, "firmness": 0.5}]
+          {"gender": 0.8, "age": 0.36, "muscle": 0.7, "weight": 0.3, "height": 0.2, "proportions": 0.3, "cupsize": 0.5, "firmness": 0.5},
+          {"weight": 1.0}, {"weight": 0.0}]    # the weight dial's ends (Thread measured dial:weight's biggest move at 2.1 cm)
 b = bm.Body(data)
 worst = 0.0
+seen = {}
 for c in cases:
     md = bm.clean_macros(c)
     mine = {n: round(w, 4) for n, w in bm.macro_stack(md, b.cfg)}
@@ -58,4 +60,13 @@ for c in cases:
         f"(offset {np.round(off, 3).tolist()}); joints max diff {1000 * dj:.2f} mm; height {meas['height_cm']} cm "
         f"(Blender {100 * float(np.ptp(Vb[:b.nb, 2])):.1f} cm)")
     worst = max(worst, dv, dj / 5)
+    seen[json.dumps(c, sort_keys=True)] = (Vb[:b.nb] - off, o[:b.nb])
+d0 = seen.get("{}")
+for end in ('{"weight": 1.0}', '{"weight": 0.0}'):
+    if d0 is None or end not in seen: continue
+    for who, i in (("MPFB", 0), ("numpy", 1)):
+        mv = np.linalg.norm(seen[end][i] - d0[i], axis=1)
+        k = int(mv.argmax())
+        say(f"weight dial {end}: {who} largest single-vertex move {100 * float(mv.max()):.2f} cm (vertex {k}, "
+            f"{100 * float(d0[i][k, 2]):.0f} cm up), mean {100 * float(mv.mean()):.2f} cm, 95th percentile {100 * float(np.percentile(mv, 95)):.2f} cm")
 say("CHECK", "ok" if worst < 0.002 else "MISMATCH", f"worst {1000 * worst:.2f} mm")

@@ -108,6 +108,40 @@ mhclo binding, checked to 0.000 mm against MPFB's placement):
   `upperArms`, `neck`: MakeHuman's measurement targets (`measure-shoulder-dist`, `measure-bust-circ`,
   `measure-waist-circ`, `measure-hips-circ`, `measure-thigh-circ`, `measure-calf-circ`, `measure-upperarm-circ`,
   `measure-neck-circ`).
+- **Lengths** (2026-12-27): `target:upperLegLength`, `target:lowerLegLength`, `target:upperArmLength`,
+  `target:lowerArmLength`, `target:neckHeight`, each +1 and `:min` −1 (`measure-upperleg-height`,
+  `measure-lowerleg-height`, `measure-upperarm-length`, `measure-lowerarm-length`, `measure-neck-height`). With them all
+  8 of the fit's targets (`FIT_TARGETS`) and the 8 handles are live: 48 morphs on every mesh.
+
+### Joint offsets: `mux.joint_deltas` (scene extras)
+
+A length morph (and `dial:height`, `dial:age`, `dial:proportions`, …) changes bone lengths, so the skeleton must move
+with it. The GLB's default scene carries, per morph, where each bone's **head** goes at morph weight 1:
+
+```json
+"scenes": [{ "nodes": [...], "extras": {
+  "mux.joint_deltas": {
+    "target:upperLegLength": { "calf_l": [dx, dy, dz], "calf_r": [...], "foot_l": [...], ... },
+    "target:upperLegLength:min": { ... },
+    "dial:height": { ... }, ...
+  },
+  "mux.joint_deltas_info": { "space": "glTF (y up, metres)", "of": "bone heads, rest pose",
+                             "per": "morph weight 1 (linear between)", "omitted": "bones that move under 0.05 mm", "bones": 53 }
+}}]
+```
+
+- Every morph in the file has an entry (dials, races, girths and lengths); a bone that moves less than 0.05 mm is left
+  out (read a missing bone as [0, 0, 0]). Bone names are the skin's joint names (the game_engine rig's 53 bones).
+- Values are offsets in the GLB's own space (metres, y up, the same frame as the mesh and the rest-pose joints), not
+  in each bone's local frame. A joint is a mean of MakeHuman vertices, so it is **exactly linear** in the morph
+  weight and offsets add across morphs: rest head of bone b = file head + Σ wᵢ · deltaᵢ[b]. Thread sets the bones'
+  rest positions from that, recomputes the inverse bind matrices and rebinds, as it does for the dials.
+- Tails are the children's heads (the leaf bones' tails move with their heads' bone).
+- The length morphs move the feet too (the mesh's origin is MakeHuman's, near the hips): `target:lowerLegLength` puts
+  the feet lower, and `Root`'s offset says by how much; re-ground with it if the body should stand on the floor.
+- Checked in Blender at export: with each length morph (and `dial:height`) at 1, MPFB's own rig fitting
+  (`RigService.refit_existing_armature` on the shaped mesh) puts every bone head where the offsets say; the deploy
+  log prints the largest difference per morph (`joint check …`, results below).
 
 A morph is the exact MakeHuman shape at its end; between, it is linear. MakeHuman's macros are piecewise linear with
 cross terms (the weight targets differ by sex and age), so moving two dials at once is a close approximation, and
@@ -121,28 +155,59 @@ height 165.9, shoulders 36.0, chest 91.1, waist 64.1, hips 93.9, inseam 78.0 cm.
 here arm-weighted vertices are left out, closer to the bony breadth); chest/waist are taken at different heights (here
 the largest bust girth and the narrowest waist); hips and inseam agree within 1 cm.
 
-## Routes for Thread (phase 2, designed; not built yet)
+## Routes for Thread (phase 2, built 2026-12-27)
 
-On the scene server, routed by the gateway on `scene-render` like performances (no new model or tenant grant):
+On the scene server (`server/scene/scene_server.py`, jobs `bodyfit` and `body` in the same queue, memory gate and
+watchdog as renders), routed by the gateway on `scene-render` like performances: no new model or tenant grant; a
+tenant with `scene-render` may call them. Every call needs the tenant's mux key; a job id is the caller's own (another
+tenant gets 404). Not on Railway yet (the owner decides); on the Mac's mux after `deploy/body-routes.sh`.
 
 ```
-POST /v1/scenes/bodies/fit   {images_b64: [1..4 JPEG/PNG/WebP, ≤ 6 MB each],
-                              hints?: {height_cm 120..230, age_years ≥ 18, macros?, weights?: {"0": 1.0, ...}}}
-  → 202 {id, object: "scene.body_fit", status}
+POST /v1/scenes/bodies/fit
+  {images_b64: [1..4 photos, JPEG/PNG/WebP, 1 kB..6 MB each, "data:" prefix allowed],
+   hints?: {height_cm: 120..230, age_years: 18..90, macros?: {dials, Thread's or MakeHuman's names},
+            weights?: {"0": 1.0, "1": 0.7, ...} (photo index → 0..1), iters?: 50..800 (default 500)},
+   overlays?: false}
+  → 202 {id: "bodyfit_<24 hex>", object: "scene.body_fit", status: "queued", model: "scene-render"}
 GET  /v1/scenes/bodies/fit/{id}
-  → {status, result?: {macros, targets, age_years, measurements, photos: [{yaw_deg, iou_upper, joint_err_pct_height,
-      outside_lower}], overlays_b64: [{overlay, side}]}, error?}
-POST /v1/scenes/bodies        {macros?, targets?, dials?: true}  → 202 {id, object: "scene.body"}
-GET  /v1/scenes/bodies/{id}/glb → model/gltf-binary
+  → {id, object, status: queued|running|succeeded|failed|cancelled, progress 0..1, created_at,
+     error?: {type, message}, stats?: {seconds, detect_seconds, fit_seconds, peak_gb, photos, found, evaluations},
+     result?: {macros: {gender, age, muscle, weight, height, proportions, cupsize, firmness, race: {african, asian, caucasian}},
+               thread: {sex, age, height, weight, muscle, proportions, bustSize, firmness, african, asian, european},
+               targets: {shoulders, waist, hips, upperLegLength, lowerLegLength, upperArmLength, lowerArmLength, neckHeight},
+               age_years, measurements: {height_cm, shoulder_cm, chest_cm, waist_cm, hips_cm, inseam_cm}, start_measurements,
+               photos: [{photo, yaw_deg, iou_upper, iou_whole, outside_lower, joint_err_pct_height, joint_err_px, joints_used, start}],
+               overlays: [{photo, view: "overlay"|"side"}]}}
+GET  /v1/scenes/bodies/fit/{id}/overlay?photo=<0..3>&view=overlay|side → image/jpeg   (only with overlays: true)
+POST /v1/scenes/bodies/fit/{id}/cancel → {id, status}
+
+POST /v1/scenes/bodies  {macros?: {...}, targets?: {any of the 13 targets, -1..1}, dials?: true}
+  → 202 {id: "body_<24 hex>", object: "scene.body", status: "queued", model: "scene-render"}
+GET  /v1/scenes/bodies/{id}
+  → {..., stats?: {seconds, peak_gb, bytes, morphs, joint_checks: [..]},
+     result?: {measurements, morphs: ["dial:sex", ...], bones: [53 names], bytes}}
+GET  /v1/scenes/bodies/{id}/glb → model/gltf-binary (the GLB above: skin, ARKit units, 48 morphs, mux.joint_deltas)
+POST /v1/scenes/bodies/{id}/cancel → {id, status}
 ```
 
-- 422 `age_floor` for an age under 18 in hints or macros, and for a fit that lands at the floor (refused, not clamped).
-- The photos are written only to the job's folder (mode 700), never logged (only counts, sizes and scores), and
-  deleted when the fit ends or fails; the overlays are returned once and deleted with the job (1 hour). Consent for a
-  real person's photos is checked by Thread (Studio Cast) before it calls.
-- `body_fit_lib.validate_fit` / `validate_build` hold the checks (tested). Left to build: the scene server's handlers
-  (spawning the venv's Python for detect and fit, Blender for the GLB), the gateway's pass-through for
-  `/v1/scenes/bodies*`, and their tests in `server/scene/test_scene_server.py` and `server/test/scene.test.ts`.
+- `macros` takes Thread's names (`sex`, `bustSize`, `african`/`asian`/`european` at the top level) or MakeHuman's
+  (`gender`, `cupsize`, `race: {…}`), or a mix; a dial named both ways is a 400. A fit's `result.macros` can be sent to
+  `POST /v1/scenes/bodies` as it is, with `result.targets`.
+- **Adults only**: 422 `age_floor` when `hints.age_years` is under 18 or a macro `age` is under 0.34375, checked by the
+  gateway and again by the scene server, never clamped; a fit that lands at the floor ends `failed` with error type
+  `age_floor` and no result.
+- Errors: 400 bad input (the reason in words), 401 no key, 404 not yours / expired, 409 not ready, 413 too big (fit
+  34 MB, body 64 kB), 429 busy / queue full, 503 `backend_missing` (no venv, MPFB or Blender) or `all_models_failed`
+  (the Mac away). Jobs and files are kept 1 hour after they end.
+- **Photos**: the gateway passes them on untouched and never logs a request body of these routes (only the call's
+  record: endpoint `scene.body.fit` / `scene.body`, status, times). On the Mac they are written only to the job's own
+  folder (mode 700), the originals deleted as soon as detection has read them, and every working copy (photo, outline,
+  joints) when the fit ends, whatever the outcome (success, failure, cancel). Overlays are drawn only when asked
+  (`overlays: true`) and are deleted with the job after an hour. The scene server logs only a job id and an error's
+  type. Consent for a real person's photos is Thread's check (Studio Cast) before it calls.
+- Tests: `server/scene/test_scene_server.py` (`Bodies`: the fit, overlays, the floor, failures and cancel deleting the
+  photos, bad input, the GLB with Thread's names) and `server/test/scene.test.ts` (gateway through a node: tenant
+  isolation, 401/403, the floor before the Mac is woken, 413, nothing of a photo in the request log).
 
 ## Installed on the Mac, and licences
 
@@ -166,4 +231,5 @@ ONNX. Nothing is served to a tenant yet, so no tenant charges for any of it.
 B64_00..B64_19=<jpeg base64> ./deploy/body-fit.sh --put walk     # one photo into ~/.mux/body-fit/inbox
 BODYFIT_HINTS='{"height_cm":176,"age_years":25}' ./deploy/body-fit.sh --fit   # fit, print overlays, delete photos
 BODY_JOB='{"macros":{...},"targets":{...}}' ./deploy/face-rig.sh --export-body
+./deploy/body-routes.sh                       # build + restart mux and the scene server when idle, then check the routes
 ```

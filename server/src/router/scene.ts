@@ -29,6 +29,12 @@ import { ask, failed, upstreamError } from "./video.js";
  * video) is searched and read straight through (GET /v1/scenes/motions?q=, GET /v1/scenes/motions/{id}, POST
  * /v1/scenes/motions/youtube-search); learning a motion from a video or a YouTube segment is a job (POST
  * /v1/scenes/motions/learn → motion_…, GET …/learn/{id}, POST …/learn/{id}/cancel). docs/motion.md.
+ *
+ * Bodies (Thread's body sculpt and fit): MakeHuman's dials fitted to 1–4 photos (POST /v1/scenes/bodies/fit →
+ * bodyfit_…, GET …/fit/{id}, …/fit/{id}/overlay?photo=&view=, POST …/fit/{id}/cancel) and a shaped body GLB with live
+ * morphs (POST /v1/scenes/bodies → body_…, GET /v1/scenes/bodies/{id}, …/{id}/glb, POST …/{id}/cancel). Adults only:
+ * an age under 18 is refused here as well as on the Mac (422 age_floor), never clamped. The photos are never logged
+ * and are deleted on the Mac when the fit ends. docs/body-fit.md.
  */
 db.exec(`CREATE TABLE IF NOT EXISTS scene_jobs (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, model_id TEXT NOT NULL, upstream_id TEXT NOT NULL, created_at INTEGER NOT NULL)`);
@@ -46,11 +52,18 @@ export const PERFORMANCE_BODY_LIMIT = 8 * 1024 * 1024;
 /** A video of up to 48 MB as base64 (about 30 s at 720p), and the rest of the request. */
 export const MOTION_BODY_LIMIT = 70 * 1024 * 1024;
 
+/** Up to four photos of up to 6 MB as base64, and the hints. */
+export const BODY_FIT_LIMIT = 34 * 1024 * 1024;
+/** A body is dials and targets only. */
+export const BODY_BUILD_LIMIT = 64 * 1024;
+/** MakeHuman's age dial at 18 years: the floor, refused below (never clamped). */
+export const AGE_FLOOR = 0.34375;
+
 /** What a job is on the scene server: its path there and the prefix of mux's id for it. */
-type What = "renders" | "performances" | "motions/learn";
-const PREFIX: Record<What, string> = { renders: "scene_", performances: "perf_", "motions/learn": "motion_" };
-const NOUN: Record<What, string> = { renders: "scene render", performances: "performance render", "motions/learn": "motion job" };
-const NONE: Record<What, string> = { renders: "no scene can be rendered now", performances: "no performance can be rendered now", "motions/learn": "no motion can be learned now" };
+type What = "renders" | "performances" | "motions/learn" | "bodies/fit" | "bodies";
+const PREFIX: Record<What, string> = { renders: "scene_", performances: "perf_", "motions/learn": "motion_", "bodies/fit": "bodyfit_", bodies: "body_" };
+const NOUN: Record<What, string> = { renders: "scene render", performances: "performance render", "motions/learn": "motion job", "bodies/fit": "body fit", bodies: "body" };
+const NONE: Record<What, string> = { renders: "no scene can be rendered now", performances: "no performance can be rendered now", "motions/learn": "no motion can be learned now", "bodies/fit": "no body can be fitted now", bodies: "no body can be made now" };
 
 interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id: string; created_at: number }
 
@@ -219,6 +232,64 @@ export async function motionLearnStatus(tenant: Tenant, id: string, signal?: Abo
 export async function cancelMotionLearn(tenant: Tenant, id: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const { row, base, headers } = jobOf(tenant, id, "motions/learn");
   const res = await ask(`${base}/scenes/motions/learn/${encodeURIComponent(row.upstream_id)}/cancel`, { method: "POST", headers }, signal, 15_000);
+  if (!res.ok) return failed(res);
+  return { ...((await res.json()) as Record<string, unknown>), id };
+}
+
+/** The age in a body request: under 18 years (hints.age_years) or under the floor (macros.age) is refused, never clamped. */
+function ageFloor(macros: unknown, years?: unknown): void {
+  if (typeof years === "number" && years < 18) throw new MuxError(422, "age_floor", "hints.age_years is under 18; refused");
+  const age = macros && typeof macros === "object" && !Array.isArray(macros) ? (macros as Record<string, unknown>).age : undefined;
+  if (typeof age === "number" && age < AGE_FLOOR - 1e-9) throw new MuxError(422, "age_floor", `age ${age.toFixed(3)} is under 18 years (${AGE_FLOOR}); refused`);
+}
+
+/** POST /v1/scenes/bodies/fit: MakeHuman's dials fitted to 1–4 photos. The scene server checks the photos in full. */
+export async function createBodyFit(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
+  const imgs = body.images_b64;
+  if (!Array.isArray(imgs) || imgs.length < 1 || imgs.length > 4 || imgs.some((s) => typeof s !== "string" || !s)) {
+    throw new MuxError(400, "invalid_request", "images_b64 is required: 1 to 4 photos (JPEG, PNG or WebP), base64");
+  }
+  const hints = body.hints && typeof body.hints === "object" && !Array.isArray(body.hints) ? body.hints as Record<string, unknown> : {};
+  ageFloor(hints.macros, hints.age_years);
+  return create(ctx, body, signal, "bodies/fit");
+}
+
+/** POST /v1/scenes/bodies: a shaped body GLB ({macros?, targets?, dials?}). */
+export async function createBody(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new MuxError(400, "invalid_request", "the body must be a JSON object");
+  ageFloor(body.macros);
+  return create(ctx, body, signal, "bodies");
+}
+
+type BodyWhat = "bodies/fit" | "bodies";
+
+/** GET /v1/scenes/bodies/fit/{id} or /v1/scenes/bodies/{id}: the job under mux's id. */
+export async function bodyStatus(tenant: Tenant, id: string, what: BodyWhat, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const { row, base, headers } = jobOf(tenant, id, what);
+  const res = await ask(`${base}/scenes/${what}/${encodeURIComponent(row.upstream_id)}`, { headers }, signal, 15_000);
+  if (!res.ok) return failed(res);
+  return { ...((await res.json()) as Record<string, unknown>), id, model: "scene-render" };
+}
+
+/** GET /v1/scenes/bodies/{id}/glb, or /v1/scenes/bodies/fit/{id}/overlay?photo=&view=: the file, as it came. */
+export async function bodyFile(tenant: Tenant, id: string, what: BodyWhat, query: Record<string, unknown>, signal?: AbortSignal): Promise<{ type: string; body: Buffer }> {
+  const { row, base, headers } = jobOf(tenant, id, what);
+  let path = `${base}/scenes/${what}/${encodeURIComponent(row.upstream_id)}/glb`;
+  if (what === "bodies/fit") {
+    const photo = typeof query.photo === "string" && /^[0-3]$/.test(query.photo) ? query.photo : "0";
+    const view = query.view === "side" ? "side" : "overlay";
+    path = `${base}/scenes/bodies/fit/${encodeURIComponent(row.upstream_id)}/overlay?photo=${photo}&view=${view}`;
+  }
+  const res = await ask(path, { headers }, signal, 120_000);
+  if (!res.ok) return failed(res);
+  return { type: res.headers.get("content-type") ?? (what === "bodies" ? "model/gltf-binary" : "image/jpeg"), body: Buffer.from(await res.arrayBuffer()) };
+}
+
+/** POST /v1/scenes/bodies/fit/{id}/cancel or /v1/scenes/bodies/{id}/cancel. */
+export async function cancelBody(tenant: Tenant, id: string, what: BodyWhat, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const { row, base, headers } = jobOf(tenant, id, what);
+  const res = await ask(`${base}/scenes/${what}/${encodeURIComponent(row.upstream_id)}/cancel`, { method: "POST", headers }, signal, 15_000);
   if (!res.ok) return failed(res);
   return { ...((await res.json()) as Record<string, unknown>), id };
 }

@@ -46,7 +46,7 @@ def main():
     seg = new_session(os.environ.get("BODYFIT_SEG", "birefnet-general"))
     pose = Wholebody(to_openpose=False, mode=os.environ.get("BODYFIT_POSE_MODE", "performance"), backend="onnxruntime", device="cpu")
     say("models loaded in %.1f s" % (time.time() - t0))
-    for f in sorted(glob.glob(os.path.join(inbox, "*.jpg")) + sorted(glob.glob(os.path.join(inbox, "*.png")))):
+    for f in sorted(glob.glob(os.path.join(inbox, "*.jpg")) + sorted(glob.glob(os.path.join(inbox, "*.png"))) + sorted(glob.glob(os.path.join(inbox, "*.webp")))):
         name = os.path.splitext(os.path.basename(f))[0]
         img = cv2.imread(f, cv2.IMREAD_COLOR)
         if img is None:
@@ -63,6 +63,7 @@ def main():
         body = np.asarray(sc[:23])
         say(name, f"{w}x{h}", "outline %.1f s (%.0f%% of the frame)" % (ts, 100 * (m > 0).mean()),
             "joints %.1f s, body joints seen %d/23, mean score %.2f" % (tp, int((body > 0.4).sum()), float(body.mean())))
+    say("done")
 
 
 if __name__ == "__main__":

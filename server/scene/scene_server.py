@@ -43,6 +43,17 @@ docs/motion.md). Learning is a job like the others (queue, memory gate, watchdog
   GET  /v1/scenes/motions/learn/{id} → {…, stats?: {motion_id, frames, found, of}}  ·  POST …/learn/{id}/cancel
   POST /v1/scenes/motions/youtube-search {q, limit?} → {object: "list", data: [{id, title, channel, duration, url, thumbnail}]}
 A performance with take.body ({motion, start?, rate?} or {clip}) renders the whole body walking (server/rig/render_walk.py).
+
+Bodies (Thread's body sculpt and fit, docs/body-fit.md): a fit of MakeHuman's dials to 1-4 photos (body_detect.py and
+fit_body.py in the body-fit venv), and a shaped body GLB with live morphs (export_body.py in Blender). Adults only: an
+age under 18 is refused (422 age_floor), never clamped. The photos live only in the job's folder (mode 700) and are
+deleted when the fit ends, whatever happens; nothing about them is logged.
+  POST /v1/scenes/bodies/fit {images_b64: [1..4], hints?, overlays?} → 202 {id: "bodyfit_…", status}
+  GET  /v1/scenes/bodies/fit/{id} → {…, result?: {macros, thread, targets, age_years, measurements, photos}}
+  GET  /v1/scenes/bodies/fit/{id}/overlay?photo=<i>&view=overlay|side → image/jpeg (only with overlays: true)
+  POST /v1/scenes/bodies {macros?, targets?, dials?} → 202 {id: "body_…", status}
+  GET  /v1/scenes/bodies/{id} → {…, result?: {measurements, morphs, bones, bytes}}  ·  GET …/{id}/glb → model/gltf-binary
+  POST /v1/scenes/bodies/fit/{id}/cancel  ·  POST /v1/scenes/bodies/{id}/cancel
 """
 import ctypes, ctypes.util, json, os, queue, re, secrets, shutil, signal, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -53,6 +64,7 @@ sys.path.insert(0, here)
 import scene_lib as L  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(here), "rig"))
 import performance_lib as PL  # noqa: E402
+import body_fit_lib as BL  # noqa: E402
 import motions as MO  # noqa: E402
 
 home = os.path.expanduser
@@ -79,16 +91,30 @@ WALK_SCRIPT = os.environ.get("MUX_WALK_SCRIPT", os.path.join(os.path.dirname(her
 PERF_NEED_GB = float(os.environ.get("MUX_PERF_NEED_GB", "6"))
 FFMPEG = os.environ.get("MUX_SCENE_FFMPEG", "ffmpeg")
 MAX_PERF_BODY = 8 * 1024 * 1024
+RIG = os.path.join(os.path.dirname(here), "rig")
+BODYFIT_PYTHON = home(os.environ.get("MUX_BODYFIT_PYTHON", "~/.mux/body-fit-venv/bin/python"))
+BODYFIT_WEIGHTS = os.environ.get("MUX_BODYFIT_WEIGHTS", "/Volumes/PortableSSD/mux-cold/body-fit")
+BODYFIT_NEED_GB = float(os.environ.get("MUX_BODYFIT_NEED_GB", "4"))
+BODY_NEED_GB = float(os.environ.get("MUX_BODY_NEED_GB", "3"))
+MAX_BODYFIT_BODY = 34 * 1024 * 1024  # four photos of up to 6 MB as base64, and hints
+MAX_BODY_BUILD = 64 * 1024
 
 
 class Cancelled(Exception):
     pass
 
 
+OBJECT = {"render": "scene.render", "performance": "scene.performance", "motion": "scene.motion_learn", "bodyfit": "scene.body_fit", "body": "scene.body"}
+
+
+class AgeFloor(Exception):
+    """A fit landed at or under 18 years: refused (the job fails with error type age_floor)."""
+
+
 class Job:
     def __init__(self, req, kind="render"):
         self.kind = kind  # "render" (a set), "performance" (a Performer take) or "motion" (learning a motion from a video)
-        self.id = {"render": "scene_", "performance": "perf_", "motion": "motion_"}[kind] + secrets.token_hex(12)
+        self.id = {"render": "scene_", "performance": "perf_", "motion": "motion_", "bodyfit": "bodyfit_", "body": "body_"}[kind] + secrets.token_hex(12)
         self.req = req  # validated request; the GLB goes to disk when the job starts, then this is dropped
         self.status = "queued"
         self.progress = 0.0
@@ -96,7 +122,9 @@ class Job:
         self.stats = None
         self.cameras = [c["id"] for c in req["cameras"]] if kind == "render" else []
         self.passes = list(req["passes"]) if kind == "render" else []
-        self.need_gb = {"render": NEED_GB, "performance": PERF_NEED_GB, "motion": MO.NEED_GB}[kind]
+        self.need_gb = {"render": NEED_GB, "performance": PERF_NEED_GB, "motion": MO.NEED_GB, "bodyfit": BODYFIT_NEED_GB, "body": BODY_NEED_GB}[kind]
+        self.result = None   # bodies: what the caller reads (dials and numbers; never anything of a photo)
+        self.overlays = []   # a fit's overlay files, when asked for
         self.dir = os.path.join(WORK, self.id)
         self.created = time.time()
         self.finished = None
@@ -104,7 +132,7 @@ class Job:
         self.proc = None
 
     def view(self):
-        out = {"id": self.id, "object": {"render": "scene.render", "performance": "scene.performance", "motion": "scene.motion_learn"}[self.kind], "status": self.status,
+        out = {"id": self.id, "object": OBJECT[self.kind], "status": self.status,
                "progress": round(self.progress, 3), "model": ROUTE, "created_at": int(self.created)}
         if self.kind == "render":
             out.update(cameras=self.cameras, passes=self.passes)
@@ -112,6 +140,8 @@ class Job:
             out["error"] = self.error
         if self.stats:
             out["stats"] = self.stats
+        if self.result is not None:
+            out["result"] = self.result
         return out
 
     def end(self, status, error=None):
@@ -381,6 +411,124 @@ def learn(job, req):
     return {"motion_id": mid, "seconds": round(took, 1), "peak_gb": round(state["peak"], 2), **got}
 
 
+def mpfb_data():
+    """MakeHuman's data where MPFB keeps it (the newest Blender's extensions), or $MPFB_DATA."""
+    if os.environ.get("MPFB_DATA"):
+        return os.environ["MPFB_DATA"]
+    import glob
+    hits = sorted(glob.glob(home("~/Library/Application Support/Blender/*/extensions/blender_org/mpfb/data")))
+    return hits[-1] if hits else ""
+
+
+def bodyfit_missing():
+    """Why a fit can't run on this Mac, in words, or None."""
+    if not os.path.isfile(BODYFIT_PYTHON):
+        return f"the body-fit venv is not set up on this Mac ({BODYFIT_PYTHON}): run deploy/body-fit.sh --setup"
+    if not mpfb_data():
+        return "MPFB's MakeHuman data is not on this Mac: run deploy/face-rig.sh"
+    return None
+
+
+def fit_body(job, req):
+    """1-4 photos -> MakeHuman's dials: outline and joints (body_detect.py), then the search (fit_body.py), both in the
+    body-fit venv. The photos are written to the job's own folder (mode 700) and deleted when it ends (run()'s finally,
+    and here as soon as the fit has read them). Progress: detection to 0.35, the search to 0.98."""
+    os.makedirs(job.dir, mode=0o700, exist_ok=True)
+    os.chmod(job.dir, 0o700)
+    inbox, out = os.path.join(job.dir, "in"), os.path.join(job.dir, "run")
+    os.makedirs(inbox, mode=0o700)
+    os.makedirs(out, mode=0o700)
+    for i, (kind, data) in enumerate(req["images"]):
+        with open(os.path.join(inbox, f"{i}.{kind}"), "wb") as f:
+            f.write(data)
+    n = len(req["images"])
+    hints = dict(req["hints"], overlays=bool(req["overlays"]))
+    with open(os.path.join(out, "hints.in"), "w") as f:
+        json.dump(hints, f)
+    env = {**os.environ, "PYTHONNOUSERSITE": "1", "MPFB_DATA": mpfb_data(),
+           "U2NET_HOME": os.path.join(BODYFIT_WEIGHTS, "u2net"), "TORCH_HOME": os.path.join(BODYFIT_WEIGHTS, "torch")}
+    seen = {"photos": 0, "found": 0}
+
+    def on_detect(line, state):
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] == "MUX" and parts[1] in {str(i) for i in range(n)}:
+            seen["photos"] += 1
+            seen["found"] += 0 if "no person found" in line else 1
+            job.progress = max(job.progress, 0.05 + 0.3 * seen["photos"] / n)
+        elif len(parts) >= 3 and parts[:3] == ["MUX", "models", "loaded"]:
+            job.progress = max(job.progress, 0.05)
+
+    t0 = time.time()
+    _, took_d = blender(job, [BODYFIT_PYTHON, "-I", os.path.join(RIG, "body_detect.py"), inbox, out], env, on_detect)
+    shutil.rmtree(inbox, ignore_errors=True)   # the photos as sent: gone now (the working copies go after the search)
+    if not any(f.endswith(".json") and f != "result.json" for f in os.listdir(out)):
+        raise RuntimeError(f"no person was found in any of the {n} photos")
+    stage = {"start1": 0.45, "start2": 0.6, "targets": 0.85}
+
+    def on_fit(line, state):
+        parts = line.split()
+        if len(parts) >= 3 and parts[:2] == ["MUX", "stage"] and parts[2] in stage:
+            job.progress = max(job.progress, stage[parts[2]])
+
+    job.progress = max(job.progress, 0.35)
+    state, took_f = blender(job, [BODYFIT_PYTHON, "-I", os.path.join(RIG, "fit_body.py"), out, os.path.join(out, "hints.in")], env, on_fit)
+    res = json.load(open(os.path.join(out, "result.json")))
+    keep = []
+    for f in sorted(os.listdir(out)):          # every working copy of a photo, its outline and joints: deleted
+        p = os.path.join(out, f)
+        if req["overlays"] and re.fullmatch(r"[0-3]_(overlay|side)\.jpg", f):
+            keep.append(f)
+            continue
+        if f != "result.json":
+            os.unlink(p)
+    if res.get("refused"):
+        raise AgeFloor("the photos fit a body at or under 18 years; refused")
+    job.overlays = keep
+    photos = [dict(v, photo=int(k)) for k, v in sorted(res.get("photos", {}).items())]
+    job.result = {"macros": res["macros"], "thread": res.get("thread"), "targets": res["targets"], "age_years": res["age_years"],
+                  "measurements": res["measurements"], "start_measurements": res.get("start_measurements"), "photos": photos,
+                  "overlays": [{"photo": int(f[0]), "view": f[2:-4]} for f in keep]}
+    return {"seconds": round(time.time() - t0, 1), "detect_seconds": round(took_d, 1), "fit_seconds": round(took_f, 1),
+            "peak_gb": round(state["peak"], 2), "photos": n, "found": seen["found"], "evaluations": res.get("evaluations")}
+
+
+def build_body(job, req):
+    """A shaped body GLB with live morphs (export_body.py in Blender, MPFB loaded: not --factory-startup)."""
+    os.makedirs(job.dir, exist_ok=True)
+    spec = {"macros": req["macros"], "targets": req["targets"], "dials": req["dials"]}
+    with open(os.path.join(job.dir, "job.json"), "w") as f:
+        json.dump(spec, f)
+    got = {"checks": []}
+
+    def on_line(line, state):
+        parts = line.split(" ", 2)
+        if len(parts) < 2 or parts[0] != "MUX":
+            return
+        if parts[1] == "measurements":
+            got["measurements"] = json.loads(parts[2])
+            job.progress = max(job.progress, 0.8)
+        elif parts[1] == "morphs":
+            got["morphs"] = parts[2].split()[1:]
+        elif parts[1] == "rig":
+            job.progress = max(job.progress, 0.2)
+        elif parts[1] == "numpy":
+            job.progress = max(job.progress, 0.4)
+        elif parts[1] == "bones":
+            got["bones"] = parts[2].split()
+        elif line.startswith("MUX joint check"):
+            got["checks"].append(line[len("MUX joint check "):][:200])
+
+    glb = os.path.join(job.dir, "body.glb")
+    cmd = [BLENDER, "-b", "-noaudio", "--python-exit-code", "1", "--python", os.path.join(RIG, "export_body.py"), "--", glb, os.path.join(job.dir, "job.json")]
+    state, took = blender(job, cmd, {**os.environ, "PYTHONNOUSERSITE": "1"}, on_line)
+    if not os.path.isfile(glb):
+        raise RuntimeError("Blender wrote no GLB")
+    size = os.path.getsize(glb)
+    job.result = {"measurements": got.get("measurements"), "morphs": got.get("morphs", []), "bones": got.get("bones", []), "bytes": size}
+    return {"seconds": round(took, 1), "peak_gb": round(state["peak"], 2), "bytes": size, "morphs": len(got.get("morphs", [])),
+            "joint_checks": got["checks"]}
+
+
 # ── Jobs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def run(job):
@@ -395,11 +543,14 @@ def run(job):
         req = job.req
         job.req = None
         try:
-            job.stats = {"render": render, "performance": perform, "motion": learn}[job.kind](job, req)
+            job.stats = {"render": render, "performance": perform, "motion": learn, "bodyfit": fit_body, "body": build_body}[job.kind](job, req)
             job.progress = 1.0
             job.end("succeeded")
         except Cancelled:
             job.end("cancelled")
+        except AgeFloor as e:
+            log(f"job {job.id} refused: age floor")
+            job.end("failed", {"type": "age_floor", "message": str(e)})
         except Exception as e:  # noqa: BLE001 – the caller gets the reason; never the set
             msg = str(e)[:300] or type(e).__name__
             kind = "out_of_memory" if isinstance(e, MemoryError) else "server_error"
@@ -412,6 +563,15 @@ def run(job):
                     os.unlink(os.path.join(job.dir, f))
                 except OSError:
                     pass
+            if job.kind == "bodyfit":  # whatever happened: the photos and every copy of them go (overlays only if asked)
+                shutil.rmtree(os.path.join(job.dir, "in"), ignore_errors=True)
+                out = os.path.join(job.dir, "run")
+                for f in (os.listdir(out) if os.path.isdir(out) else []):
+                    if job.status != "succeeded" or f not in job.overlays:
+                        try:
+                            os.unlink(os.path.join(out, f))
+                        except OSError:
+                            pass
             if job.status != "succeeded" or job.kind == "motion":  # a learned motion is in the library; nothing stays here
                 shutil.rmtree(job.dir, ignore_errors=True)
 
@@ -510,6 +670,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = path.split("/")  # ["", "v1", "scenes", "renders", id, (colour|depth)]
         if parts[1:4] == ["v1", "scenes", "motions"]:
             return self._motions_get(parts, parse_qs(u.query))
+        if parts[1:4] == ["v1", "scenes", "bodies"]:
+            return self._bodies_get(parts, parse_qs(u.query))
         if len(parts) in (5, 6) and parts[1:4] == ["v1", "scenes", "performances"]:
             job = get(parts[4], "performance")
             if not job:
@@ -556,6 +718,75 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 return
         self._error(404, "not found", "not_found")
+
+    def _bodies_get(self, parts, qs):
+        q = {k: v[0] for k, v in qs.items()}
+        if len(parts) in (6, 7) and parts[4] == "fit":
+            job = get(parts[5], "bodyfit")
+            if not job:
+                return self._error(404, "no such body fit (or it expired: fits are kept 1 hour)", "not_found")
+            if len(parts) == 6:
+                return self._send(200, job.view())
+            if parts[6] == "overlay":
+                if job.status != "succeeded":
+                    return self._error(409, f"the fit is {job.status}, not ready", "not_ready")
+                name = f"{q.get('photo', '0')}_{q.get('view', 'overlay')}.jpg"
+                if name not in job.overlays:
+                    return self._error(404, "no such overlay (ask for overlays: true; photo=<index>, view=overlay|side)", "not_found")
+                return self._file(os.path.join(job.dir, "run", name), "image/jpeg")
+        if len(parts) in (5, 6) and parts[4] != "fit":
+            job = get(parts[4], "body")
+            if not job:
+                return self._error(404, "no such body (or it expired: bodies are kept 1 hour)", "not_found")
+            if len(parts) == 5:
+                return self._send(200, job.view())
+            if parts[5] == "glb":
+                if job.status != "succeeded":
+                    return self._error(409, f"the body is {job.status}, not ready", "not_ready")
+                return self._file(os.path.join(job.dir, "body.glb"), "model/gltf-binary")
+        return self._error(404, "not found", "not_found")
+
+    def _file(self, path, ctype):
+        try:
+            data = open(path, "rb").read()
+        except OSError:
+            return self._error(404, "the file is gone (jobs are kept 1 hour)", "not_found")
+        self.send_response(200)
+        self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _bodies_post(self, parts, raw):
+        fit = parts[4:5] == ["fit"]
+        if len(parts) in (6, 7) and parts[-1] == "cancel" and (len(parts) == 7) == fit:
+            job = get(parts[5] if fit else parts[4], "bodyfit" if fit else "body")
+            if not job:
+                return self._error(404, "no such body job (or it expired)", "not_found")
+            cancel(job)
+            return self._send(200, {"id": job.id, "status": job.status})
+        if parts[4:] not in (["fit"], []):
+            return self._error(404, "not found", "not_found")
+        try:
+            b = json.loads(raw or b"{}")
+        except ValueError:
+            return self._error(400, "the body is not JSON")
+        try:
+            req = BL.validate_fit(b) if fit else BL.validate_build(b)
+        except BL.AgeFloorError as e:
+            return self._error(422, str(e), "age_floor")
+        except (ValueError, TypeError) as e:
+            return self._error(400, str(e)[:300])
+        missing = bodyfit_missing() if fit else (None if os.path.isfile(BLENDER) else f"Blender is not installed on this Mac ({BLENDER}): run deploy/face-rig.sh")
+        if missing:
+            return self._error(503, missing, "backend_missing")
+        why = busy_reason(BODYFIT_NEED_GB if fit else BODY_NEED_GB, "a body fit" if fit else "a body")
+        if why:
+            return self._error(429, why, "busy")
+        job = submit(req, "bodyfit" if fit else "body")
+        if job is None:
+            return self._error(429, f"the Mac is busy: {MAX_QUEUE} jobs are already waiting or being made; try again later", "queue_full")
+        return self._send(202, {"id": job.id, "object": OBJECT[job.kind], "status": job.status, "model": ROUTE})
 
     def _motions_get(self, parts, qs):
         q = {k: v[0] for k, v in qs.items()}
@@ -641,9 +872,16 @@ class Handler(BaseHTTPRequestHandler):
         if parts[1:4] == ["v1", "scenes", "motions"] and length > MO.MAX_BODY:
             self.close_connection = True
             return self._error(413, f"the body is over {MO.MAX_BODY // 1024 // 1024} MB: send at most 30 s of video", "request_too_large")
+        if parts[1:4] == ["v1", "scenes", "bodies"]:
+            cap = MAX_BODYFIT_BODY if parts[4:5] == ["fit"] else MAX_BODY_BUILD
+            if length > cap:
+                self.close_connection = True
+                return self._error(413, f"the body is over {cap // 1024} kB", "request_too_large")
         raw = self.rfile.read(length) if length else b""
         if parts[1:4] == ["v1", "scenes", "motions"]:
             return self._motions_post(parts, raw)
+        if parts[1:4] == ["v1", "scenes", "bodies"]:
+            return self._bodies_post(parts, raw)
         if path == "/v1/scenes/performances":
             try:
                 b = json.loads(raw or b"{}")
@@ -707,7 +945,7 @@ def start(port=PORT):
     os.makedirs(WORK, exist_ok=True)
     # Jobs left by a server that stopped: nothing can fetch them now
     for d in os.listdir(WORK):
-        if d.startswith(("scene_", "perf_", "motion_")):
+        if d.startswith(("scene_", "perf_", "motion_", "bodyfit_", "body_")):
             shutil.rmtree(os.path.join(WORK, d), ignore_errors=True)
     threading.Thread(target=worker, daemon=True).start()
     threading.Thread(target=reaper, daemon=True).start()
