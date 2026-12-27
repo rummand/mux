@@ -560,5 +560,59 @@ Subject #35 (walk, run)
             M.cmu_path("../etc/passwd")
 
 
+class PathPieces(unittest.TestCase):
+    """What walk_path.py adds to a clip and to the retarget: foot_shift, the turn captures, knees kept apart."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.clip = M.clip_from_bvh(M.parse_bvh(BVH_TEXT), fps=30)
+
+    def test_foot_shift_is_checked(self):
+        c = json.loads(json.dumps(M.pack(self.clip)))
+        n = c["frames"]
+        c["foot_shift"] = {"l": [[0.0, 0.0]] * n, "r": [[0.02, -0.01]] * n}
+        M.check_clip(c, "clip")
+        c["foot_shift"]["r"] = [[0.0, 0.0]] * (n - 1)
+        with self.assertRaises(M.BadInput):
+            M.check_clip(c, "clip")
+        c["foot_shift"] = {"l": [[0.0, 0.0]] * n, "r": [[3.0, 0.0]] * n}
+        with self.assertRaises(M.BadInput):
+            M.check_clip(c, "clip")
+
+    def test_foot_shift_moves_the_planted_foot(self):
+        base = M.retarget(self.clip, REST, seed=1)
+        c = dict(self.clip)
+        n = c["frames"]
+        c["foot_shift"] = {"l": [[0.05, 0.0]] * n, "r": [[0.0, 0.0]] * n}
+        T, frames, _ = M.retarget(c, REST, seed=1)
+        T0, f0, _ = base
+        moved = [T.fk(frames[i]["rot"], frames[i]["pelvis"])["foot_l"][0] - T0.fk(f0[i]["rot"], f0[i]["pelvis"])["foot_l"][0]
+                 for i in range(n) if c["contacts"]["heel_l"][i] == "1"]
+        self.assertTrue(moved)
+        scale = T.leg / c["leg_m"]
+        self.assertAlmostEqual(sum(moved) / len(moved), 0.05 * scale, delta=0.015)
+
+    def test_knees_are_kept_apart(self):
+        T, frames, notes = M.retarget(self.clip, REST, seed=1, knee_gap=0.30)   # a gap wider than any walk keeps
+        gaps = []
+        for fr in frames:
+            H = T.fk(fr["rot"], fr["pelvis"])
+            gaps.append(M.vlen(M.vsub(H["calf_l"], H["calf_r"])))
+        T0, f0, _ = M.retarget(self.clip, REST, seed=1)
+        g0 = [M.vlen(M.vsub(T0.fk(fr["rot"], fr["pelvis"])["calf_l"], T0.fk(fr["rot"], fr["pelvis"])["calf_r"])) for fr in f0]
+        self.assertGreater(min(gaps), min(g0) + 0.01)
+        self.assertGreater(notes["knees_apart_cm"], 0)
+        for i in (0, len(frames) // 2):     # the ankles stay where they were
+            a = T.fk(frames[i]["rot"], frames[i]["pelvis"])["foot_l"]
+            b = T0.fk(f0[i]["rot"], f0[i]["pelvis"])["foot_l"]
+            self.assertLess(M.vlen(M.vsub(a, b)), 0.01)
+
+    def test_turn_captures_take_a_straight_walks_rest(self):
+        for e in M.TURNS:
+            self.assertIn(e["id"], M.STYLED_BY_ID)
+            self.assertTrue(e["rest_from"].endswith(".bvh"))
+            self.assertEqual(e["source"], "bandai")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

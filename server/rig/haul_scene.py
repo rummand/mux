@@ -93,7 +93,7 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
     """The dress on this body, at rest: (verts, faces, weights {vert: {bone: w}}, pins [0..1], info). Bodice from the
     tights helper over the torso, skirt an A-line from the waist to just under the knee. long: a maxi skirt to just
     over the ankle (the shirt dress); flare: how much the skirt widens per metre below the hips; sleeves: the upper arms
-    covered to the elbow (a shirt's sleeves rolled up), from the body's own skin pushed out 6 mm."""
+    covered to the elbow (a shirt's sleeves rolled up), from the body's own skin pushed out 8 mm."""
     co, nr = _shaped(h, normals=True)
     bones = {b.name for b in rig.data.bones}
     dom = _dominant(h, bones)
@@ -117,10 +117,17 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
     waist_z = best[0] if best else hip_z + 0.18
     # the bodice: the tights helper's torso above the waist
     names = {g.index: g.name for g in h.vertex_groups}
-    if sleeves:   # a shirt's top: the body's own skin over the torso and the upper arms, 5 mm out, one piece (no seam)
-        sel = [i for i in body if dom[i] in TORSO + SLEEVE and co[i].z >= waist_z - 0.035]
+    if sleeves:   # a shirt's top: the body's own skin over the torso and the upper arms, 8 mm out, one piece (no seam)
+        # it ends under the belt, so it never lies inside the skirt's top (two layers there crossed each other)
+        sel = [i for i in body if dom[i] in TORSO + SLEEVE and co[i].z >= waist_z + 0.025 - 0.012]
         idx = {i: k for k, i in enumerate(sel)}
-        verts = [tuple(co[i] + nr[i] * 0.005) for i in sel]
+        edge = set()                      # the cuffs, the neckline and the waist: stand a little further off the skin
+        ss = set(sel)
+        for p in h.data.polygons:
+            pv = set(p.vertices)
+            if pv & ss and not pv <= ss:
+                edge |= {i for i in pv & ss if co[i].z > waist_z + 0.08}   # cuffs and neckline; the waist stays under the belt
+        verts = [tuple(co[i] + nr[i] * (0.014 if i in edge else 0.008)) for i in sel]
     else:
         sel = [i for i, v in enumerate(h.data.vertices) if ing(v, "helper-tights") and dom[i] in TORSO and co[i].z >= waist_z - 0.035]
         idx = {i: k for k, i in enumerate(sel)}
@@ -147,7 +154,8 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
         rs = []
         for s in range(NS):
             th = 2 * math.pi * s / NS
-            ease = 0.012 + 0.012 * min(1.0, (top - zz) / max(0.01, top - widest))
+            # the top stands clear of a shirt bodice (skin + 8 mm) so the two layers don't cross
+            ease = (0.02 if sleeves else 0.012) + 0.012 * min(1.0, (top - zz) / max(0.01, top - widest))
             r = r_body(zz, th) + ease if zz >= widest else max(r_body(zz, th) + 0.02, r_hip[s] + 0.016 + (widest - zz) * flare)
             rs.append(r)
         rs = [sum(rs[(s + j) % NS] for j in (-2, -1, 0, 1, 2)) / 5 for s in range(NS)]
@@ -164,8 +172,18 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
         for s in range(NS):
             a = nb + k * NS + s; b = nb + k * NS + (s + 1) % NS
             faces.append([a, b, b + NS, a + NS])
+    # the skin the dress hides for good: under the bodice one ring in from its edges (neck, sleeves, waist), and inside
+    # a long skirt the hips and thighs above the knee; the calves move in it and stay
+    inner = set(sel)
+    for p in h.data.polygons:
+        if not all(i in idx for i in p.vertices):
+            inner -= set(p.vertices)
+    covered = set(inner) if sleeves else set()
+    if long:
+        covered |= {i for i in body if dom[i] in ("pelvis", "spine_01", "thigh_l", "thigh_r") and knee_z + 0.08 < co[i].z < waist_z - 0.035}
     info = {"waist_z": waist_z, "hip_z": hip_z, "knee_z": knee_z, "hem_z": hem, "top": max(v[2] for v in verts[:nb]),
-            "cy": cy, "bodice": nb, "skirt": len(verts) - nb, "r_waist": sum(ring0) / NS, "ring0": ring0, "top_ring": top}
+            "cy": cy, "bodice": nb, "skirt": len(verts) - nb, "r_waist": sum(ring0) / NS, "ring0": ring0, "top_ring": top,
+            "covered": sorted(covered)}
     return verts, faces, weights, pins, info
 
 
@@ -187,6 +205,15 @@ def _cloth(o, pin, quality=8, bending=0.4, mass=0.25, start=1, end=250):
     cs.distance_min = 0.006; cs.collision_quality = 4; cs.use_self_collision = False
     c.point_cache.frame_start = start; c.point_cache.frame_end = end
     return c
+
+
+def mask_under(h, covered):
+    """Hide the body's skin under the dress with a Mask modifier added after the cloth is simulated (the cloth collided
+    with the whole body), so no skin can show through cloth that covers it. Returns how many vertices it hides."""
+    g = h.vertex_groups.get("under_dress") or h.vertex_groups.new(name="under_dress")
+    g.add(list(covered), 1.0, "REPLACE")
+    m = h.modifiers.new("under dress", "MASK"); m.vertex_group = "under_dress"; m.invert_vertex_group = True
+    return len(covered)
 
 
 def make_worn(h, rig, dress_m, belt_m, end, long=False):

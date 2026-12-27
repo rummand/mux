@@ -51,6 +51,8 @@ PAV = job.get("room") == "pavilion"
 LOOK = job.get("look", "shaded" if PAV else "clay")
 if PAV:
     import pavilion_scene as PS, haul_scene as HC
+    _got, _miss = PS.use_assets(job.get("assets"))       # Poly Haven's CC0 photographs (fixtures/pavilion_assets.json)
+    print("MUX assets", len(_got), "Poly Haven sets", ("; missing " + ", ".join(_miss)) if _miss else "", flush=True)
 # the try-on haul (film_lib): a hand-keyed shot, or any clip in the haul's room; the shot decides outfit, dress and face
 SHOT, HAUL, ROOM_OFF = None, bool(job.get("shot") or job.get("room") == "haul"), (0.0, 0.0)
 if HAUL:
@@ -194,6 +196,7 @@ for o in meshes:
         if m.type == "ARMATURE": m.show_viewport = False
 scn = bpy.context.scene; scn.frame_start, scn.frame_end = 1, N; scn.render.fps = FPS
 CLIP = job.get("clip")
+PATH = WINDOW = RIGS = None
 if CLIP:
     # A learned movement (motion_lib: a CMU capture or a video's) retargeted onto this skeleton: every bone keyed every
     # frame, the camera dollying back with the hips (smoothed), the key light over her
@@ -205,8 +208,55 @@ if CLIP:
         clip = ML.on_spot(clip)
     rest = {b.name: {"parent": b.parent.name if b.parent else None, "head": list(AW @ b.head_local), "tail": list(AW @ b.tail_local),
                      "matrix": [list(r) for r in (AW.to_3x3() @ b.matrix_local.to_3x3())]} for b in bones}
-    T, frames, notes = ML.retarget(clip, rest, feet=job.get("clean_feet", not job.get("on_spot")), limits=job.get("limits", True),
-                                   human=job.get("humanize", True), seed=job.get("seed", 0))
+    PATH = job.get("path") if PAV else None
+    if PATH:                                              # back and forth on the aisle the set leaves her (walk_path.py)
+        import walk_path as WP
+        turn_c = json.load(open(PATH["turn"])); ML.check_clip(turn_c, "turn")
+        PLAN = WP.plan(json.load(open(PS.JSON)), clear=float(PATH.get("clear", 0.6)), glass_gap=float(PATH.get("glass_gap", 1.0)))
+        scale_ = ML.Target(rest).leg / clip["leg_m"]
+        secs_ = float(PATH.get("seconds", job.get("seconds", 16)))
+        if PATH.get("engine") == "locomotion":            # the motion-matching walk (locomotion.py) on the same waypoints
+            import locomotion as LM
+            clip = LM.walk_path([(x, -z) for x, z in PLAN["waypoints"]], seconds=secs_, fps=FPS, leg_m=ML.Target(rest).leg,
+                                db_path=PATH.get("db"), seed=int(job.get("seed", 0)))
+            PNOTES = {"engine": "locomotion", "legs": [], "turn": clip["walk"].get("turns"), "crossing_removed_cm": 0,
+                      "walk": {k: v for k, v in clip["walk"].items() if k != "planted"}}
+        else:                                              # the provisional one: a captured walk and one turn, stretched
+            clip, PNOTES = WP.follow(clip, turn_c, PLAN, secs_, scale=scale_, lateral=float(PATH.get("lateral", 0.08)))
+            clip["arm_min_deg"] = 7.0                      # MakeHuman's armpit cuts into the chest closer in (locomotion.md)
+            clip["plant_feet"] = True                      # soles on the floor, as walk_path's clips ask (motion_lib)
+            clip["thigh_gap"] = 0.85                       # the leg in the air turns out where the thighs meet (the pivot)
+        ML.check_clip(clip, "path clip")
+        say("path", json.dumps({"line_z": PLAN["line_z"], "from_x": PLAN["from_x"], "to_x": PLAN["to_x"], "metres": PLAN["metres"],
+                                "ends_clear": PLAN["ends_clear"], "tightest": [PLAN["clear_min"], PLAN["clear_min_by"]],
+                                "legs": PNOTES["legs"], "turn": PNOTES["turn"], "crossing_removed_cm": PNOTES["crossing_removed_cm"]}))
+    SOLE = None
+    if PATH:                                              # her own soles at rest, for the planting (as render_path.py)
+        _gn = {g.index: g.name for g in h.vertex_groups}; _bn = {b.name for b in rig.data.bones}
+        _old = rig.data.pose_position; rig.data.pose_position = "REST"; bpy.context.view_layer.update()
+        _ev = h.evaluated_get(bpy.context.evaluated_depsgraph_get()); _me = _ev.to_mesh(); _mw = _ev.matrix_world
+        SOLE = {"l": [], "r": []}
+        for v in _me.vertices:
+            best = max((g for g in v.groups if _gn.get(g.group) in _bn), key=lambda g: g.weight, default=None)
+            if best is None or best.weight < 0.5:
+                continue
+            for sd in "lr":
+                if _gn[best.group] in (f"foot_{sd}", f"ball_{sd}"):
+                    p_ = _mw @ v.co
+                    if p_.z < 0.04:
+                        ws = {_gn[g.group]: g.weight for g in v.groups
+                              if _gn.get(g.group) in (f"calf_{sd}", f"foot_{sd}", f"ball_{sd}") and g.weight > 0.01}
+                        tot = sum(ws.values()) or 1.0
+                        SOLE[sd].append(({k: w / tot for k, w in ws.items()}, (p_.x, p_.y, p_.z)))
+        _ev.to_mesh_clear(); rig.data.pose_position = _old; bpy.context.view_layer.update()
+        say("sole points", json.dumps({k: len(v) for k, v in SOLE.items()}))
+    T, frames, notes = ML.retarget(clip, rest, feet=job.get("clean_feet", not job.get("on_spot")), limits=job.get("limits", True), sole=SOLE,
+                                   human=job.get("humanize", True), seed=job.get("seed", 0),
+                                   knee_gap=float(job.get("knee_gap", 0.13 if PATH else 0.0)),
+                                   # a long skirt flares: the hands hang a little wider so they ride over it, not into it
+                                   hang=job.get("arm_hang_deg", 12.0 if PATH and job.get("dress") == "worn" else None),
+                                   skirt=float(job.get("skirt_m", 0.05 if PATH and job.get("dress") == "worn" else 0.0)))
+    if PATH: say("knees", "apart by up to (cm)", notes.get("knees_apart_cm"))
     HEAD = {int(f): v for f, v in (job.get("head") or {}).items()}
     for f, fr in enumerate(frames, 1):
         if f in HEAD:
@@ -237,7 +287,18 @@ if CLIP:
         cam.rotation_euler = (math.radians(90), 0, 0)
         say("framing", job.get("framing"), "aim", AIM, "distance %.2f m" % dist)
     PAVR = None
-    if PAV:                                               # stand the take on its line in the real room, Thread's camera
+    if PATH:                                              # the take is in the room's own frame; follow cameras, cut by distance
+        ROOT = Matrix.Translation((0, 0, -PS.FLOOR))
+        PAVR = PS.build(ROOT, "paper" if LOOK == "paper" else "shaded")
+        sun_o, toward, az = PS.sky(ROOT, strength=float(job.get("sky", 0.6)))
+        sun_o.data.energy *= float(job.get("sun_gain", 5.0))
+        H_ = [T.fk(fr["rot"], fr["pelvis"]) for fr in frames[:N]]
+        top_ = max(max((AW @ Vector(c)).z for c in o.bound_box) for o in meshes) - rest_head("head").z
+        RIGS = PS.follow_cameras(job.get("cams") or PS.FOLLOW_DEFAULT, cam, H_, top_, N, FPS, W, H, ROOT,
+                                 int(job.get("seed", 0)), rig, float(job.get("fstop", 2.8)), float(job.get("handheld", 0.12)), PRE)
+        WINDOW = job.get("frames")
+        say("pavilion", "follow", json.dumps(RIGS["notes"]))
+    elif PAV:                                             # stand the take on its line in the real room, Thread's camera
         fr0, frN = frames[0]["pelvis"], frames[N - 1]["pelvis"]
         ROOT = PS.root_for((fr0[0], fr0[1]), (frN[0], frN[1]), float(job.get("line_z", -0.9)), float(job.get("end_x", 2.1)))
         PAVR = PS.build(ROOT, "paper" if LOOK == "paper" else "shaded")
@@ -263,7 +324,9 @@ if CLIP:
             pb = pbs[name]; pb.rotation_quaternion = q; pb.location = loc
             for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
                 pb.keyframe_insert("rotation_quaternion", frame=kf); pb.keyframe_insert("location", frame=kf)
-        if PAV:                                           # Thread's camera, held: a small seeded wander
+        if PATH:                                          # the follow cameras are keyed already (follow_cameras)
+            pass
+        elif PAV:                                         # Thread's camera, held: a small seeded wander
             pan, tilt, roll, dx, dy, dz = DRIFT[f - 1]
             from mathutils import Euler
             cam.rotation_quaternion = CAM_Q @ Euler((math.radians(tilt), math.radians(pan), math.radians(roll))).to_quaternion()
@@ -283,7 +346,8 @@ if CLIP:
             cam.location = (ax[f - 1], ay[f - 1] - dist, az[f - 1])
         else:
             cam.location = (xs[f - 1], ys[f - 1] - cam_d, cam_z)
-        cam.keyframe_insert("location", frame=f + PRE)
+        if not PATH:
+            cam.keyframe_insert("location", frame=f + PRE)
         key.location = (0.4, ys[f - 1] - 1.2, 2.6); key.keyframe_insert("location", frame=f + PRE)
         if f % 24 == 1: say("posed", f, "of", N)
 elif SHOT:
@@ -359,6 +423,28 @@ else:
 for o in meshes:
     for m in o.modifiers:
         if m.type == "ARMATURE": m.show_viewport = True
+if PATH:                                                   # feet on the floor: every planted sole, measured on the mesh
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scene"))
+    import scene_checks as SC
+    TO_WORLD = ROOT @ Matrix.Translation((0, 0, PS.FLOOR)); TO_ROOM = TO_WORLD.inverted()
+    CON = clip["contacts"]
+    PLANTED = [f for f in range(1, N + 1) if CON["heel_l"][f - 1] == "1" or CON["heel_r"][f - 1] == "1"]
+    low = {f: SC.read_lowest(scn, h, f + PRE, TO_ROOM) for f in PLANTED}
+    known = sorted(low)                                    # between planted frames the correction is carried across
+    corr = []
+    for f in range(1, N + 1):
+        if f in low: corr.append(low[f]); continue
+        lo_ = max((k for k in known if k < f), default=None); hi_ = min((k for k in known if k > f), default=None)
+        if lo_ is None or hi_ is None: corr.append(low[lo_ if hi_ is None else hi_] if known else 0.0)
+        else: corr.append(low[lo_] + (low[hi_] - low[lo_]) * (f - lo_) / (hi_ - lo_))
+    corr = [max(-0.06, min(0.06, sum(corr[max(0, i - 1):i + 2]) / len(corr[max(0, i - 1):i + 2]))) for i in range(N)]
+    z0 = rig.location.z
+    for f in range(1, N + 1):
+        rig.location.z = z0 - corr[f - 1]
+        for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
+            rig.keyframe_insert("location", index=2, frame=kf)
+    vals = sorted(low.values()) or [0.0]
+    say("floor", "planted soles %.1f..%.1f cm before; each frame moved by its own (%d planted frames)" % (100 * vals[0], 100 * vals[-1], len(low)))
 if FACE_KEYS:                                              # the face, keyed every frame with the Performer's gain
     import performance_lib as PL
     gain = float(job.get("gain", PL.GAIN)); used = sorted({u for w in FACE_KEYS.values() for u in w})
@@ -383,15 +469,27 @@ if FACE_KEYS:                                              # the face, keyed eve
     if used and not hit:
         raise RuntimeError("the face has no ARKit shapes: install MakeHuman's faceunits01 pack (deploy/face-rig.sh --render once)")
 
+BODY_INTS = None
+if PATH:                                                   # the body through itself, before any cloth: the rest baseline
+    _a0, _a1 = (job.get("frames") or [1, N])                # puts the skeleton at rest, which would reset a cloth's cache
+    BODY_INTS = SC.read_intersections(scn, [h], [f + PRE for f in range(_a0, _a1 + 1, FPS)], rest_rig=rig)
 if job.get("dress"):                                       # the dress (haul_scene): worn and skinned, or held on its hanger
     if job["dress"] == "worn":
         dress, belt, dinfo = HC.make_worn(h, rig, dress_m, belt_m, PRE + N, long=bool(job.get("dress_long", PAV)))
+        if PATH:                                           # a walk with turns: finer steps, so swinging hands meet the skirt
+            cs_ = dress.modifiers["Cloth"]
+            cs_.settings.quality = int(job.get("cloth_quality", 8))
+            cs_.collision_settings.collision_quality = int(job.get("cloth_collision_quality", 5))
+            cs_.collision_settings.distance_min = float(job.get("cloth_distance", 0.008))
     else:
         dress, dinfo = HC.make_held(h, rig, dress_m, dark, "hand_l", 1, PRE + N, lie=job.get("dress_lie", True),
                                    long=bool(job.get("dress_long", PAV)))
-    say("dress", job["dress"], json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in dinfo.items()}))
-    HC.collide([h] + [o for o in bpy.data.objects if o.type == "MESH" and "suit" in o.name.lower()])
+    say("dress", job["dress"], json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in dinfo.items() if k not in ("covered", "ring0")}))
+    HC.collide([h] + [o for o in bpy.data.objects if o.type == "MESH" and "suit" in o.name.lower()],
+               thickness=float(job.get("body_collision_m", 0.015 if PATH else 0.006)))
     say("cloth", "simulating", PRE + N, "frames")
+    if job["dress"] == "worn" and dinfo.get("covered"):    # the skin the dress hides: masked after the collision modifier,
+        say("dress", "skin hidden under it", HC.mask_under(h, dinfo["covered"]), "vertices")   # so the cloth meets all of it
     HC.simulate(1, PRE + N)
     for f in (1, PRE + 1, PRE + N):
         scn.frame_set(f); dg = bpy.context.evaluated_depsgraph_get(); me = dress.evaluated_get(dg).to_mesh()
@@ -430,6 +528,75 @@ if PAV:                                                   # a camera: shutter 18
     scn.cycles.max_bounces = 6
 try: scn.eevee.taa_render_samples = int(job.get("samples", 32))
 except AttributeError: pass
+if PATH:                                                   # read the scene back; render only if every check passes
+    import walk_path as WP
+    prm = PAVR["params"]
+    meas, fails = {}, {}
+    # the room: rays to the shell's inner faces (through curtains, glass and furniture), along from the bathroom to the
+    # far end and across at x -3.2 (corten on one side, oak on the other, clear of the door)
+    room_b = SC.read_room_rays(scn, TO_WORLD, along=(1.7, -1.38, 2.3), back_x=-4.6, across=(-3.2, 0.0, 1.2), up_at=(0.0, 0.0),
+                               walls=lambda ob, mat: ob is not None and ob.name == "pav_House" and not mat.lower().startswith("glass"))
+    inner_size = (prm["length"] - 2 * prm["wall"], prm["width"] - 2 * prm["wall"], prm["wallHeight"])
+    meas["room"] = {k: [round(v, 3) if v is not None else None for v in b_] for k, b_ in room_b.items()}
+    fails["room"] = SC.check_room(room_b, inner_size)
+    # nothing beyond the walls: every mesh's box and every camera
+    ix, iy = inner_size[0] / 2, inner_size[1] / 2
+    bx = SC.read_boxes(bpy.data.objects, TO_ROOM)
+    bx += [("camera " + o.name, tuple(TO_ROOM @ o.matrix_world.translation), tuple(TO_ROOM @ o.matrix_world.translation)) for o in RIGS["cams"]]
+    fails["inside"] = SC.check_inside(bx, ((-ix, ix), (-iy, iy), (-0.02, inner_size[2])))
+    # the path: the waypoints 0.6 m from every wall and piece of furniture; her hips on every frame inside the living
+    # room, `track_clear` from its walls and the partition (she sways and weaves along the line)
+    lr = PLAN["room"]
+    wps = [(x, -z) for x, z in PLAN["waypoints"]]
+    fails["waypoints"] = SC.check_waypoints(wps, lambda x, y: WP.clearance(lr, x, -y), float(PATH.get("clear", SC.CLEARANCE)))
+    track = [tuple((TO_ROOM @ Vector(fr["pelvis"]))[:2]) for fr in frames[:N]]
+    living = {"x": tuple(lr["living_x"]), "y": (-lr["z"][1], -lr["z"][0])}
+    fails["path"] = SC.check_path(track, living, clearance=float(PATH.get("track_clear", 0.45)), what="her hips")
+    fails["path"] += SC.check_waypoints(track, lambda x, y: WP.clearance(lr, x, -y), float(PATH.get("furniture_clear", 0.25)),
+                                        what="her hips")
+    meas["path"] = {"waypoints": wps, "ends_clear": PLAN["ends_clear"], "tightest_on_line": [PLAN["clear_min"], PLAN["clear_min_by"]],
+                    "hips_x": [round(min(p[0] for p in track), 2), round(max(p[0] for p in track), 2)],
+                    "hips_y": [round(min(p[1] for p in track), 2), round(max(p[1] for p in track), 2)]}
+    # framing: her meshes in the picture of the camera in use, every 12th frame
+    her = list(meshes) + [o for o in (globals().get("dress"), globals().get("belt")) if o is not None]
+    a0, a1 = (WINDOW or [1, N])
+    fsamp = sorted(set(list(range(a0, a1 + 1, 12)) + [a1]))
+    full, med, side_ = [], [], []
+    for f in fsamp:
+        rg = RIGS["rigs"][RIGS["active"][f - 1]]
+        t_, b_, l_, r_ = SC.read_extent(scn, RIGS["cams"][RIGS["active"][f - 1]], her, f + PRE)
+        (med if rg.get("frame_m") else full).append((f, t_, b_)); side_.append((f, l_, r_))
+    fails["framing"] = SC.check_framing(full, tuple(job.get("fill_range", SC.FRAMING))) + SC.check_sideways(side_)
+    fails["framing"] += [f"frame {f}: her head's top at {100 * t_:.0f}% of the frame's height, not 80-97% (a medium shot)"
+                         for f, t_, b_ in med if not 0.80 <= t_ <= 0.97]
+    meas["framing"] = [[f, round(t_ - b_, 3)] for f, t_, b_ in full] + [[f, "top", round(t_, 3)] for f, t_, b_ in med]
+    for f in sorted({int(x.split(":")[0].split()[1]) for x in fails["framing"]})[:3]:   # which part of her left it
+        say("framing at", f, json.dumps(SC.read_extent(scn, RIGS["cams"][RIGS["active"][f - 1]], her, f + PRE, by_object=True)))
+    # feet: each foot's sole on every frame of the window; planted ones on the floor
+    fr_ = list(range(a0, a1 + 1))
+    soles = SC.read_soles(scn, h, [f + PRE for f in fr_], rig=rig)
+    soles = {k: [(TO_ROOM @ Vector((0, 0, z))).z for z in v] for k, v in soles.items()}
+    planted = {sd: "".join("1" if CON[f"heel_{sd}"][f - 1] == "1" or CON[f"toe_{sd}"][f - 1] == "1" else "0" for f in fr_) for sd in "lr"}
+    fails["feet"] = SC.check_feet(soles, planted)
+    meas["soles_cm"] = {sd: [round(100 * min(v), 1), round(100 * max((z for z, p in zip(v, planted[sd]) if p == "1"), default=0.0), 1)]
+                        for sd, v in soles.items()}
+    # surfaces through each other: the body and the dress (and the belt), every second of the window, past those at rest
+    objs_ = [h] + [o for o in (globals().get("dress"), globals().get("belt")) if o is not None]
+    ints = list(BODY_INTS or [])                           # the body read before the cloth; now what the cloth adds
+    if len(objs_) > 1:                                     # (no rest baseline: it would reset the cloth's cache)
+        ints += [x for x in SC.read_intersections(scn, objs_, [f + PRE for f in range(a0, a1 + 1, FPS)])
+                 if not (x[1] == h.name and x[2] in (h.name, "crease")) and not (x[1] == "crease" and x[2] == h.name)]
+    fails["intersections"] = SC.check_intersections(ints)
+    meas["intersections"] = [x for x in ints if x[3]][:40]
+    json.dump({"measured": meas, "failures": fails}, open(os.path.join(OUT, "checks.json"), "w"), indent=1, default=str)
+    for k_, v_ in fails.items():
+        say("check", k_, "ok" if not v_ else "FAILED", "; ".join(v_[:3]))
+    if job.get("checks_only"):
+        say("done"); raise SystemExit(0)
+    if not (job.get("checks_report_only") or job.get("render_anyway")):   # render_anyway: a look at a failure only
+        SC.require(*fails.values(), what="the take in the pavilion")
+if WINDOW:                                                 # a window of the take (a medium shot)
+    scn.frame_start, scn.frame_end = PRE + WINDOW[0], PRE + WINDOW[1]
 say("render", N, "frames", f"{W}x{H}")
 bpy.app.handlers.render_write.append(lambda sc, *_: say("frame", sc.frame_current - PRE, N))  # the scene server's progress
 if job.get("only"):                                       # a few stills (a check): their numbers as in the take
@@ -438,12 +605,16 @@ if job.get("only"):                                       # a few stills (a chec
 else:
     def sequence(prefix):
         r.filepath = os.path.join(OUT, prefix); bpy.ops.render.render(animation=True)
-        if PRE:                                           # numbered from 1 again, as the encoders expect
-            for f in range(1, N + 1):
-                os.replace(os.path.join(OUT, "%s%04d.png" % (prefix, f + PRE)), os.path.join(OUT, "%s%04d.png" % (prefix, f)))
+        a0, a1 = WINDOW or (1, N)
+        if PRE or a0 != 1:                                # numbered from 1 again, as the encoders expect
+            for i, f in enumerate(range(a0, a1 + 1), 1):
+                os.replace(os.path.join(OUT, "%s%04d.png" % (prefix, f + PRE)), os.path.join(OUT, "%s%04d.png" % (prefix, i)))
     sequence("f_")
     if PAV and CLIP and job.get("passes", True):                   # what the AI pass and the plate comp need (ai_pass.py)
         import pavilion_passes as PP
-        PP.write_camera(os.path.join(OUT, "camera.json"), cam, CAM_P, CAM_Q, DRIFT, W, H, CAMN, ROOT, PRE)
+        if PATH:
+            PP.write_follow(os.path.join(OUT, "camera.json"), RIGS, scn, W, H, PRE, WINDOW or (1, N))
+        else:
+            PP.write_camera(os.path.join(OUT, "camera.json"), cam, CAM_P, CAM_Q, DRIFT, W, H, CAMN, ROOT, PRE)
         PP.passes(OUT, PAVR["objects"], sequence, scn, PRE)
 say("done")

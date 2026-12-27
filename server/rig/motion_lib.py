@@ -401,7 +401,7 @@ def mean_rest(b, step=2):
 
 
 def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_s=None, skip_first=True, meta=None, rate=1.0,
-                  rest="zero", rest_pose=None):
+                  rest="zero", rest_pose=None, rest_bvh=None):
     """A motion clip from a BVH: its frames resampled to `fps` (from `start_s` to `end_s`, seconds of the source), each
     canonical bone's world rotation from the skeleton's own rest (every channel zero: the CMU skeleton as the ASF built
     it, standing upright) carried onto the canonical T-pose. `skip_first` drops the T-pose Bruce Hahne added as frame 0
@@ -420,7 +420,9 @@ def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_
     if rest_pose is not None:
         p0, r0 = rest_pose
     elif rest == "mean":
-        p0, r0 = mean_rest(b)
+        # a capture that turns averages to a twisted pose (its root's mean yaw against its legs'), so a turning clip
+        # takes its rest from a straight walk on the same skeleton (rest_bvh, or rest_pose already read)
+        p0, r0 = mean_rest(rest_bvh or b)
     else:
         p0, r0 = bvh_fk(b, [0.0] * sum(len(c) for c in b.channels))
     QS = Q_BVH
@@ -848,6 +850,13 @@ def check_clip(c, where="motion"):
             raise BadInput(f"{where}.contacts.{k} is not heel_l, toe_l, heel_r or toe_r")
         if not isinstance(v, str) or len(v) != n or set(v) - {"0", "1"}:
             raise BadInput(f"{where}.contacts.{k} must be {n} characters of 0 and 1")
+    fsh = c.get("foot_shift")   # optional (walk_path): where each foot goes beyond where its leg puts it, metres
+    if fsh is not None:
+        if not isinstance(fsh, dict) or set(fsh) - {"l", "r"}:
+            raise BadInput(f"{where}.foot_shift must be {{l, r}}")
+        for k, v in fsh.items():
+            if not isinstance(v, list) or len(v) != n or not all(isinstance(p, list) and len(p) == 2 and all(_finite(x) and abs(x) < 1.5 for x in p) for p in v):
+                raise BadInput(f"{where}.foot_shift.{k} must be {n} [dx, dy] in metres")
     cu = c.get("curl")   # optional (a clip learned with the hands seen): each finger joint's bend, degrees per frame
     if cu is not None:
         if not isinstance(cu, dict) or set(cu) - {"l", "r"}:
@@ -999,8 +1008,45 @@ def two_bone(hip, knee, ankle, target, a, b, pole, max_bend=KNEE_MAX):
     return k, vadd(hip, vscale(dn, dist))
 
 
+def knees_apart(t, frames, notes, gap=0.12, smooth=2):
+    """No knee knocking: where the knees' centres come closer than `gap`, each leg turns about its own hip-to-ankle line
+    (the ankle stays where it is, the foot keeps its world rotation) to carry its knee out by half the shortfall."""
+    n = len(frames)
+    need = []
+    for fr in frames:
+        h = t.fk(fr["rot"], fr["pelvis"])
+        need.append(max(0.0, gap - vlen(vsub(h["calf_l"], h["calf_r"]))))
+    need = [max(need[max(0, i - smooth):i + smooth + 1]) for i in range(n)]
+    worst = 0.0
+    for i, fr in enumerate(frames):
+        if need[i] <= 1e-4:
+            continue
+        W = fr["rot"]
+        h = t.fk(W, fr["pelvis"])
+        for side, other in (("l", "r"), ("r", "l")):
+            hip, knee, ank = h[f"thigh_{side}"], h[f"calf_{side}"], h[f"foot_{side}"]
+            axis = vnorm(vsub(ank, hip))
+            rel = vsub(knee, hip)
+            r = vlen(vsub(rel, vscale(axis, vdot(rel, axis))))
+            if r < 0.01:
+                continue
+            ang = math.degrees(min(0.5, need[i] / 2 / r))
+            best = None
+            for sg in (1, -1):
+                q = qaxis(axis, sg * ang)
+                k2 = vadd(hip, qrot(q, rel))
+                d = vlen(vsub(k2, h[f"calf_{other}"]))
+                if best is None or d > best[0]:
+                    best = (d, q)
+            q = best[1]
+            W[f"thigh_{side}"] = qnorm(qmul(q, W[f"thigh_{side}"]))
+            W[f"calf_{side}"] = qnorm(qmul(q, W[f"calf_{side}"]))
+        worst = max(worst, need[i])
+    notes["knees_apart_cm"] = round(100 * worst, 1)
+
+
 def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0, relax=True, human=True, seed=0,
-             sole=None):
+             sole=None, knee_gap=0.0, hang=None, skirt=0.0):
     """The clip on a target skeleton: per frame {"rot": {bone: world quaternion}, "pelvis": head}, plus notes on what
     was changed (frames with a joint held to its limit, centimetres of foot sliding removed). `sole`: the body's own
     sole points at rest, {"l"|"r": [(bone, (x, y, z)), ...]} (render_path reads them off the mesh); without it six points
@@ -1038,17 +1084,19 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
         frames.append({"rot": W, "pelvis": ph})
     if relax:
         # a clip may ask for its arms a little further out (walk_path: MakeHuman's armpit skin cuts into the chest
-        # when the upper arm hangs closer than about 8°; scene_checks measures it)
-        relax_arms(t, frames, notes, hang=float(clip.get("arm_hang_deg", ARM_HANG_DEG)),
+        # when the upper arm hangs closer than about 8°; scene_checks measures it); a caller's `hang` overrides
+        relax_arms(t, frames, notes, hang=float(clip.get("arm_hang_deg", ARM_HANG_DEG)) if hang is None else hang,
                    hang_min=float(clip["arm_min_deg"]) if "arm_min_deg" in clip else None)
         palm_to_thigh(t, frames, notes)
-    if arms:     # a clip may ask for more room for her hips (walk_path: her fingers brush the thigh in a turn)
-        clear_arms(t, frames, notes, flesh=float(clip.get("hip_flesh", 0.075)))
+    if arms:     # a clip may ask for more room for her hips (walk_path: her fingers brush the thigh in a turn); `skirt`
+        clear_arms(t, frames, notes, flesh=float(clip.get("hip_flesh", 0.075)) + skirt)   # what a dress adds around them
     if feet and clip.get("thigh_gap"):
         thighs_apart(t, clip, frames, notes, ratio=float(clip["thigh_gap"]))
     if feet:
         clean_feet(t, clip, frames, s, notes)
         toes_above_floor(t, frames, notes)
+    if knee_gap:
+        knees_apart(t, frames, notes, gap=knee_gap)
     cu = clip.get("curl")     # a clip learned with the hands seen carries each hand's finger bend per frame
     if human:
         humanize(t, frames, clip["fps"], notes, seed=seed, fingers=fingers and not cu)
@@ -1592,11 +1640,19 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
         toe = [int(c) for c in con.get(f"toe_{side}", "0" * n)]
         # where each frame's ankle and toe are, as retargeted
         H = [t.fk(fr["rot"], fr["pelvis"]) for fr in frames]
-        ank = [h[foot] for h in H]
-        tp = [h[ball] for h in H]
+        # a clip may ask for its feet somewhere other than its legs put them (walk_path: a squeezed turn, strides
+        # stretched to a waypoint, a step crossing held to the midline): foot_shift, per frame, in the clip's metres
+        fs = (clip.get("foot_shift") or {}).get(side)
+        sh = [(fs[i][0] * s, fs[i][1] * s, 0.0) if fs and i < len(fs) else (0.0, 0.0, 0.0) for i in range(n)]
+        ank = [vadd(h[foot], sh[i]) for i, h in enumerate(H)]
+        tp = [vadd(h[ball], sh[i]) for i, h in enumerate(H)]
+        fk_ank = [h[foot] for h in H]
         corr = [(0.0, 0.0, 0.0)] * n
         weight = [0.0] * n
         down = [1 if (heel[i] or toe[i]) else 0 for i in range(n)]
+        for i in range(n):                     # in the air the shift is the whole correction
+            if sh[i] != (0.0, 0.0, 0.0) and not down[i]:
+                corr[i], weight[i] = sh[i], 1.0
         for r0, r1 in _runs(down):
             # the anchor: where the heel was when it landed; once only the toe is down, where the toe was (as already
             # corrected) when the heel lifted, so the hand-over from heel to toe doesn't jump
@@ -1609,9 +1665,10 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
                 else:
                     anchor_toe = anchor_toe or last_toe or tp[i]
                     c = vsub(anchor_toe, tp[i])
+                notes["slide_cm"] = max(notes["slide_cm"], round(100 * math.hypot(c[0], c[1]), 1))
+                c = vadd(c, sh[i])             # from where the legs put it
                 corr[i] = (c[0], c[1], 0.0)
                 weight[i] = 1.0
-                notes["slide_cm"] = max(notes["slide_cm"], round(100 * math.hypot(c[0], c[1]), 1))
             # ease in and out of the contact
             for k in range(1, blend + 1):
                 w = 1 - k / (blend + 1)
@@ -1622,7 +1679,7 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
             W = fr["rot"]
             h = H[i]
             c = vscale(corr[i], weight[i])
-            target = vadd(ank[i], c)
+            target = vadd(fk_ank[i], c)
             # never under the floor: a toe joint is never under where it rests standing, nor an ankle that is down
             if plant and heel[i] and toe[i]:
                 # the whole foot down: flat on the floor (its up stays up; the turn about the vertical is kept),
@@ -1670,15 +1727,15 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
             if vlen(c) < 1e-5 and abs(sink) <= 1e-5:
                 continue
             hip, knee = h[thigh], h[calf]
-            pole = vsub(knee, vadd(hip, vscale(vnorm(vsub(ank[i], hip)), vdot(vsub(knee, hip), vnorm(vsub(ank[i], hip))))))
+            pole = vsub(knee, vadd(hip, vscale(vnorm(vsub(fk_ank[i], hip)), vdot(vsub(knee, hip), vnorm(vsub(fk_ank[i], hip))))))
             fwd = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0))
             pole = vadd(pole, vscale(fwd, 0.02))
             if plant:
                 pole = _knee_forward(pole, fwd)
-            k2, a2 = two_bone(hip, knee, ank[i], target, a, b, pole)
+            k2, a2 = two_bone(hip, knee, fk_ank[i], target, a, b, pole)
             q1 = qarc(vsub(knee, hip), vsub(k2, hip))
             W[thigh] = qnorm(qmul(q1, W[thigh]))
-            old_calf = qrot(q1, vsub(ank[i], knee))
+            old_calf = qrot(q1, vsub(fk_ank[i], knee))
             q2 = qarc(old_calf, vsub(a2, k2))
             W[calf] = qnorm(qmul(q2, qmul(q1, W[calf])))
             # the foot and toes keep their world rotation (W[foot], W[ball] untouched)
@@ -1958,10 +2015,19 @@ STYLED = [
         402, 9772),
     _st("Neutral", "Neutral walk (100STYLE)", "one performer, 100 styles", 327, 7445),
 ]
-STYLED_BY_ID = {e["id"]: e for e in STYLED}
+# Captured turns (Bandai Namco dataset 2's walk-turn content, feminine style): a quarter turn while walking, for
+# walk_path's provisional half turn at each end of a path (until a path-following motion model lands).
+TURNS = [
+    {"id": f"bandai-2-turn-{d}-feminine-{n:03d}", "source": "bandai", "title": f"Feminine walk turning {d} (Bandai Namco)",
+     "description": f"Feminine walk turning {d} 90 degrees (Bandai Namco)", "about": "studio motion capture, professional actor",
+     "file": f"Bandai-Namco-Research-Motiondataset-2/data/dataset-2_walk-turn-{d}_feminine_{n:03d}.bvh",
+     "rest_from": "Bandai-Namco-Research-Motiondataset-2/data/dataset-2_walk_feminine_003.bvh"}
+    for d in ("left", "right") for n in (1,)
+]
+STYLED_BY_ID = {e["id"]: e for e in STYLED + TURNS}
 
 
-def styled_clip(entry, path, fps=24, rate=1.0, start_s=None, end_s=None):
+def styled_clip(entry, path, fps=24, rate=1.0, start_s=None, end_s=None, rest_path=None):
     """A styled walk (STYLED) from its BVH → a clip (its whole take, or its forward-walking window, from start_s)."""
     src = SOURCES[entry["source"]]
     b = parse_bvh(open(path).read())
@@ -1970,8 +2036,9 @@ def styled_clip(entry, path, fps=24, rate=1.0, start_s=None, end_s=None):
         start_s, end_s = a + (start_s or 0.0), min(z, end_s + a if end_s is not None else z)
     meta = {"id": entry["id"], "source": {"kind": entry["source"], "title": entry["title"], "credit": src["credit"],
                                          "licence": src["licence"]}}
+    rb = parse_bvh(open(rest_path).read()) if rest_path else None
     return clip_from_bvh(b, mapping=src["map"], unit_m=src["unit_m"], fps=fps, start_s=start_s, end_s=end_s,
-                         skip_first=src["skip_first"], meta=meta, rate=rate, rest=src["rest"])
+                         skip_first=src["skip_first"], meta=meta, rate=rate, rest=src["rest"], rest_bvh=rb)
 
 
 def cmu_path(entry_id):

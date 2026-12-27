@@ -56,3 +56,17 @@ def passes(out, room_objs, sequence, scn, pre):
     r.film_transparent = False; r.image_settings.color_mode = "RGB"
     (scn.cycles.samples, scn.cycles.use_denoising, scn.view_settings.view_transform, scn.view_settings.look,
      scn.view_settings.exposure) = keep
+
+
+def write_follow(path, rigs, scn, w, h, pre, window):
+    """camera.json for a take with follow cameras: per frame the camera in use, its place, turn and lens (no made-real
+    plate exists for these cameras, so the AI pass for such a take is layout-only: ai_pass.py prepare without a plate)."""
+    frames = []
+    for f in range(window[0], window[1] + 1):
+        scn.frame_set(f + pre)
+        k = rigs["active"][f - 1]; c = rigs["cams"][k]
+        frames.append({"frame": f, "camera": rigs["rigs"][k]["name"], "lens_mm": round(c.data.lens, 2),
+                       "location": [round(x, 4) for x in c.matrix_world.translation],
+                       "rotation_wxyz": [round(x, 5) for x in c.matrix_world.to_quaternion()]})
+    json.dump({"kind": "follow", "size": [w, h], "sensor_mm": [rigs["cams"][0].data.sensor_width, rigs["cams"][0].data.sensor_height],
+               "rigs": rigs["rigs"], "cuts": rigs["notes"]["cuts"], "preroll": pre, "frames": frames}, open(path, "w"), indent=1)

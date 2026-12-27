@@ -320,3 +320,140 @@ def read_intersections(scene, objects, frames, rest_rig=None, rings=8):
                                                                           (c.z + c2.z) / 2)
             out.append((f, a, b, len(new), round(depth, 4), where))
     return out
+
+
+# ── a room with furniture and a shell (the real pavilion: render_walk.py's path takes) ─────────────────────────────
+# Thread's pavilion is a house shell with glass, curtains and furniture, not named floor/wall boxes, so its room is read
+# by rays, its objects by their boxes, and a path's ends are measured against the furniture too.
+
+def check_inside(boxes, inner, shell=("pav_House",), ground=("pav_ground",), tol=0.05, ground_tol=0.02):
+    """Nothing beyond the walls: every box (name, (x0, y0, z0), (x1, y1, z1)) in the room's frame (floor at z 0) lies
+    within `inner` ((x0, x1), (y0, y1), (z0, z1)) give or take `tol`; the house shell itself is allowed out (its walls
+    are the limit), and the ground only as a flat plane at or under the floor."""
+    out = []
+    (ax, bx), (ay, by), (az, bz) = inner
+    for name, lo, hi in boxes:
+        if name.startswith(tuple(shell)):
+            continue
+        if name.startswith(tuple(ground)):
+            if hi[2] - lo[2] > ground_tol or hi[2] > ground_tol:
+                out.append(f"{name}: the ground is not a flat plane under the floor (z {lo[2]:.2f}..{hi[2]:.2f})")
+            continue
+        if lo[0] < ax - tol or hi[0] > bx + tol or lo[1] < ay - tol or hi[1] > by + tol or lo[2] < az - tol or hi[2] > bz + tol:
+            out.append(f"{name}: beyond the walls (x {lo[0]:.2f}..{hi[0]:.2f}, y {lo[1]:.2f}..{hi[1]:.2f}, z {lo[2]:.2f}..{hi[2]:.2f})")
+    return out
+
+
+def check_waypoints(waypoints, clear_at, clearance=CLEARANCE, what="waypoint"):
+    """Each waypoint (x, y) at least `clearance` from every wall and piece of furniture: clear_at(x, y) -> (metres,
+    what is nearest) as walk_path.clearance gives it. With what="her hips" and her pelvis on every frame, the same
+    against the furniture she walks past (the worst frame is reported once)."""
+    out = []
+    worst = None
+    for k, (x, y) in enumerate(waypoints):
+        d, near = clear_at(x, y)
+        if d < clearance - 1e-6:
+            if what == "waypoint":
+                out.append(f"waypoint {k} ({x:.2f}, {y:.2f}) is {d:.2f} m from the {near} (needs {clearance:.2f})")
+            elif worst is None or d < worst[0]:
+                worst = (d, near, k, x, y)
+    if worst:
+        d, near, k, x, y = worst
+        out.append(f"{what} come {d:.2f} m from the {near} (needs {clearance:.2f}) at frame {k + 1} ({x:.2f}, {y:.2f})")
+    return out
+
+
+def check_sideways(samples, margin=0.0):
+    """`samples` [(frame, left, right)]: her extent across the picture (0..1); all of her inside it."""
+    return [f"frame {f}: she leaves the frame sideways ({l:.2f}..{r:.2f})" for f, l, r in samples if l < margin or r > 1 - margin]
+
+
+def read_room_rays(scene, to_world, along, back_x=None, across=None, up_at=None, floor_z=0.0, walls=None):
+    """The inside of a room by rays, in check_room's bounds form (room frame: x along, y across, floor at z 0). `along`
+    (x, y, z) sends one ray +x and, from `back_x` (inside a bathroom past a partition) at the same y and z, one -x;
+    `across` (x, y, z) sends -y and +y; `up_at` (x, y), a bare spot of floor, up and down. Aim at solid wall: a glazed
+    wall's panes sit in the middle of its thickness. walls(obj, material_name) says whether a hit is the shell; a ray
+    goes on through anything else (glass, a curtain, furniture). A ray that hits nothing leaves its side None."""
+    import bpy
+    from mathutils import Vector
+    dg = bpy.context.evaluated_depsgraph_get()
+    R = to_world.to_3x3()
+    inv = to_world.inverted()
+
+    def hit(p, d):
+        o = to_world @ Vector(p)
+        dw = (R @ Vector(d)).normalized()
+        for _ in range(64):
+            ok, loc, _n, idx, ob, _m = scene.ray_cast(dg, o, dw, distance=100.0)
+            if not ok:
+                return None
+            mat = ""
+            if walls is not None and ob is not None and ob.type == "MESH" and 0 <= idx < len(ob.data.polygons):
+                mi = ob.data.polygons[idx].material_index
+                mat = ob.material_slots[mi].name if mi < len(ob.material_slots) else ""
+            if walls is None or walls(ob, mat):
+                return inv @ loc
+            o = loc + dw * 1e-4
+        return None
+    ax, ay, az = along
+    px = hit((ax, ay, az), (1, 0, 0))
+    mx = hit((back_x if back_x is not None else ax, ay, az), (-1, 0, 0))
+    cx, cy, cz = across or along
+    py, my = hit((cx, cy, cz), (0, 1, 0)), hit((cx, cy, cz), (0, -1, 0))
+    fx, fy = up_at or (ax, ay)
+    up, dn = hit((fx, fy, floor_z + 0.5), (0, 0, 1)), hit((fx, fy, floor_z + 0.5), (0, 0, -1))
+    return {"x": (mx.x if mx else None, px.x if px else None), "y": (my.y if my else None, py.y if py else None),
+            "z": (dn.z if dn else None, up.z if up else None)}
+
+
+def read_boxes(objects, to_room):
+    """[(name, lo, hi)]: each mesh's world bounding box in the room's frame (to_room: world -> room, a Matrix)."""
+    from mathutils import Vector
+    out = []
+    for o in objects:
+        if o.type != "MESH" or o.hide_render:
+            continue
+        cs = [to_room @ (o.matrix_world @ Vector(c)) for c in o.bound_box]
+        out.append((o.name, tuple(min(c[i] for c in cs) for i in range(3)), tuple(max(c[i] for c in cs) for i in range(3))))
+    return out
+
+
+def read_extent(scene, cam, objs, frame, by_object=False):
+    """(top, bottom, left, right) of the objects' evaluated vertices in the camera's picture (0..1) at `frame`; with
+    by_object, that per object (to say which one left the frame)."""
+    import bpy
+    from bpy_extras.object_utils import world_to_camera_view
+    scene.frame_set(frame)
+    dg = bpy.context.evaluated_depsgraph_get()
+    xs, ys, per = [], [], {}
+    for o in objs:
+        if o.hide_render:
+            continue
+        ev = o.evaluated_get(dg)
+        me = ev.to_mesh()
+        mw = ev.matrix_world
+        ox, oy = [], []
+        for v in me.vertices:
+            c = world_to_camera_view(scene, cam, mw @ v.co)
+            if c.z > 0:
+                ox.append(c.x); oy.append(c.y)
+        ev.to_mesh_clear()
+        if ox:
+            per[o.name] = (round(max(oy), 3), round(min(oy), 3), round(min(ox), 3), round(max(ox), 3))
+        xs += ox; ys += oy
+    if by_object:
+        return per
+    return (max(ys), min(ys), min(xs), max(xs)) if xs else (0.0, 0.0, 0.0, 0.0)
+
+
+def read_lowest(scene, obj, frame, to_room):
+    """The lowest point of an evaluated mesh at `frame`, in the room's frame (z above the floor)."""
+    import bpy
+    scene.frame_set(frame)
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = obj.evaluated_get(dg)
+    me = ev.to_mesh()
+    mw = ev.matrix_world
+    z = min((to_room @ (mw @ v.co)).z for v in me.vertices)
+    ev.to_mesh_clear()
+    return z

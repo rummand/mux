@@ -174,6 +174,83 @@ def paper(name="paper"):
 CORTEN = (0.13, 0.03, 0.008)
 
 
+# --- Poly Haven's CC0 photographs of the bible's materials (fixtures/pavilion_assets.json, fetched to the external drive by
+# deploy/motion.sh --real with server/scene/fetch_assets.py). Without them the procedural materials above stand in.
+ASSETS = {}
+SLOT_TEX = {   # slot or material name -> (asset, how its colour is used, bump strength)
+    "cladding": ("rust_coarse_01", "colour", 0.15), "trim": ("rust_coarse_01", "colour", 0.15),
+    "floor": ("oak_wood_planks", "colour", 0.04), "lining": ("oak_veneer_01", "colour", 0.02),
+    "soffit": ("oak_veneer_01", "colour", 0.02), "door": ("oak_veneer_01", "colour", 0.02),
+    "Light oak": ("oak_veneer_01", "colour", 0.02), "Oak stem": ("oak_veneer_01", "colour", 0.02),
+    "frame": ("blue_metal_plate", "detail", 0.05), "gutter": ("blue_metal_plate", "detail", 0.05),
+    "base": ("concrete_floor_02", "colour", 0.1), "Linen": ("rough_linen", "detail", 0.08),
+    "ground": ("leafy_grass", "colour", 0.3),
+}
+
+
+def use_assets(index_path):
+    """Load fetch_assets.py's index (id -> files); returns how many of the slots' assets are there."""
+    ASSETS.clear()
+    if index_path and os.path.isfile(index_path):
+        ASSETS.update(json.load(open(index_path)))
+    need = {a for a, _, _ in SLOT_TEX.values()} | {"grasslands_sunset"}
+    return sorted(need & set(ASSETS)), sorted(need - set(ASSETS))
+
+
+_MEANS = {}
+
+
+def _mean(img, lum=True):
+    """An image's mean (luminance), for keeping a photo's detail but the bible's colour."""
+    if img.name in _MEANS: return _MEANS[img.name]
+    import numpy as np
+    px = np.empty(len(img.pixels), dtype=np.float32); img.pixels.foreach_get(px)
+    px = px.reshape(-1, 4)[::7]
+    v = float((px[:, 0] * 0.2126 + px[:, 1] * 0.7152 + px[:, 2] * 0.0722).mean()) if lum else float(px[:, 0].mean())
+    _MEANS[img.name] = max(v, 1e-3)
+    return _MEANS[img.name]
+
+
+def textured(name, aid, base, rough, mode, bump, metal=0.0, translucent=0.0):
+    """A material from a Poly Haven texture set, box-projected in metres (the object's own coordinates over the asset's
+    tile size): "colour" takes the photo's colour toward the bible's, "detail" the bible's colour with the photo's light and
+    dark; roughness keeps the bible's mean with the photo's variation; the displacement map is a bump."""
+    a = ASSETS[aid]
+    t = NT(name)
+    tc = t.node("ShaderNodeTexCoord")
+    mp = t.node("ShaderNodeMapping"); k = 1.0 / float(a.get("tile_m", 1.0)); mp.inputs["Scale"].default_value = (k, k, k)
+    t.link(tc.outputs["Object"], mp.inputs["Vector"])
+
+    def img(key, colour):
+        im = bpy.data.images.load(a[key], check_existing=True)
+        if not colour: im.colorspace_settings.name = "Non-Color"
+        n = t.node("ShaderNodeTexImage"); n.image = im; n.projection = "BOX"; n.projection_blend = 0.25
+        t.link(mp.outputs[0], n.inputs["Vector"])
+        return n, im
+    dn, dim = img("diff", True)
+    if mode == "colour":
+        mix = t.node("ShaderNodeMix", data_type="RGBA", blend_type="COLOR"); mix.inputs[0].default_value = 0.35
+        t.link(dn.outputs["Color"], mix.inputs[6]); mix.inputs[7].default_value = (*base, 1)
+        t.link(mix.outputs[2], t.b.inputs["Base Color"])
+    else:
+        bw = t.node("ShaderNodeRGBToBW"); t.link(dn.outputs["Color"], bw.inputs[0])
+        ratio = t.math("DIVIDE", bw.outputs[0], _mean(dim))
+        f = t.math("ADD", t.math("MULTIPLY", ratio, 0.6), 0.4)
+        mix = t.node("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY"); mix.inputs[0].default_value = 1.0
+        mix.inputs[6].default_value = (*base, 1)
+        cv = t.node("ShaderNodeCombineColor"); [t.link(f, cv.inputs[i]) for i in range(3)]
+        t.link(cv.outputs[0], mix.inputs[7]); t.link(mix.outputs[2], t.b.inputs["Base Color"])
+    rn, rim = img("rough", False)
+    t.link(t.math("MINIMUM", t.math("MULTIPLY", rn.outputs["Color"], rough / _mean(rim, lum=False)), 1.0), t.b.inputs["Roughness"])
+    hn, _ = img("disp", False)
+    _bump(t, hn.outputs["Color"], bump)
+    t.set("Metallic", metal)
+    if translucent:
+        for k2 in ("Transmission Weight", "Transmission"):
+            if k2 in t.b.inputs: t.b.inputs[k2].default_value = translucent; break
+    return t.m
+
+
 def material_for(slot, spec, look, cache):
     """A part's slot -> its material in this look."""
     key = (slot.split("~")[0], (spec or {}).get("name"))
@@ -181,7 +258,15 @@ def material_for(slot, spec, look, cache):
     s = key[0]; name = (spec or {}).get("name", s)
     base = hexrgb(spec["base"]) if spec and spec.get("base") else (0.5, 0.5, 0.5)
     rough = float((spec or {}).get("roughness", 0.6))
+    tex = SLOT_TEX.get(name) or SLOT_TEX.get(s)
     if s == "glazing": m = glass("glass")
+    elif look != "paper" and tex and tex[0] in ASSETS:
+        aid, mode, bump = tex
+        steel = s in ("frame", "gutter")
+        cb = CORTEN if s in ("cladding", "trim") else ((0.018, 0.018, 0.02) if steel else base)
+        m = textured(f"{name} ({aid})", aid, cb, 0.45 if steel else (0.42 if s == "floor" else rough), mode, bump,
+                     metal=0.6 if steel else (0.25 if s in ("cladding", "trim") else 0.0),
+                     translucent=0.55 if name == "Linen" else 0.0)
     elif look == "paper":
         m = cache.get("_paper") or paper()
         cache["_paper"] = m
@@ -241,6 +326,7 @@ def build(root=None, look="shaded", path=JSON, ground=True):
         S = 120.0
         me.from_pydata([(-S, -S, 0), (S, -S, 0), (S, S, 0), (-S, S, 0)], [], [(0, 1, 2, 3)]); me.update()
         if look == "paper": me.materials.append(cache.get("_paper") or paper())
+        elif "leafy_grass" in ASSETS: me.materials.append(textured("meadow (leafy_grass)", "leafy_grass", (0.42, 0.30, 0.12), 0.95, "colour", 0.3))
         else: me.materials.append(textile("meadow", (0.42, 0.30, 0.12), 0.95, 40.0, 0.6, sheen=0.7))
         g = bpy.data.objects.new("pav_ground", me); bpy.context.scene.collection.objects.link(g); g.parent = emp
         objs.append(g)
@@ -268,6 +354,9 @@ def sky(root, look="shaded", strength=1.0):
         if n.type == "TEX_SKY": nt.nodes.remove(n)
     toward = (root.to_3x3() @ sun_toward()).normalized()
     az = math.degrees(math.atan2(toward.x, toward.y))
+    hdr = (ASSETS.get("grasslands_sunset") or {}).get("hdr")
+    if hdr and os.path.isfile(hdr):
+        return _hdri_sky(sc, nt, bg, hdr, toward, az, strength)
     sk = nt.nodes.new("ShaderNodeTexSky")
     for kind in ("MULTIPLE_SCATTERING", "NISHITA"):
         try: sk.sky_type = kind; break
@@ -284,6 +373,46 @@ def sky(root, look="shaded", strength=1.0):
     sl.color = (1.0, 0.95 - 0.28 * warm, 0.88 - 0.5 * warm); sl.angle = math.radians(0.54)
     so = bpy.data.objects.new("sun", sl); sc.collection.objects.link(so)
     so.rotation_mode = "QUATERNION"; so.rotation_quaternion = toward.to_track_quat("Z", "Y")
+    return so, toward, az
+
+
+def _sun_lamp(sc, toward):
+    sl = bpy.data.lights.new("sun", "SUN")
+    m = 1.0 / max(0.04, math.sin(math.radians(max(SUN[1], 0.5))))
+    sl.energy = 6.0 * math.exp(-0.12 * m)
+    warm = max(0.0, min(1.0, (12.0 - SUN[1]) / 12.0))
+    sl.color = (1.0, 0.95 - 0.28 * warm, 0.88 - 0.5 * warm); sl.angle = math.radians(0.54)
+    so = bpy.data.objects.new("sun", sl); sc.collection.objects.link(so)
+    so.rotation_mode = "QUATERNION"; so.rotation_quaternion = toward.to_track_quat("Z", "Y")
+    return so
+
+
+HDRI_CLAMP = 6.0     # the HDRI's sun is cut to this; the lamp is the sun (one sharp shadow, not two)
+
+
+def _hdri_sky(sc, nt, bg, hdr, toward, az, strength):
+    """Poly Haven's golden-hour HDRI (CC0) as the sky, turned so its sun stands where Thread's sun is, its sun disc
+    clamped so the lamp alone casts the sun's shadow."""
+    import numpy as np
+    im = bpy.data.images.load(hdr, check_existing=True)
+    W, H = im.size
+    px = np.empty(W * H * 4, dtype=np.float32); im.pixels.foreach_get(px)
+    lum = px.reshape(H, W, 4)[:, :, :3].sum(axis=2)
+    r, c = np.unravel_index(int(lum.argmax()), lum.shape)
+    u_sun = (c + 0.5) / W
+    phi_sun = (u_sun - 0.5) * 2 * math.pi             # Blender's equirect: u = atan2(y, -x) / 2pi + 0.5
+    phi_t = math.atan2(toward.y, -toward.x)
+    rot = phi_t - phi_sun                               # phi(Rz(a) d) = phi(d) - a
+    tc = nt.nodes.new("ShaderNodeTexCoord"); mp = nt.nodes.new("ShaderNodeMapping")
+    mp.inputs["Rotation"].default_value = (0.0, 0.0, rot)
+    env = nt.nodes.new("ShaderNodeTexEnvironment"); env.image = im
+    nt.links.new(tc.outputs["Generated"], mp.inputs["Vector"]); nt.links.new(mp.outputs[0], env.inputs["Vector"])
+    cl = nt.nodes.new("ShaderNodeVectorMath"); cl.operation = "MINIMUM"; cl.inputs[1].default_value = (HDRI_CLAMP,) * 3
+    nt.links.new(env.outputs["Color"], cl.inputs[0]); nt.links.new(cl.outputs[0], bg.inputs["Color"])
+    bg.inputs["Strength"].default_value = strength
+    so = _sun_lamp(sc, toward)
+    sc["hdri"] = {"file": os.path.basename(hdr), "sun_px": [int(c), int(r)], "sun_el_deg": round(((r + 0.5) / H - 0.5) * 180, 1),
+                  "turned_deg": round(math.degrees(rot), 1)}
     return so, toward, az
 
 
@@ -346,3 +475,86 @@ def keep_inside(loc, look, lens, root, box=INSIDE):
     k = min(k, 0.85)
     q = p + d * k
     return tuple(root @ q), lens * (1 - k) * 0.88, True   # and a little wider: headroom a deeper room gave
+
+
+# --- follow cameras (owner, 2026-12-27, through the coordinator: "frame her as a fashion film does... she fills about
+# 60-70% of frame height. Rule of thirds, the glass wall's light on her, and the room's depth visible behind her") ------
+# Each camera stands still in the room (a held camera's drift on top), pans to keep her on its third and zooms to keep
+# her at `fill` of the frame's height (a medium shot: `frame_m` metres of her, aimed at her chest). With more than one,
+# the take cuts to the camera she is farthest from whenever the one in use would need a lens wider than `lens_min`:
+# in a 12 m room she can't fill two thirds of a 24 mm frame within 3 m of it. Positions are Thread's house frame.
+FOLLOW_DEFAULT = [
+    {"name": "A", "pos": [5.3, FLOOR + 1.3, -1.0], "third": -1 / 6, "fill": 0.65},     # the glass end, along the aisle
+    {"name": "B", "pos": [-3.3, FLOOR + 1.3, 0.55], "third": 1 / 6, "fill": 0.65},     # by the partition, across the room
+]
+
+
+def _sm(v, k):
+    return [sum(v[max(0, i - k):i + k + 1]) / len(v[max(0, i - k):i + k + 1]) for i in range(len(v))]
+
+
+def follow_cameras(rigs, cam, H, top, n, fps, w, h, root, seed, rig, fstop, handheld, pre=0, lens_min=22.0, lens_max=135.0,
+                   min_shot_s=1.5):
+    """Key every rig's camera for frames 1..n (+pre) and bind the cut to timeline markers. H: per frame {bone: world
+    head} (motion_lib's Target.fk); top: the top of her head above the head bone. Returns {"cams": [objects], "active":
+    [rig index per frame], "rigs", "notes"}."""
+    from mathutils import Euler
+    sc = bpy.context.scene
+    fw, fh = frame_mm(w, h)
+    objs, plans = [], []
+    tops = _sm([H[f]["head"][2] + top for f in range(n)], 4)
+    for k, r in enumerate(rigs):
+        c = cam if k == 0 else bpy.data.objects.new("cam_" + r["name"], cam.data.copy())
+        if k: sc.collection.objects.link(c)
+        d = c.data
+        d.sensor_fit = "VERTICAL"; d.sensor_height = fh; d.sensor_width = fw
+        d.shift_x = float(r.get("third", 0.0)); d.shift_y = 0.0
+        d.dof.use_dof = True; d.dof.focus_object = rig; d.dof.focus_subtarget = "spine_03"; d.dof.aperture_fstop = fstop
+        c.rotation_mode = "QUATERNION"
+        p = root @ tb(r["pos"])
+        if r.get("frame_m"):          # a medium shot: frame_m metres of her, centred a little above her chest
+            aim = [Vector((H[f]["pelvis"][0], H[f]["pelvis"][1], H[f]["spine_03"][2] + float(r.get("aim_dz", 0.12)))) for f in range(n)]
+            size = [float(r["frame_m"])] * n
+        else:                         # full figure: her whole height at `fill`, centred
+            aim = [Vector((H[f]["pelvis"][0], H[f]["pelvis"][1], tops[f] / 2)) for f in range(n)]
+            size = [tops[f] / float(r.get("fill", 0.65)) for f in range(n)]
+        ax = _sm([a.x for a in aim], 6); ay = _sm([a.y for a in aim], 6); az = _sm([a.z for a in aim], 6)
+        aim = [Vector((ax[f], ay[f], az[f])) for f in range(n)]
+        dist = [(aim[f] - p).length for f in range(n)]
+        need = [fh * dist[f] / size[f] for f in range(n)]
+        lens = [min(lens_max, max(lens_min * 0.8, v)) for v in _sm(need, 10)]
+        plans.append({"obj": c, "pos": p, "aim": aim, "dist": dist, "need": need, "lens": lens,
+                      "drift": drift(n, fps, seed + 11 + 7 * k, deg=handheld)})
+        objs.append(c)
+    # the edit: start on the farthest camera; cut when the one in use would go wider than lens_min
+    active, cur, since = [], None, 0
+    for f in range(n):
+        if cur is None:
+            cur = max(range(len(plans)), key=lambda i: plans[i]["dist"][f])
+        elif plans[cur]["need"][f] < lens_min and len(plans) > 1 and f - since >= int(min_shot_s * fps):
+            best = max(range(len(plans)), key=lambda i: plans[i]["dist"][f])
+            if best != cur: cur, since = best, f
+        active.append(cur)
+    for k, pl in enumerate(plans):
+        c = pl["obj"]
+        for f in range(n):
+            pan, tilt, roll, dx, dy, dz = pl["drift"][f]
+            q = (pl["aim"][f] - pl["pos"]).to_track_quat("-Z", "Y")
+            c.rotation_quaternion = q @ Euler((math.radians(tilt), math.radians(pan), math.radians(roll))).to_quaternion()
+            c.location = pl["pos"] + q @ Vector((dx, dy, dz))
+            c.data.lens = pl["lens"][f]
+            for kf in ((1, f + 1 + pre) if f == 0 and pre else (f + 1 + pre,)):
+                c.keyframe_insert("rotation_quaternion", frame=kf); c.keyframe_insert("location", frame=kf)
+                c.data.keyframe_insert("lens", frame=kf)
+    cuts = [0] + [f for f in range(1, n) if active[f] != active[f - 1]]
+    for f in cuts:
+        m = sc.timeline_markers.new("cut_" + rigs[active[f]]["name"], frame=f + 1 + pre)
+        m.camera = objs[active[f]]
+    if pre:
+        m = sc.timeline_markers.new("pre", frame=1); m.camera = objs[active[0]]
+    sc.camera = objs[active[0]]
+    notes = {"cuts": [{"frame": f + 1, "camera": rigs[active[f]]["name"]} for f in cuts],
+             "lens": {r["name"]: [round(min(pl["lens"][f] for f in range(n) if active[f] == k), 1) if k in active else None,
+                                  round(max(pl["lens"][f] for f in range(n) if active[f] == k), 1) if k in active else None]
+                      for k, (r, pl) in enumerate(zip(rigs, plans))}}
+    return {"cams": objs, "active": active, "rigs": rigs, "notes": notes}

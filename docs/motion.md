@@ -54,6 +54,8 @@ passed through by mux's gateway (`server/src/router/scene.ts`).
 | `server/rig/motion_lib.py` | Standard library only. Covers BVH parsing and FK, the clip format `mux.motion/1`, CMU's bone map and units, contacts, the walk window, the retarget onto the game_engine skeleton (joint limits, clean feet, clear arms, knee and elbow limits), landmarks → clip, and the library search. |
 | `server/rig/motion_tool.py` | CLI: `index`, `search`, `clip` (a CMU BVH → clip; `--walk`, `--rate`), `learn` (landmarks → clip), `info`. |
 | `server/rig/render_walk.py` | Blender: the Performer in the grey pavilion room. `job.clip` replaces the procedural walk, and a dolly camera follows the hips. `view: side` gives a check view. |
+| `server/rig/walk_path.py` | Standard library only: the room and its furniture from Thread's pavilion export, the longest aisle 0.6 m clear at both ends (`plan`), the provisional 180° turn from a Bandai quarter turn (`turn180`), and the back-and-forth clip that reaches each waypoint (`follow`). |
+| `server/scene/scene_checks.py` | The checks every render passes before it renders (the owner's standing rule, "Takes in the real pavilion" below): room size, nothing beyond the walls, the path's clearances, framing, feet on the floor, cloth through the body. Pure checks plus the Blender readers that feed them. |
 | `server/rig/video_pose.py` | Video → MediaPipe world landmarks per frame. Runs in the motion venv. |
 | `server/rig/video_pose3d.py` | Video → the walker's 3D joints by the `rtmw-motionbert` engine (RTMW whole-body 2D with YOLOX, lifted by MotionBERT), the hips' path, the hands. Runs in the pose3d venv. |
 | `server/rig/pose3d_lib.py` | Standard library only: COCO-WholeBody → Human3.6M, person tracking, MotionBERT's windows, metric scale from the leg, the root path from perspective, the lens from the steps, hands, ears, feet, finger curl, and putting the path and curl on a clip. |
@@ -63,7 +65,7 @@ passed through by mux's gateway (`server/src/router/scene.ts`).
 | `server/scene/motions.py` | The library (CMU index plus learned clips), request checks, YouTube search. |
 | `deploy/motion.sh` | `--fetch [all]`, `--search`, `--walk [ID] [k=v…]`, `--setup [--railway]`, `--youtube WORDS`. |
 | `deploy/pose3d.sh` | `--setup` (the engine), `--learn-test` (both engines on our own renders, measured), `--yt-pick WORDS`, `--yt-learn [ENGINE]`. |
-| tests | `server/rig/test_pose3d_lib.py` (11, no models: mapping, windows, tracking, the root path on synthetic walks toward and across the camera, scale, hands), `server/rig/test_motion_lib.py` (43, no Blender), `server/scene/test_scene_server.py` (the Motions class), `server/test/scene.test.ts` (gateway → node → scene server). |
+| tests | `server/rig/test_pose3d_lib.py` (11, no models: mapping, windows, tracking, the root path on synthetic walks toward and across the camera, scale, hands), `server/rig/test_motion_lib.py` (47, no Blender), `server/rig/test_walk_path.py` (6), `server/scene/test_scene_checks.py` (14), `server/scene/test_scene_server.py` (the Motions class), `server/test/scene.test.ts` (gateway → node → scene server). |
 
 ## The contract
 
@@ -131,6 +133,7 @@ Any skeleton can be driven from this format; `motion_lib.retarget` drives the Ma
 | rtmlib (Tau-J/rtmlib), onnxruntime, PyTorch | Apache-2.0; MIT; BSD-3-Clause | `~/.mux/motion/pose3d-venv` |
 | yt-dlp | Unlicense (public domain) | venv |
 | OpenCV (through MediaPipe) | Apache-2.0 | venv |
+| Poly Haven textures and HDRI (eight assets, `server/rig/fixtures/pavilion_assets.json`: authors in "Takes in the real pavilion") | CC0 1.0 (polyhaven.com/license): no conditions; credited anyway | Drive: `mux-cold/pavilion-assets/` with `index.json` (each file's MD5, pinned by Poly Haven's files hash) |
 | MakeHuman system assets, MPFB | CC0 assets; MPFB is GPL-3.0 | Already on the Mac (face-rig.sh) |
 | Blender | GPL-3.0 | |
 
@@ -288,6 +291,129 @@ until the cut, then the dress; the change is the cut.
   - **Hand-keyed motion.** Standing up and turning are smooth but evenly timed, missing the small weight shifts a
     capture has. The arms in the turn go out a little "ta-da".
   - **The model.** She is a bald clay mannequin from the front.
+
+## Takes in the real pavilion, back and forth (2026-12-27)
+
+The owner, of the first take down the room: *"completely fucked up. Look at the body, look at the composition... respect
+the house. The house has dimensions you can find in the setup... start from way back and go up, and you can turn around
+and go back again... The house is not infinity long."* Then, as a standing rule for every render: *"Check every step and
+read it back. After each scene change, re-read the scene and check it: the room's size, her path inside the walls, the
+camera framing her at two-thirds of the frame height. Then render. The endless corridor would have been caught that
+way."* and *"Mesh-quality checks on Elin's body and dress before rendering: no surfaces cutting through each other, and
+feet on the floor."*
+
+### The read-back rule in the real pavilion
+
+The rule and the shared module are above ("Read the scene back before rendering"); the locomotion work wrote
+`server/scene/scene_checks.py` first and the pavilion takes reuse it. Thread's pavilion is a shell with glass, curtains
+and furniture rather than named floor and wall boxes, so `render_walk.py` adds readers and checks for it to the same
+module (`read_room_rays`, `read_boxes`, `read_extent`, `read_lowest`, `check_inside`, `check_waypoints`,
+`check_sideways`, tested in `test_scene_checks.py`'s `RealPavilion`). It runs them after the scene is built and the cloth
+is solved, writes `checks.json` (what was measured and every failure) beside the frames, prints `MUX check <name>
+ok|FAILED`, and raises `SceneCheckFailed` instead of rendering (`checks_report_only: true` renders anyway for a
+diagnosis; `checks_only: true` stops after the checks).
+
+| Check | Read from the built scene | Pass |
+|-|-|-|
+| `room` | `read_room_rays`: rays to the shell's inner faces, going on through glass, curtains and furniture (along from the bathroom to the glass end, across, floor to ceiling) | 11.70 × 2.90 × 2.70 m inside (12 × 3.2 × 2.7 m outside, walls 0.15 m), ±3 cm; a ray that finds no wall is "open: an endless room" |
+| `inside` | `read_boxes`: every mesh's box and every camera, in the room's frame | inside the walls, except the shell itself and the flat meadow under it |
+| `waypoints` | the plan's waypoints against walls, partition and furniture | ≥ 0.6 m |
+| `path` | her pelvis on every frame | inside the living room ≥ 0.45 m from its walls and the partition (`check_path`; she sways along the line, the waypoints carry the 0.6 m), and ≥ 0.25 m from any piece of furniture |
+| `framing` | `read_extent` through the camera in use, every 12th frame | her height 60–70 % of the frame and all of her in it; a medium shot, her head's top at 80–97 % |
+| `feet` | `read_soles` on every frame | `check_feet`: planted soles within 1 cm of the floor, none through it |
+| `intersections` | `read_intersections` over the body, the dress and the belt, every second | `check_intersections`: nothing through anything by more than 1 cm past what overlaps at rest |
+
+**What still fails (local, 16 s, provisional engine, 2026-12-27).** Room, inside, waypoints, path, framing (62–67 %)
+and feet pass. `intersections` fails in two places: the dress's waist, where the shirt bodice, the skirt's top and the
+belt are three separate layers that cross each other 2–4 cm deep below the belt (and the body's waist skin 1.3–2.4 cm
+into them); and the calves in the provisional turn (1.4 and 2.2 cm, the legs crossing in the pivot). `anyway=1`
+(`render_anyway`) renders past a failure for a look only, with `checks.json` beside it.
+
+### The path from the set
+
+`server/rig/walk_path.py` reads the room from `fixtures/pavilion.json` (Thread's export): the inner walls, the bathroom
+partition (its vertices, not a constant) and every piece of furniture's footprint (the rug excluded, it is walked on).
+`plan()` searches the lines along the room for the longest run whose two ends are 0.6 m clear of everything and whose
+whole length keeps her centre at least 0.3 m from anything; the far end stops short of the glass by at least 1 m. In
+Thread's pavilion that is the aisle by the long glass, house z −0.85, from x −2.96 (0.6 m past the partition's
+doorway) to x 3.59: 6.55 m, both ends exactly 0.6 m from the glass wall, the tightest point 0.33 m from the coffee
+table's edge. The far end is 2.26 m short of the glass, not 1 m: the armchair (x 4.0–4.8), the tree and the curtains
+leave no 0.6 m clearance nearer.
+
+`follow()` walks it: the walk (bandai-2-walk-feminine-003 at 0.9) looped at its left heel strikes, its strides stretched
+by up to ±15 % so each turn's far point lands on its waypoint, a 180° turn at each end, and back, for as long as the
+take lasts. The turn is provisional (the locomotion work's motion-matching walk is the other engine, below):
+bandai-2-turn-right-feminine-001's quarter turn (81° captured), its rotation amplified to 180° along the captured
+turn's own timing, each planted foot pivoting where it stands, the steps shortened to 45 % at the apex and rebuilt so
+she comes back 8 cm beside her way in. It takes 2.7 s (65 frames), 1.09 m deep, slowing from 1.13 m/s to 0.09 m/s
+at the apex. A step that crosses past her midline is moved back to it (`cross_limit`), and the retarget keeps the
+knees ≥ 13 cm apart (`knees_apart`, at most 3.5 cm moved) and the hands 5 cm further out from the hips than bare
+skin needs (`skirt`, for the long skirt's flare), so they ride over the skirt. The feet go where the path puts them through the clip's `foot_shift`, which `clean_feet`
+adds to each contact's anchor. A turning Bandai capture takes its rest pose from a straight walk by the same actor
+(`rest_from`): the dataset's mean pose over a turning take twisted the pelvis 94° against the legs.
+
+**The other engine, `path.engine: "locomotion"`.** The same waypoints go to `locomotion.walk_path` (motion matching,
+docs/locomotion.md) with this body's leg; its database is the one `deploy/locomotion.sh --build` makes on the Mac. Run
+locally on the pavilion's aisle for 16 s at 24 fps (database built from the same Bandai and CMU 69 takes): 1.30 m/s, a
+0.77 m step, two turn-arounds (1.63 s, 180°; 2.0 s, 171°), the hips from x −2.93 to 3.58, but off the line by up to
+20 cm into the room (y 0.65–0.90 against the line's 0.85), which brings her hips 0.16 m from the coffee table's edge
+(0.22 m with the line moved 6 cm toward the glass). The `path` check (≥ 0.25 m from furniture) refuses that, so the
+pavilion takes use the provisional engine until the walk holds its line within about 10 cm in a 0.9 m aisle.
+
+### The cameras
+
+Two cameras stand in the room and follow her (`pavilion_scene.follow_cameras`): A in the glass end's aisle looking down
+the room, B by the partition looking toward the glass end, each 1.3 m above the floor. Each pans to keep her on its
+third (shifted a sixth of the frame) and zooms so her height is 65 % of the frame, its lens smoothed; a held camera's
+drift goes on top. The edit cuts to the camera farther from her when the one in use would need a lens wider than
+22 mm (in a 12 m room no camera can hold her at two thirds of a 24 mm frame from closer than about 3 m), at least
+1.5 s apart, with timeline markers bound to cameras. The medium shot is camera A alone framing 1.05 m of her (knees
+up) while she walks toward it. The depth of field focuses on her chest (f/2.8).
+
+### Materials
+
+Poly Haven's CC0 photographs on Thread's geometry, matched to the bible's materials (`fixtures/pavilion_assets.json`,
+fetched by `server/scene/fetch_assets.py` with pinned file hashes to the drive's `mux-cold/pavilion-assets/`; tinted
+toward the bible's colours, box-projected at their real size). The sky is the grasslands_sunset HDRI turned so its sun
+sits where Thread's sun is, clamped so the sun lamp lights the room.
+
+| Thread's material | Poly Haven asset | Author | Licence |
+|-|-|-|-|
+| floor (oak) | oak_wood_planks | Dimitrios Savva | CC0 |
+| lining, soffit, door, light oak (walls inside, joinery) | oak_veneer_01 | Jenelle van Heerden | CC0 |
+| cladding, trim (corten) | rust_coarse_01 | Dimitrios Savva & Rico Cilliers | CC0 |
+| frame, gutter (black steel) | blue_metal_plate (its detail, on black) | Rob Tuytel | CC0 |
+| linen (curtains, sofa) | rough_linen | colormass & Rico Cilliers | CC0 |
+| base (concrete foundation) | concrete_floor_02 | Rob Tuytel | CC0 |
+| ground | leafy_grass | Charlotte Baglioni | CC0 |
+| sky | grasslands_sunset (2k HDRI) | Dimitrios Savva & Jarod Guest | CC0 |
+
+Poly Haven (polyhaven.com) asks for no attribution under CC0; it is given here anyway. The walk and the turn are
+Bandai Namco Research Motion Dataset captures (CC BY-NC 4.0, `motion_lib.BANDAI_CREDIT`); the body, skin, hair,
+brows and lashes are MakeHuman's CC0 assets.
+
+### Running it
+
+`./deploy/motion.sh --real catwalk [seconds=16] [samples=N] [seed=N]`: fetches what is missing to the drive (the turn
+capture, the photographs), builds the walk and the turn, and renders four takes, each checked first: wide shaded and
+paper (both cameras, 16 s), medium shaded and paper (frames 30–150). The shaded wide take keeps its passes (mask_,
+shadow_, room.png, camera.json with each frame's camera, lens and the cuts). `--real haul` joins the haul's three
+shots on the real sofa with the catwalk of the same look.
+
+### The AI pass (not run)
+
+For a take with follow cameras no still plate can be the room (the made-real plate is camera A's view of 19 Dec, held;
+these cameras pan and zoom), so `ai_pass.py` uses the take's own render as the room:
+
+```
+python3 server/rig/ai_pass.py prepare TAKE - WORK        # layout.mp4 (the shaded take), first.png, request.json
+python3 server/rig/ai_pass.py run BASE KEYFILE WORK      # video-hq-25 Layout-To-Render on mux; kept only with the AI label burned in
+python3 server/rig/ai_pass.py comp TAKE WORK OUT.mp4     # our room on every frame, only her pixels (inside mask_) from the model
+python3 server/rig/ai_pass.py comp TAKE WORK render OUT.mp4   # the same with our own frames: the preview before the model runs
+```
+
+TAKE is `~/.mux/motion/works/real-latest/shaded/frames`. A take from camera A held (the earlier catwalk mode,
+`plate_check.py`) still uses the made-real plate as before.
 
 ## Video → motion: what was weighed
 

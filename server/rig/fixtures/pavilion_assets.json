@@ -1,0 +1,14 @@
+{
+ "source": "Poly Haven (polyhaven.com): CC0 photographs of the pavilion bible's materials and a golden-hour sky, for the real-pavilion renders (pavilion_scene.py SLOT_TEX); fetched to the external drive by deploy/motion.sh --real with server/scene/fetch_assets.py",
+ "licence": "CC0 1.0 Universal: https://polyhaven.com/license (no conditions; credit given anyway in docs/motion.md)",
+ "assets": [
+  {"id": "oak_wood_planks", "type": "texture", "res": "2k", "use": "oak floor", "name": "Oak Wood Planks", "authors": ["Dimitrios Savva"], "files_hash": "3d6efc312fcf1704fba7b78c1aa0ffb7159ada22", "tile_m": 1.2},
+  {"id": "oak_veneer_01", "type": "texture", "res": "2k", "use": "oak lining, ceiling, door", "name": "Oak Veneer 01", "authors": ["Jenelle van Heerden"], "files_hash": "a443b579da009eae524d5d318fc999faf964671a", "tile_m": 1.83},
+  {"id": "rust_coarse_01", "type": "texture", "res": "2k", "use": "corten plate", "name": "Rust Coarse 01", "authors": ["Dimitrios Savva", "Rico Cilliers"], "files_hash": "c20faac0db66a29d5b52f5c45a4ca333e5d6471d", "tile_m": 2.2},
+  {"id": "blue_metal_plate", "type": "texture", "res": "2k", "use": "black steel frames (its wear, the bible's black)", "name": "Blue Metal Plate", "authors": ["Rob Tuytel"], "files_hash": "37d120553f33bcc1db86a58a32f9159f06dfe329", "tile_m": 2.5},
+  {"id": "rough_linen", "type": "texture", "res": "2k", "use": "linen curtains (its weave, the bible's colour)", "name": "Rough Linen", "authors": ["colormass", "Rico Cilliers"], "files_hash": "4e637f8a844f5100c96dc1b33d4d63fd7309797a", "tile_m": 0.27},
+  {"id": "concrete_floor_02", "type": "texture", "res": "2k", "use": "concrete foundation", "name": "Concrete Floor 02", "authors": ["Rob Tuytel"], "files_hash": "b047f5c1c115638de280913cdfb646c35048e503", "tile_m": 2.0},
+  {"id": "leafy_grass", "type": "texture", "res": "2k", "use": "the meadow round the house", "name": "Leafy Grass", "authors": ["Charlotte Baglioni"], "files_hash": "90fd49a21ddface404d32d9956c3a9f3ca8e0679", "tile_m": 2.0},
+  {"id": "grasslands_sunset", "type": "hdri", "res": "2k", "use": "golden-hour sky (turned to Thread's sun, its disc clamped)", "name": "Grasslands Sunset", "authors": ["Dimitrios Savva", "Jarod Guest"], "files_hash": "78be1434d1e700d1c88e6c71ba8aa6716d0a087c"}
+ ]
+}

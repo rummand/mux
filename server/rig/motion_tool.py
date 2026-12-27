@@ -84,7 +84,9 @@ def main(argv):
         rate = opt(args, "--rate", 1.0, float)
         walk = flag(args, "--walk")
         e = M.STYLED_BY_ID[sid]
-        c = M.styled_clip(e, os.path.join(root, M.SOURCES[e["source"]]["root"], e["file"]), fps=fps, rate=rate)
+        base = os.path.join(root, M.SOURCES[e["source"]]["root"])
+        c = M.styled_clip(e, os.path.join(base, e["file"]), fps=fps, rate=rate,
+                          rest_path=os.path.join(base, e["rest_from"]) if e.get("rest_from") else None)
         c["source"]["rate"] = rate
         if walk:
             c, (a, z) = M.facing_walk(c, seconds)
@@ -94,7 +96,7 @@ def main(argv):
         json.dump(M.pack(c), open(out, "w"), separators=(",", ":"))
         print(json.dumps(info(c)))
     elif cmd == "styled-files":
-        print("\n".join(sorted({e["file"] for e in M.STYLED if e["source"] == args[0]})))
+        print("\n".join(sorted({e["file"] for e in M.STYLED + M.TURNS if e["source"] == args[0]})))
     elif cmd == "learn":
         cid = opt(args, "--id")
         fps = opt(args, "--fps", 24, int)

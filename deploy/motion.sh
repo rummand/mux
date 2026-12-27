@@ -1,4 +1,5 @@
 #!/bin/sh
+# mux-lane: gpu; --search=light
 # Learned movement for Thread's Character Studio (owner, 2026-12-26: "1, CMU and 2 and find and learn from YouTube
 # videos, all part of something you can do in the Character Studio in Thread"). docs/motion.md has the long form:
 # sources, licences, the retarget and what was measured.
@@ -207,59 +208,93 @@ PYEOF
   for j in 1 2 3 4; do echo "W$j-BEGIN"; base64 < "$ALL/$j/sheet.jpg" | fold -w 160; echo "W$j-END"; done
   exit 0 ;;
 --real)
-  # ./deploy/motion.sh --real [catwalk|haul] [samples=N] [seed=N] (owner, 2026-12-27: "how do we get the videos to be
-  # like the real world, and you to respect the interior of the house?", "we need to do 3d paper model, make that look
-  # real"): takes in Thread's own pavilion (server/rig/pavilion_scene.py: its geometry and the bible's materials, camera
-  # A of the made-real still, golden-hour sun), Cycles on the GPU with depth of field, motion blur and a held camera's
-  # drift, in two looks: shaded (skin, fair hair, the long black shirt dress with a belt, cloth) and paper (white card).
-  # catwalk: bandai-2-walk-feminine-003 at 0.86 down the room toward camera A, 5 s; the shaded take keeps its frames
-  # and passes (mask_, shadow_, room.png, camera.json) for ai_pass.py. haul: the haul's three shots about the real
-  # sofa's seat, in both looks, joined with the catwalk of the same look. Videos back as B64 (shaded) and W<n>.
+  # ./deploy/motion.sh --real [catwalk|haul] [samples=N] [seed=N] [seconds=N] [only=paper] [anyway=1] (owner, 2026-12-27: "how do we get the
+  # videos to be like the real world, and you to respect the interior of the house?", "we need to do 3d paper model,
+  # make that look real", and of the first take: "respect the house... start from way back and go up, turn around and
+  # go back again... the house is not infinity long"). Takes in Thread's own pavilion (server/rig/pavilion_scene.py:
+  # its geometry, the bible's materials with Poly Haven's CC0 photographs, golden-hour sky), Cycles on the GPU with
+  # depth of field, motion blur and a held camera's drift, in two looks: shaded (skin, hair, the long black shirt dress
+  # with a belt, cloth) and paper (white card).
+  # catwalk: bandai-2-walk-feminine-003 back and forth on the aisle the set leaves her (server/rig/walk_path.py: from
+  # the partition to short of the glass end, 0.6 m clear of every wall and piece of furniture, a turn at each end),
+  # followed by two cameras cut by distance (wide), and a medium shot from the glass end. Every take is read back
+  # before it renders (server/scene/scene_checks.py) and refused if a check fails; checks.json beside it says why.
+  # haul: the haul's three shots about the real sofa's seat, in both looks, joined with the catwalk of the same look.
+  # Videos back as B64 (shaded wide) and W<n>.
   shift
   [ -x "$BLENDER" ] || { echo "✗ no Blender at $BLENDER"; exit 1; }
-  WHAT=catwalk; SEED=0; SAMPLES=""; case "${1:-}" in catwalk|haul) WHAT=$1; shift ;; esac
-  for kv in "$@"; do case "$kv" in seed=*) SEED=${kv#seed=} ;; samples=*) SAMPLES=${kv#samples=} ;; esac; done
+  WHAT=catwalk; SEED=0; SAMPLES=""; SECS=16; case "${1:-}" in catwalk|haul) WHAT=$1; shift ;; esac
+  ONLY=""   # only=paper: the paper wide take alone (a first look; the passes and the medium shot wait)
+  for kv in "$@"; do case "$kv" in seed=*) SEED=${kv#seed=} ;; samples=*) SAMPLES=${kv#samples=} ;; seconds=*) SECS=${kv#seconds=} ;; only=*) ONLY=${kv#only=} ;; anyway=1) export REAL_ANYWAY=1 ;; esac; done
   if [ "$WHAT" = catwalk ]; then ALL="$WORKS/real-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$ALL"; ln -sfn "$ALL" "$WORKS/real-latest"
   else ALL="$(readlink "$WORKS/real-latest" 2>/dev/null || true)"; [ -n "$ALL" ] && [ -f "$ALL/shaded/take.mp4" ] || { echo "✗ run --real catwalk first"; exit 1; }; fi
-  "$PY" -I "$TOOL" styled "$WORKS/library" bandai-2-walk-feminine-003 "$ALL/walk.json" --walk --seconds 5 --rate 0.86 | sed 's/^/  /'
-  render() {  # render NAME LOOK SHOT|- : one take into $ALL/NAME/frames, its mp4 at $ALL/NAME/take.mp4
+  # the walk's and the turn's captures (Bandai Namco, CC BY-NC 4.0) and Poly Haven's photographs (CC0), to the drive once
+  ASSETS="$COLD/pavilion-assets"
+  if drive_online; then
+    BN="$COLD/motion/bandai-namco"; BNRAW="https://raw.githubusercontent.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/master"
+    for f in $("$PY" -I "$TOOL" styled-files bandai); do
+      out="$BN/$f"; mkdir -p "$(dirname "$out")" "$(dirname "$WORKS/library/bandai-namco/$f")"
+      [ -s "$out" ] || curl -sfL -o "$out" "$BNRAW/dataset/$f" || { echo "✗ could not fetch $f"; exit 1; }
+      [ -s "$WORKS/library/bandai-namco/$f" ] || cp "$out" "$WORKS/library/bandai-namco/$f"
+    done
+    "$PY" -I "$ROOT/server/scene/fetch_assets.py" --dir "$ASSETS" --manifest "$ROOT/server/rig/fixtures/pavilion_assets.json" --max-gb 0.5 2>&1 | tail -3 | sed 's/^/  /'
+  else
+    echo "  the external drive is not connected: no new downloads (the room falls back to plain colours where a photograph is missing)"
+  fi
+  "$PY" -I "$TOOL" styled "$WORKS/library" bandai-2-walk-feminine-003 "$ALL/walk.json" --walk --seconds 5 --rate 0.9 | sed 's/^/  /'
+  "$PY" -I "$TOOL" styled "$WORKS/library" bandai-2-turn-right-feminine-001 "$ALL/turn.json" --seconds 9 --rate 0.9 | sed 's/^/  /'
+  render() {  # render NAME LOOK SHOT|wide|medium : one take into $ALL/NAME/frames, its mp4 at $ALL/NAME/take.mp4
     NAME=$1; LOOK=$2; SHOT=$3; WORK="$ALL/$NAME"; mkdir -p "$WORK/frames"
-    "$PY" -I - "$ROOT/server/rig/walk_elin.json" "$WORK" "$LOOK" "$SHOT" "$SEED" "$ALL/walk.json" "$ROOT/server/rig" "$SAMPLES" <<'PYEOF'
+    "$PY" -I - "$ROOT/server/rig/walk_elin.json" "$WORK" "$LOOK" "$SHOT" "$SEED" "$ALL" "$ROOT/server/rig" "$SAMPLES" "$SECS" "$ASSETS/index.json" <<'PYEOF'
 import json, os, sys
-j = json.load(open(sys.argv[1])); w, look, shot, seed = sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+j = json.load(open(sys.argv[1])); w, look, shot, seed, al = sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]), sys.argv[6]
+secs = float(sys.argv[9])
 sys.path.insert(0, sys.argv[7]); import film_lib as FL
 j.update(out=w + "/frames/", seed=seed, size="1344x768", fps=24, hair=["bun", "ponytail"], room="pavilion", look=look,
-         samples=int(sys.argv[8] or (64 if look == "shaded" else 48)), passes=(look == "shaded" and shot == "-"))
-if shot == "-":                  # the catwalk down the room toward camera A, in the dress
-    keys, head, _ = FL.talk_face(5.0, 24, seed + 3, speech=[], smile=0.4)
-    j.update(clip=sys.argv[6], dress="worn", seconds=5, keys={str(k): v for k, v in keys.items()},
-             head={str(k): v for k, v in head.items()})
+         samples=int(sys.argv[8] or (64 if look == "shaded" else 48)), passes=(look == "shaded" and shot == "wide"),
+         assets=sys.argv[10] if os.path.exists(sys.argv[10]) else None)
+if shot in ("wide", "medium"):   # back and forth in the room, in the dress
+    keys, head, _ = FL.talk_face(secs, 24, seed + 3, speech=[], smile=0.4)
+    j.update(clip=al + "/walk.json", path={"turn": al + "/turn.json", "seconds": secs}, dress="worn", seconds=secs,
+             keys={str(k): v for k, v in keys.items()}, head={str(k): v for k, v in head.items()})
+    if shot == "medium":         # camera A alone, framing her from the knees up while she is far enough from it
+        j.update(cams=[{"name": "A", "pos": [5.3, 1.6, -1.0], "third": -1 / 6, "frame_m": 1.05}], frames=[30, 150])
 else:
     j.update(shot=shot)
+if os.environ.get("REAL_ANYWAY"):   # anyway=1: render past a failed check, for a look only (checks.json says what failed)
+    j["render_anyway"] = True
 shape = os.environ.get("ACT_BODY_SHAPE")
 if shape:
     sh = json.loads(shape); j["macros"] = sh.get("macros", j["macros"]); j["targets"] = sh.get("targets", {})
 json.dump(j, open(w + "/job.json", "w"))
 PYEOF
     echo "→ $NAME"; t0=$(date +%s)
-    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 \
-      | grep -E '^MUX (shot|clip|look|pavilion|dress|cloth|passes|gpu)|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | cut -c1-300 | head -16
+    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" > "$WORK/blender.log" 2>&1
+    grep -E '^MUX (shot|clip|look|assets|path|knees|floor|pavilion|dress|cloth|check|passes|gpu)|Error|Traceback|CheckFailed|line [0-9]' "$WORK/blender.log" \
+      | sed 's/^MUX /  /' | cut -c1-400 | head -30
     n=$(ls "$WORK/frames" | grep -c '^f_' || true); echo "  $n frames in $(( $(date +%s) - t0 )) s"
-    [ "$n" -gt 0 ] || { echo "✗ no frames for $NAME"; exit 1; }
+    [ -f "$WORK/frames/checks.json" ] && { echo "CHECKS-$NAME-BEGIN"; cat "$WORK/frames/checks.json" | cut -c1-2000; echo "CHECKS-$NAME-END"; }
+    [ "$n" -gt 0 ] || { echo "✗ no frames for $NAME (a check refused it, or Blender failed: $WORK/blender.log)"; tail -5 "$WORK/blender.log" | cut -c1-400; exit 1; }
     ffmpeg -v error -y -framerate 24 -i "$WORK/frames/f_%04d.png" -c:v libx264 -crf 18 -pix_fmt yuv420p -movflags +faststart "$WORK/take.mp4"
   }
-  if [ "$WHAT" = catwalk ]; then
-    render shaded shaded -; render paper paper -
+  if [ "$WHAT" = catwalk ] && [ "$ONLY" = paper ]; then
+    render paper paper wide
+    ffmpeg -v error -y -i "$ALL/paper/take.mp4" -vf "select='not(mod(n\,48))',scale=448:-2,tile=4x2" -frames:v 1 "$ALL/sheet.jpg"
+    echo "B64-BEGIN"; base64 < "$ALL/paper/take.mp4" | fold -w 160; echo "B64-END"
+    echo "SHEET-BEGIN"; base64 < "$ALL/sheet.jpg" | fold -w 160; echo "SHEET-END"
+    echo "W1-BEGIN"; base64 < "$ALL/paper/frames/checks.json" | fold -w 160; echo "W1-END"
+  elif [ "$WHAT" = catwalk ]; then
+    render paper paper wide; render shaded shaded wide; render medium shaded medium; render medium-paper paper medium
     F="$ALL/shaded/frames"
     for P in mask shadow; do   # the passes' alpha as grey video (the frames stay on the Mac for ai_pass.py)
       ffmpeg -v error -y -framerate 24 -i "$F/${P}_%04d.png" -vf "alphaextract,format=gray" -c:v libx264 -crf 8 -pix_fmt yuv420p "$ALL/$P.mp4"
     done
     ffmpeg -v error -y -i "$ALL/shaded/take.mp4" -i "$ALL/paper/take.mp4" -filter_complex \
-      "[0:v]select='not(mod(n\,24))',scale=448:-2,tile=5x1[a];[1:v]select='not(mod(n\,24))',scale=448:-2,tile=5x1[b];[a][b]vstack" -frames:v 1 "$ALL/sheet.jpg"
+      "[0:v]select='not(mod(n\,48))',scale=448:-2,tile=4x2[a];[1:v]select='not(mod(n\,48))',scale=448:-2,tile=4x2[b];[a][b]vstack" -frames:v 1 "$ALL/sheet.jpg"
     echo "  take kept for the AI pass: $F (f_, mask_, shadow_, room.png, camera.json)"
     echo "B64-BEGIN"; base64 < "$ALL/shaded/take.mp4" | fold -w 160; echo "B64-END"
     echo "SHEET-BEGIN"; base64 < "$ALL/sheet.jpg" | fold -w 160; echo "SHEET-END"
-    i=0; for X in "$ALL/paper/take.mp4" "$ALL/mask.mp4" "$ALL/shadow.mp4" "$F/room.png" "$F/camera.json"; do
+    i=0; for X in "$ALL/paper/take.mp4" "$ALL/mask.mp4" "$ALL/shadow.mp4" "$F/room.png" "$F/camera.json" "$ALL/medium/take.mp4" "$ALL/medium-paper/take.mp4" "$F/checks.json"; do
       i=$((i + 1)); echo "W$i-BEGIN"; base64 < "$X" | fold -w 160; echo "W$i-END"; done
   else
     for LOOK in shaded paper; do

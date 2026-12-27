@@ -2,7 +2,7 @@
 
 What it cannot prove: that the read_* helpers read a Blender scene right (render_path.py runs them on every render and
 prints what they read; docs/locomotion.md has the numbers from the Mac)."""
-import os, sys, unittest
+import math, os, sys, unittest
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
@@ -90,6 +90,50 @@ class Body(unittest.TestCase):
         # a strip of quads: faces within 2 steps of face 0 are 0, 1, 2
         ps = [(i, i + 1, i + 6, i + 5) for i in range(4)]
         self.assertEqual(C._near(ps, 2)(0), {0, 1, 2})
+
+
+INNER = ((-5.85, 5.85), (-1.45, 1.45), (-0.02, 2.7))
+
+
+class RealPavilion(unittest.TestCase):
+    """The checks render_walk.py adds for Thread's real pavilion (a shell with furniture, read by rays and boxes)."""
+
+    def test_its_inside_by_rays_is_11_7_by_2_9_by_2_7(self):
+        self.assertEqual(C.check_room({"x": (-5.85, 5.85), "y": (-1.45, 1.45), "z": (0.0, 2.7)}, (11.7, 2.9, 2.7)), [])
+        f = C.check_room({"x": (-5.85, None), "y": (-1.45, 1.45), "z": (0.0, 2.7)}, (11.7, 2.9, 2.7))
+        self.assertEqual(len(f), 1)
+        self.assertIn("endless", f[0])
+
+    def test_furniture_and_the_meadow_pass_and_a_corridor_beyond_fails(self):
+        boxes = [("pav_House", (-6.04, -1.79, -0.3), (6.04, 1.64, 3.9)), ("pav_sofaseat", (1.45, -1.32, 0), (3.75, -0.4, 0.42)),
+                 ("pav_ground", (-120, -120, -0.3), (120, 120, -0.3)), ("dress", (2.0, -0.9, 0.1), (2.5, -0.6, 1.5))]
+        self.assertEqual(C.check_inside(boxes, INNER), [])
+        f = C.check_inside([("corridor", (-40, -1.5, 0), (40, -1.4, 2.7)), ("pav_ground", (-50, -50, 0), (50, 50, 2.5))], INNER)
+        self.assertEqual(len(f), 2)
+        self.assertIn("beyond the walls", f[0])
+
+    def test_waypoints_keep_clear_of_walls_and_furniture(self):
+        def clear(x, y):
+            return min((y + 1.45, "glass wall"), (1.45 - y, "back wall"), (x + 3.56, "partition"), (5.85 - x, "glass end"),
+                       (math.hypot(max(0.0, abs(x - 2.6) - 0.48), max(0.0, abs(y + 0.055) - 0.475)), "tabletop"))
+        self.assertEqual(C.check_waypoints([(-2.96, -0.85), (3.59, -0.85)], clear), [])
+        f = C.check_waypoints([(-3.3, -0.85), (2.6, -0.85)], clear)
+        self.assertEqual(len(f), 2)
+        self.assertIn("partition", f[0])
+        self.assertIn("tabletop", f[1])
+
+    def test_her_hips_past_the_table(self):
+        def clear(x, y):
+            return (math.hypot(max(0.0, abs(x - 2.6) - 0.48), max(0.0, abs(y + 0.055) - 0.475)), "tabletop")
+        self.assertEqual(C.check_waypoints([(2.6, 0.85), (2.7, 0.84)], clear, 0.25, what="her hips"), [])
+        f = C.check_waypoints([(2.6, 0.85), (2.7, 0.62), (2.8, 0.66)], clear, 0.25, what="her hips")
+        self.assertEqual(len(f), 1)
+        self.assertIn("0.20 m from the tabletop", f[0])
+        self.assertIn("frame 2", f[0])
+
+    def test_out_of_the_picture_sideways(self):
+        self.assertEqual(C.check_sideways([(1, 0.55, 0.72)]), [])
+        self.assertEqual(len(C.check_sideways([(1, -0.2, 0.3), (2, 0.8, 1.1)])), 2)
 
 
 if __name__ == "__main__":
