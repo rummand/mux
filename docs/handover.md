@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · `deploy/cold-diagnose.sh [model …]`: a read-only look at a stuck move in from the cold drive (mux's folder records and errors, where the files really are, storage events, the log's permission errors, a write/read probe from the server's own child, disks, memory). **On the Mac:** nothing; run by the session through ops.
 - 2026-12-27 · (this commit) · **Thread Lab portraits**: the base model from `fusing/sd-image-variations-diffusers` @4ff37f5 (Lambda Labs' own repo answers 401 on Hugging Face now); PersonaLive's pinned `.pth` read with `weights_only=False` under PyTorch 2.7. **On the Mac:** nothing new (`./deploy/lab-personalive.sh` as above).
 - 2026-12-27 · (this commit) · **Thread Lab rooms** (`deploy/lab-polylayout.sh`, `server/lab/polylayout_server.py` on :8336): MapAnything Apache's metric cameras, then PolyLayout (ScanNet++ fine-tuned, OpenCV LSD for its line segments) on MPS; `server/lab/pavilion_views.py` photographs the pavilion from inside for the test. **On the Mac:** `./deploy/lab-polylayout.sh` then `--test` (run by the session through ops).
 - 2026-12-27 · (this commit) · deploy/locomotion.sh --all: fetch, build, test and prove in one Mac job. **On the Mac:** `./deploy/locomotion.sh --all both`.
