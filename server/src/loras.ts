@@ -26,7 +26,9 @@ export type LoraKind = "style" | "character" | "camera" | "speed" | "other";
 /** `adult`: the families an adult LoRA may be for (owner, 2026-12-25; LTX-2.3 too: "We don't care we are in development
  * mode", against Lightricks' Acceptable Use Policy, which bars sexually explicit output: docs/video-hq.md). */
 export const LORA_FAMILIES: Record<LoraFamily, { name: string; routes: string[]; adult?: boolean }> = {
-  flux2: { name: "FLUX.2 [klein] 4B", routes: ["image", "image-edit"] },
+  // FLUX.2 klein 4B takes adult LoRAs since 2026-12-27 (owner: "an adult LoRA for klein, run alongside her own LoRA"):
+  // the image server burns the AI label into every picture made with one, and an edit needs `image_source` (docs/adult-loras.md)
+  flux2: { name: "FLUX.2 [klein] 4B", routes: ["image", "image-edit"], adult: true },
   flux3: { name: "FLUX 3 Image Klein", routes: ["image-edit-hq"] },
   ltx2: { name: "LTX-2.3", routes: ["video-hq"], adult: true },
   wan22: { name: "Wan 2.2 A14B", routes: ["video-wan"], adult: true },
@@ -675,6 +677,8 @@ export interface LoraPlan<M> {
   release(): void;
   /** On a gateway: a node's `lora_family_mismatch` means "try the next model", not "fail". */
   gateway: boolean;
+  /** An adult LoRA is on this request (here, on the Mac; a gateway cannot know and says false). */
+  adult?: boolean;
 }
 
 /**
@@ -716,7 +720,7 @@ export async function planLoras<M extends Pick<Model, "id" | "upstream_model" | 
   for (const r of rows) inUse.set(r.id, (inUse.get(r.id) ?? 0) + 1);
   let done = false;
   return {
-    candidates: ok, gateway: false,
+    candidates: ok, gateway: false, adult: rows.some((r) => !!r.adult),
     forUpstream: (m) => (m.backend === "node" ? uses : resolved),
     release: () => { if (done) return; done = true; for (const r of rows) { const n = (inUse.get(r.id) ?? 1) - 1; if (n > 0) inUse.set(r.id, n); else inUse.delete(r.id); } },
   };
@@ -748,8 +752,8 @@ const CAMERA: [string, string, string, string, number][] = [
   ["jib-down", "Jib-Down", "65341c5c5e3722e73a413ddadde71b0202ed785f", "5a2f72b231841f998a46b949271fa0bcec21012d4238a53e7eb4762bc828bee3", 2214978664],
   ["static", "Static", "502972f4be629c6067a5f520371fa893c8756a56", "6b79aad7ecdd60aef07f39177d1ac225a6608806086af94848436fec432e2d0d", 2214978664],
 ];
-export const BUILTIN_SETS = ["ltx-camera", "wan-adult", "hunyuan-adult", "ltx-adult"] as const;
-export interface Builtin { set: typeof BUILTIN_SETS[number]; id: string; name: string; kind: LoraKind; size: number; url: string; revision: string; sha256: string; licence: string; credit: string; notes: string; adult?: boolean; trigger_words?: string[]; default_scale?: number }
+export const BUILTIN_SETS = ["ltx-camera", "wan-adult", "hunyuan-adult", "ltx-adult", "klein-adult"] as const;
+export interface Builtin { set: typeof BUILTIN_SETS[number]; id: string; name: string; kind: LoraKind; size: number; url: string; revision: string; sha256: string; licence: string; credit: string; notes: string; adult?: boolean; trigger_words?: string[]; default_scale?: number; tenants?: string[] }
 export const BUILTIN_LORAS: Builtin[] = CAMERA.map(([move, Repo, rev, sha256, size]) => {
   const repo = `Lightricks/LTX-2-19b-LoRA-Camera-Control-${Repo}`;
   return {
@@ -819,6 +823,31 @@ BUILTIN_LORAS.push({
   notes: "LTX-2.3 adult LoRA (v3; its makers: fine-tuning continues). Name the position with its trigger word. Fictional adults only. Lightricks' AUP bars sexually explicit output: development use by the owner's decision (2026-12-25).",
 });
 
+/**
+ * Adult LoRAs for FLUX.2 [klein] 4B (owner, 2026-12-27: "an adult LoRA for klein, run alongside her own LoRA"), read and
+ * chosen on 2026-12-27 (docs/adult-loras.md: the candidates, why these, their licences). Both are trained for klein 4B
+ * itself (a 9B or [dev] LoRA does not load on 4B; Party Time's header says ss_base_model_version flux2_klein_4b, 5 double
+ * and 20 single blocks, 3072 wide). General female nudity and anatomy of invented adults: Civitai poi false, minor false,
+ * no person, no "young" styling. Shared to the tenant `owner` only (KLEIN_ADULT_TENANTS), and that tenant must also
+ * name +adult-loras: no other tenant, Thread included, sees them; the Railway gateway never sends the adult header on
+ * an image route. Pinned to a Civitai version and its SHA-256; Civitai asks for a key: civitaiToken().
+ */
+export const KLEIN_ADULT_TENANTS = ["owner"];
+BUILTIN_LORAS.push({
+  set: "klein-adult", id: "klein-party-time", name: "Party Time v2.1 — female nudity (FLUX.2 klein 4B)", kind: "style", size: 369644360,
+  url: "https://civitai.com/api/download/models/3373883", revision: "version 3373883", sha256: "3a281e338b72e5219d6ffcea6ca8700d436ecb83abbd9c1124814a622f68fa51",
+  licence: "Civitai model licence (civitai.com/models/2458332) by whoforscuba: commercial use Image, RentCivit, Rent, Sell, SellMerge; derivatives allowed; credit not required (credited anyway); other licence allowed. Used with FLUX.2 klein 4B (Apache-2.0). Adult content: fictional adults only.",
+  credit: "whoforscuba (civitai.com/models/2458332, version 3373883)", adult: true, default_scale: 0.8, tenants: KLEIN_ADULT_TENANTS,
+  notes: "Trained on klein 4B base with ai-toolkit (rank 128), works on the distilled klein 4B. No trigger word: say nude / naked / topless in plain words. Its author: strength 0.7-1.0 on klein 4B; at 1.0 it can make side characters nude or show through thin clothes, so 0.8 is the default. Female nudity (soft male anatomy only). Fictional adults only; the AI label is burned in.",
+}, {
+  set: "klein-adult", id: "klein-nsfw-fixes", name: "Klein Fixes (NSFW) 4B — female anatomy", kind: "style", size: 184832184,
+  url: "https://civitai.com/api/download/models/2802658", revision: "version 2802658", sha256: "fd8b9455ad344ed6c8017dbc9eefd34a4851a33e7bbb0c8d2d9a4c3632ba0320",
+  licence: "Civitai model licence (civitai.com/models/2482439) by Felldude: commercial use Image, RentCivit; derivatives not allowed (we publish none); credit not required (credited anyway). Used with FLUX.2 klein 4B (Apache-2.0). Adult content: fictional adults only.",
+  credit: "Felldude (civitai.com/models/2482439, version 2802658)", adult: true, default_scale: 0.6, tenants: KLEIN_ADULT_TENANTS,
+  trigger_words: ["breast size", "breast shape", "vulva", "anus"],
+  notes: "An anatomy fixer for klein 4B (breast size and shape, vulva, pubic hair): stack it under Party Time at 0.4-0.7 when anatomy comes out wrong. Fictional adults only; the AI label is burned in.",
+});
+
 /** Fetch every built-in of a set that is not here at its pinned hash (admin); answers which were started and which are ready. */
 export async function installBuiltins(set: Builtin["set"] = "ltx-camera"): Promise<{ id: string; status: string }[]> {
   if (!(BUILTIN_SETS as readonly string[]).includes(set)) throw new MuxError(400, "invalid_request", `set must be one of ${BUILTIN_SETS.join(", ")}`);
@@ -829,7 +858,7 @@ export async function installBuiltins(set: Builtin["set"] = "ltx-camera"): Promi
     if (r && r.status === "ready" && r.sha256 === b.sha256 && existsSync(loraPath(r.family, r.id))) { out.push({ id: b.id, status: "ready" }); continue; }
     if (r?.status === "fetching" && fetching.has(b.id)) { out.push({ id: b.id, status: "fetching" }); continue; }
     const got = await addFromUrl(ADMIN_CALLER, b.url, { id: b.id, name: b.name, kind: b.kind, sha256: b.sha256, licence: b.licence, credit: b.credit, notes: b.notes, revision: b.revision,
-      ...(b.adult ? { adult: true } : {}), ...(b.trigger_words ? { trigger_words: b.trigger_words } : {}), ...(b.default_scale !== undefined ? { default_scale: b.default_scale } : {}) });
+      ...(b.adult ? { adult: true } : {}), ...(b.tenants ? { tenants: b.tenants } : {}), ...(b.trigger_words ? { trigger_words: b.trigger_words } : {}), ...(b.default_scale !== undefined ? { default_scale: b.default_scale } : {}) });
     out.push({ id: got.id, status: got.status });
   }
   return out;

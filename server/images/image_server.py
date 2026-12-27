@@ -168,6 +168,49 @@ def lora_files(raw):
         files.append((path, scale))
         applied.append({"id": str(it.get("id") or os.path.basename(path)[:-12]), "scale": scale, "sha256": str(it.get("sha256") or "")})
     return tuple(files), applied
+
+
+def adult_loras(raw):
+    """Does this request carry an adult LoRA (mux marks each one it resolved, `adult: true`; docs/adult-loras.md)?"""
+    if raw in (None, "", []):
+        return False
+    try:
+        items = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return False
+    return isinstance(items, list) and any(isinstance(it, dict) and it.get("adult") is True for it in items)
+
+
+# The AI label, burned in whenever an adult LoRA is applied (as on image-adult, docs/chroma.md): the video servers' own
+# mark (Thread's pill), loaded only when first needed so the plain routes import nothing more.
+_vs = None
+
+
+def _label_code():
+    global _vs
+    if _vs is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("video_server", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "video", "video_server.py"))
+        _vs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_vs)
+    return _vs
+
+
+def burn_label(b64):
+    """One base64 PNG → the same picture with the AI label in its corner and `AI-generated: true` in its text chunks."""
+    import numpy as np
+    from PIL import Image, PngImagePlugin
+    vs = _label_code()
+    label = vs.read_label({})
+    im = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+    frame = vs.Labeller(im.width, im.height, label)(np.asarray(im))
+    info = PngImagePlugin.PngInfo()
+    info.add_text("AI-generated", "true")
+    info.add_text("Description", label["metadata"] or label["text"])
+    info.add_text("Software", f"mux {MODEL} via mflux, with an adult LoRA")
+    out = io.BytesIO()
+    Image.fromarray(frame).save(out, format="PNG", pnginfo=info)
+    return base64.b64encode(out.getvalue()).decode()
 _last_used = 0.0
 _busy_since = None  # when the request now on the GPU started (None: idle); /v1/models says it, Qwen's 503 uses it
 _gpu = threading.Lock()  # one generation at a time; also guards loading and letting go
@@ -566,9 +609,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error(400, str(e)[:300])
             if fast:
                 loras, steps = fast, fast_steps
+            adult = adult_loras(b.get("loras"))
             data = generate(prompt, b.get("size"), n, seed, steps, images, name, loras)
+            if adult:   # an adult LoRA: the AI label always, as on every adult route (it cannot be turned off here)
+                data = [{**d, "b64_json": burn_label(d["b64_json"])} for d in data]
             self._send(200, {"created": int(time.time()), "model": name, "data": data, **({"loras_applied": applied} if applied else {}),
-                             **({"fast": True, "steps": steps} if fast else {})})
+                             **({"fast": True, "steps": steps} if fast else {}), **({"label_burned": True} if adult else {})})
         except Exception as e:  # noqa: BLE001 – the caller gets the reason, mux falls through to the next model
             self._error(500, str(e)[:300])
         finally:

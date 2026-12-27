@@ -59,8 +59,9 @@ Owner, 2026-12-25: *"ADD these Wan and Hunyuan have community adult add-ons"*; a
 development mode."*
 
 - **Families that take them** (`LORA_FAMILIES[…].adult`): `wan22` (video-wan, docs/video-wan.md), `hunyuan15`
-  (video-hunyuan, docs/video-hunyuan.md) and `ltx2` (video-hq, docs/video-hq.md). For any other family an adult LoRA is
-  refused as `adult`, as before.
+  (video-hunyuan, docs/video-hunyuan.md), `ltx2` (video-hq, docs/video-hq.md) and, since 2026-12-27, `flux2` (FLUX.2
+  klein 4B on image / image-edit: shared to the tenant `owner` only, the AI label burned in, an edit needs
+  `image_source`; docs/adult-loras.md). For any other family an adult LoRA is refused as `adult`, as before.
 - **Only the admin adds one** (`adult: true`); a tenant's own adult LoRA is refused (`adult`). Illegal content, minors,
   a real person and non-consent are refused exactly as before, adult or not; with an adult LoRA on a request, a prompt
   about minors or non-consent is refused too (`refused_content`). The AI label stays burned in on every video route.
@@ -69,7 +70,7 @@ development mode."*
   it, `+adult-loras:<tenant>` (or the older blanket `+adult-loras`, which passes on every Railway tenant Railway opted
   in). The header alone never opens them. Not opted in: the LoRA is not seen and not usable (`lora_not_found`).
 - **Built-in sets**, one selector: `POST /api/admin/loras/builtins?set=<set>` or a JSON body `{"set": "<set>"}`:
-  `ltx-camera` (default; `camera` too), `wan-adult`, `hunyuan-adult`, `ltx-adult`. Each pinned by SHA-256. Civitai's
+  `ltx-camera` (default; `camera` too), `wan-adult`, `hunyuan-adult`, `ltx-adult`, `klein-adult`. Each pinned by SHA-256. Civitai's
   downloads need a key: owner, put `CIVITAI_TOKEN=<key>` in `~/.mux/civitai.env` (chmod 600); mux reads it on each use,
   never logs it, sends it only to civitai.com; without it a Civitai built-in answers `needs_civitai_token`.
 
@@ -78,6 +79,7 @@ development mode."*
 | `wan-adult` | `wan-general-nsfw-high/-low`, `wan-dr34ml4y-high/-low` | docs/video-wan.md |
 | `hunyuan-adult` | `hv15-nsfw-core`, `hv15-nsfw-refiner`, `hv15-male-anatomy` (MrReclusive666, Civitai) | docs/video-hunyuan.md |
 | `ltx-adult` | `ltx-dr34ml4y` (DR34ML4Y v3 for LTX-2.3, Civitai version 3082662, SHA-256 `79aa47aa…347efc`) | docs/video-hq.md |
+| `klein-adult` | `klein-party-time` (Party Time v2.1 klein 4B), `klein-nsfw-fixes` (Klein Fixes NSFW 4B); tenant `owner` only | docs/adult-loras.md |
 
 **LTX's licence:** Lightricks' Acceptable Use Policy (part of the LTX-2 Community License) bars sexually explicit
 output. The owner decided on 2026-12-25 to allow adult LoRAs on LTX-2.3 anyway — *"We don't care we are in development

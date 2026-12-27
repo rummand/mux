@@ -256,7 +256,7 @@ export function registerLoras(app: FastifyInstance) {
       } catch (e) { req.raw.resume(); return sendError(reply, e); }
     });
     // The built-in LoRAs (loras.ts BUILTIN_LORAS): fetched, pinned and hash-checked; 202 while they come. One selector,
-    // `?set=` or a JSON body {"set"}: ltx-camera (default; "camera" too), wan-adult, hunyuan-adult, ltx-adult. Civitai's
+    // `?set=` or a JSON body {"set"}: ltx-camera (default; "camera" too), wan-adult, hunyuan-adult, ltx-adult, klein-adult. Civitai's
     // key is never sent here: mux reads ~/.mux/civitai.env on each use (civitaiToken)
     sub.post("/api/admin/loras/builtins", async (req, reply) => {
       try {

@@ -186,7 +186,16 @@ export async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: bo
     else field = formField(body, contentType, "loras");
     const uses = parseLoraField(field);
     if (uses?.length) {
-      plan = await planLoras(loraCaller(ctx.tenant, ctx.loraOnBehalf), uses, candidates, d.route?.name ?? requested);
+      let prompt: unknown;
+      if (isJson) { try { prompt = (JSON.parse(body.toString("utf8") || "{}") as { prompt?: unknown }).prompt; } catch { prompt = undefined; } }
+      else prompt = formField(body, contentType, "prompt");
+      plan = await planLoras(loraCaller(ctx.tenant, ctx.loraOnBehalf), uses, candidates, d.route?.name ?? requested, prompt);
+      // An adult LoRA on an edit: the input picture must be an AI-made one of no real person, or every real person in it
+      // consented (the caller's word, as video-wan's first_frame_source; docs/adult-loras.md). Never an undress of a photo.
+      if (plan.adult && /edits/.test(path)) {
+        const src = isJson ? (JSON.parse(body.toString("utf8") || "{}") as { image_source?: unknown }).image_source : formField(body, contentType, "image_source");
+        if (src !== "generated" && src !== "consented") throw new MuxError(400, "refused_content", 'image_source is needed with an adult LoRA on an edit: "generated" (an AI-made picture of no real person) or "consented" (every real person in it gave recorded consent)');
+      }
       candidates = plan.candidates;
       ctx.reason = `${ctx.reason ?? d.reason}; loras ${uses.map((u) => u.id).join(", ")}`;
     }

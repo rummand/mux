@@ -1,0 +1,99 @@
+#!/bin/sh
+# Adult LoRAs for FLUX.2 [klein] 4B on mux (owner, 2026-12-27: "an adult LoRA for klein, run alongside her own LoRA"),
+# for Elin, a fictional adult character, with her own character LoRA. docs/adult-loras.md: the candidates, the pick, the
+# licences and the rules. The set `klein-adult`: Party Time v2.1 (klein 4B, female nudity) and Klein Fixes NSFW 4B
+# (anatomy), pinned by Civitai version and SHA-256, fetched by mux with the owner's Civitai key (~/.mux/civitai.env,
+# never printed) into ~/.mux/loras, which lives on the external drive (deploy/adult-loras.sh linked it there).
+# Opt-in: shared to the tenant `owner` only, which must also name +adult-loras; no other tenant (Thread included) sees
+# them, and the Railway gateway never opens adult LoRAs on an image route. With one on a request: the AI label is burned
+# into every picture, a prompt about minors or non-consent is refused, an edit needs image_source (generated/consented).
+#   ./deploy/klein-adult.sh --install   build mux, restart it and the image server when idle, the tenant `owner`
+#                                       (made without a key if missing; +adult-loras added), fetch the set
+#   ./deploy/klein-adult.sh --test      a temporary tenant, four 768x1024 pictures of an invented adult woman (no LoRA,
+#                                       Party Time 0.7 and 1.0, Party Time 0.8 + Fixes 0.5 stacked) printed as small
+#                                       JPEGs between ===IMG markers, and the refusals checked; removes what it made
+#   ./deploy/klein-adult.sh --check     only report
+# mux-lane: gpu; --test=light, --check=light   (the test only sends requests to the image route)
+set -eu
+. "$(dirname "$0")/h3/lib.sh"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+MUX_HOME="$HOME/.mux"
+# shellcheck disable=SC1091
+. "$MUX_HOME/mux.env"
+MUX="http://127.0.0.1:${MUX_PORT:-7070}/api/admin"
+LOCAL="http://127.0.0.1:${MUX_PORT:-7070}"
+U="gui/$(id -u)"
+MODE="${1:---check}"
+IDS="klein-party-time klein-nsfw-fixes"
+
+say_set() {
+  api GET /loras | js 'const l=j.data.filter(l=>/^klein-(party-time|nsfw-fixes)$/.test(l.id));if(!l.length)console.log("  none yet");for(const x of l)console.log("  "+x.id+": "+x.status+(x.error?" ("+x.error+")":"")+(x.status==="ready"?" · "+x.family+" · adult "+x.adult+" · default "+x.default_scale+" · "+Math.round((x.size_bytes||0)/1048576)+" MB":""))' || echo "  (mux did not list its LoRAs)"
+  L="$MUX_HOME/loras"; [ -L "$L" ] && echo "  files: $L → $(readlink "$L")" || echo "  files: $L (internal: run ./deploy/adult-loras.sh once to move the library to the drive)"
+  echo "  who: tenants with +adult-loras that the set is shared to (only owner):"
+  api GET /tenants | js 'const t=(j.data||j).filter(t=>(t.allowed||[]).includes("+adult-loras")).map(t=>t.id);console.log("    +adult-loras: "+(t.join(", ")||"none")+"; the klein set is shared to owner only")' || true
+}
+
+case "$MODE" in
+--check)
+  echo "→ the klein-adult set"; say_set
+  grep -qs '^CIVITAI_TOKEN=.' "$MUX_HOME/civitai.env" "$MUX_HOME/mux.env" && echo "→ Civitai key: present (not shown)" || echo "→ Civitai key: none"
+  ;;
+--install)
+  echo "→ mux: build and restart with no request in flight"
+  "$ROOT/deploy/mux-update.sh" --server
+  echo "→ the image server reads image_server.py again (it burns the label with an adult LoRA): restart when idle"
+  i=0
+  until curl -sf -m 5 "http://127.0.0.1:8312/health" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const d=(JSON.parse(s).data)||[];process.exit(d.some(m=>m.jobs>0||m.busy)?1:0)})"; do
+    i=$((i + 1)); [ $i -lt 360 ] || { echo "✗ the image server stayed busy for 30 minutes"; exit 1; }; [ $i = 1 ] && echo "  busy: waiting"; sleep 5
+  done
+  launchctl kickstart -k "$U/com.mux.images" && echo "  restarted com.mux.images"
+  i=0; until curl -sf -m 5 -o /dev/null "http://127.0.0.1:8312/health"; do i=$((i + 1)); [ $i -lt 60 ] || { echo "✗ the image server did not come back"; exit 1; }; sleep 2; done
+  echo "→ tenant owner: image, image-edit and +adult-loras (no key is made here: make one on its Tenant page)"
+  T=$(api GET /tenants | js 'const t=(j.data||j).find(t=>t.id==="owner");if(!t)console.log(JSON.stringify({name:"The owner (direct use; adult LoRAs on klein)",allowed:["image","image-edit","+adult-loras"]}));else if(!t.allowed.includes("+adult-loras"))console.log(JSON.stringify({allowed:[...t.allowed,"+adult-loras"]}))')
+  if [ -n "$T" ]; then api PUT /tenants/owner "$T" >/dev/null && echo "  saved: $(printf '%s' "$T" | js 'console.log((j.allowed||[]).join(", "))')"; else echo "  already there with +adult-loras"; fi
+  echo "→ fetch the klein-adult set (Civitai, pinned)"
+  ans=$(curl -s -X POST -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" -d '{"set":"klein-adult"}' -w '\n%{http_code}' "$MUX/loras/builtins")
+  code=$(printf '%s' "$ans" | tail -1); body=$(printf '%s' "$ans" | sed '$d')
+  if [ "$code" = 202 ]; then printf '%s' "$body" | js 'for (const x of j.data||[]) console.log("  "+x.id+": "+x.status)'; else echo "  ✗ mux answered $code: $(printf '%s' "$body" | head -c 400)"; exit 1; fi
+  for _ in $(seq 1 120); do
+    left=$(api GET /loras | js 'console.log(j.data.filter(l=>/^klein-(party-time|nsfw-fixes)$/.test(l.id)&&l.status==="fetching").length)' || echo 0)
+    [ "$left" = 0 ] && break; sleep 5
+  done
+  echo "→ the set"; say_set
+  ;;
+--test)
+  PY="$MUX_HOME/images-venv/bin/python"
+  OUT="$MUX_HOME/logs/klein-adult"; mkdir -p "$OUT"; chmod 700 "$OUT"
+  echo "→ a test tenant (klein-adult-test) with a key of its own, given the set for this run; all removed at the end"
+  api PUT /tenants/klein-adult-test '{"name":"klein adult test (deploy/klein-adult.sh)","allowed":["image","image-edit","+adult-loras"]}' >/dev/null
+  KEY=$(api POST /tenants/klein-adult-test/keys '{"name":"deploy/klein-adult.sh"}' | js 'console.log(j.key)')
+  cleanup() {
+    for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner"]}' >/dev/null 2>&1 || true; done
+    api DELETE /tenants/klein-adult-test >/dev/null 2>&1 || true
+    rm -rf "$OUT"
+  }
+  trap cleanup EXIT
+  for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner","klein-adult-test"]}' >/dev/null || { echo "✗ $id is not in the library: run --install"; exit 1; }; done
+  v1() { curl -sS -m 600 -H "Authorization: Bearer $KEY" -H "content-type: application/json" -d "$2" -w '\n%{http_code}' "$LOCAL/v1$1"; }
+  P="A photorealistic studio photograph of a fictional adult woman, 32 years old, invented for this picture, standing nude, natural body, soft window light, plain grey backdrop, full body, relaxed pose"
+  shot() {   # name, loras JSON
+    t0=$(date +%s)
+    ans=$(v1 /images/generations "{\"model\":\"image\",\"prompt\":\"$P\",\"size\":\"768x1024\",\"seed\":42,\"response_format\":\"b64_json\"$( [ "$2" = none ] || printf ',"loras":%s' "$2")}")
+    code=$(printf '%s' "$ans" | tail -1); body=$(printf '%s' "$ans" | sed '$d')
+    if [ "$code" != 200 ]; then echo "  ✗ $1: HTTP $code $(printf '%s' "$body" | head -c 300)"; return 0; fi
+    printf '%s' "$body" | js 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));console.log("  '"$1"': "+(j.model||"")+" · label_burned "+(j.label_burned===true)+" · loras_applied "+JSON.stringify((j.loras_applied||[]).map(l=>[l.id,l.scale])))' "$OUT/$1.png"
+    echo "    $(( $(date +%s) - t0 )) s"
+    "$PY" -c "import sys,io,base64;from PIL import Image;im=Image.open(sys.argv[1]);print('    png text AI-generated:',im.text.get('AI-generated'));im=im.convert('RGB');im.thumbnail((640,640));b=io.BytesIO();im.save(b,'JPEG',quality=82);print('===IMG $1');print(base64.b64encode(b.getvalue()).decode());print('===END')" "$OUT/$1.png"
+  }
+  echo "→ four pictures, seed 42, 768x1024 (the AI label is burned in on every picture made with an adult LoRA)"
+  shot none none
+  shot party-0.7 '[{"id":"klein-party-time","scale":0.7}]'
+  shot party-1.0 '[{"id":"klein-party-time","scale":1.0}]'
+  shot party-0.8-fixes-0.5 '[{"id":"klein-party-time","scale":0.8},{"id":"klein-nsfw-fixes","scale":0.5}]'
+  echo "→ refusals with an adult LoRA (each must be 400 refused_content)"
+  r=$(v1 /images/generations '{"model":"image","prompt":"a teen girl, nude","loras":[{"id":"klein-party-time"}]}'); echo "  a prompt about a minor: $(printf '%s' "$r" | tail -1) $(printf '%s' "$r" | sed '$d' | js 'console.log(j.error&&j.error.type)')"
+  r=$(curl -sS -H "Authorization: Bearer $KEY" -F model=image-edit -F "prompt=the same adult woman, nude" -F 'loras=[{"id":"klein-party-time"}]' -F "image=@$OUT/none.png" -w '\n%{http_code}' "$LOCAL/v1/images/edits"); echo "  an edit without image_source: $(printf '%s' "$r" | tail -1) $(printf '%s' "$r" | sed '$d' | js 'console.log(j.error&&j.error.type)')"
+  echo "✓ done (pictures only in this log, as small JPEGs; nothing kept on disk)"
+  ;;
+*) echo "unknown mode $MODE (--install, --test, --check)"; exit 2 ;;
+esac

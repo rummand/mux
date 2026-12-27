@@ -107,8 +107,14 @@ test("adult LoRAs on video-hunyuan and video-hq: one gate (admin adds, +adult-lo
     assert.deepEqual([plain.json().family, plain.json().routes, plain.json().adult], ["hunyuan15", ["video-hunyuan"], false]);
     // a tenant's adult LoRA: refused, opted in or not
     assert.equal((await upload(A, { name: "anatomy", adult: "true" }, hvOrig(nude))).json().error.type, "adult");
-    // the admin's: for a family that takes them only
-    assert.equal((await upload(admin, { id: "flux-adult", name: "x", adult: "true" }, flux2(nude), "/api/admin/loras")).json().error.type, "adult");
+    // the admin's: for a family that takes them only (FLUX 3 Klein does not; FLUX.2 klein 4B does since 2026-12-27,
+    // docs/adult-loras.md); then removed, so it changes nothing below
+    const flux3 = st({ "diffusion_model.content_mode_blocks.image.0.attn_out.lora_down.weight": [1, 3072], "diffusion_model.single_blocks.27.linear1.lora_down.weight": [1, 3072] }, nude);
+    assert.equal((await upload(admin, { id: "flux3-adult", name: "x", adult: "true" }, flux3, "/api/admin/loras")).json().error.type, "adult");
+    const fa = await upload(admin, { id: "flux-adult", name: "x", adult: "true" }, flux2(nude), "/api/admin/loras");
+    assert.equal(fa.statusCode, 201, fa.body);
+    assert.equal(fa.json().adult, true);
+    assert.equal((await app.inject({ method: "DELETE", url: "/api/admin/loras/flux-adult", headers: admin })).statusCode, 204);
     assert.equal((await upload(admin, { id: "hv-teen", name: "teen nude", adult: "true" }, hvOrig(), "/api/admin/loras")).json().error.type, "refused_content");
     assert.equal((await upload(admin, { id: "hv-celeb", name: "Famous actress nsfw", adult: "true" }, hvOrig(), "/api/admin/loras")).json().error.type, "likeness");
     const shared = await upload(admin, { id: "hv15-test-adult", name: "adult motion", adult: "true" }, hvOrig(nude), "/api/admin/loras");

@@ -93,6 +93,16 @@ st, out = post("/v1/images/edits", body, f"multipart/form-data; boundary={bd}")
 assert st == 200 and out["loras_applied"][0]["id"] == "lora_c", out
 assert made[-1] == ("Flux3KleinEdit", [c["path"]], [1.0]), made[-1]
 print("ok edits: the multipart `loras` field reaches FLUX 3 Klein's edit pipeline")
+# an adult LoRA (mux marks it `adult: true`): the AI label burned into every picture, said in the answer
+import base64
+st, out = post("/v1/images/generations", {"model": "flux2-klein-4b", "prompt": "an adult woman", "size": "512x512", "loras": [a, {**b, "adult": True}]})
+assert st == 200 and out.get("label_burned") is True, out
+lab = Image.open(io.BytesIO(base64.b64decode(out["data"][0]["b64_json"])))
+assert lab.text.get("AI-generated") == "true", lab.text
+assert max(lab.convert("RGB").getpixel((x, y))[0] for x in range(380, 510) for y in range(470, 510)) > 200, "the pill is drawn in the corner"
+st, out = post("/v1/images/generations", {"model": "flux2-klein-4b", "prompt": "a cat", "size": "256x256", "loras": [a]})
+assert st == 200 and "label_burned" not in out, out
+print("ok an adult LoRA burns the AI label in (pill and PNG text); a plain LoRA does not")
 st, out = post("/v1/images/jobs", {"model": "image-qwen", "prompt": "x", "loras": [a]})
 assert st == 400, out
 print("ok image jobs refuse loras rather than drop them")
