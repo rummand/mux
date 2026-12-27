@@ -225,7 +225,7 @@ cam.rotation_mode = "QUATERNION"
 TALL = max(x["head"][2] for x in H_) + 0.14               # the head bone's head to the top of the hair, roughly
 sensor_v = 36.0 * H / W
 band = job.get("band", [0.60, 0.70])
-want = band[0] + 0.4 * (band[1] - band[0])              # aim a little under the middle: hair and steps vary
+want = band[0] + 0.3 * (band[1] - band[0])              # aim under the middle: hair, steps and her distance vary
 hips = [x["pelvis"] for x in H_]
 
 
@@ -237,11 +237,16 @@ hx, hy = smooth([p[0] for p in hips], FPS // 2), smooth([p[1] for p in hips], FP
 # which way she is heading (smoothed over a second), so the camera keeps ahead of her
 vx = [hx[min(len(hx) - 1, i + FPS // 2)] - hx[max(0, i - FPS // 2)] for i in range(len(hx))]
 heading = smooth([1.0 if v > 0.02 else -1.0 if v < -0.02 else 0.0 for v in vx], FPS)
-cam_y = gside - (0.3 if gy == "+y" else -0.3)
+# along the long wall farther from her path (the glass when she walks the middle or the far side), 0.3 m in from it:
+# a path beside the glass would otherwise put the camera at her shoulder
+my = sum(hy) / len(hy)
+far = Y0 if abs(my - Y0) > abs(my - Y1) else Y1
+cam_y = far + (0.3 if far == Y0 else -0.3)
 AHEAD, MARGIN = 2.1, 0.35
 cx_raw = [max(X0 + MARGIN if PX is None else PX + MARGIN, min(X1 - MARGIN, hx[i] + AHEAD * heading[i])) for i in range(len(hx))]
 cx = smooth(smooth(cx_raw, FPS // 2), FPS // 2)
 CAM_Z = 1.0
+lens_v = {}
 for f in range(fa, fb + 1):
     i = f - 1
     pos = Vector((cx[i], cam_y, CAM_Z))
@@ -252,7 +257,25 @@ for f in range(fa, fb + 1):
     dist = d.length
     cd.lens = max(10.0, min(60.0, sensor_v * dist / (TALL / want)))
     k = f - fa + 1
+    lens_v[k] = cd.lens
     cam.keyframe_insert("location", frame=k); cam.keyframe_insert("rotation_quaternion", frame=k); cd.keyframe_insert("lens", frame=k)
+
+# her real height in the frame, read back every 5 frames (her pose, the perspective near the ends of the room), and the
+# lens corrected toward `want` where it is off by more than 2 % (one pass; the checks below read it again)
+samp5 = list(range(1, N + 1, 5)) + ([N] if (N - 1) % 5 else [])
+fr5 = SC.read_framing(scn, cam, [h], samp5, step=8)
+fix = {f: want / max(1e-3, t - b) for f, t, b in fr5}
+fk = sorted(fix)
+if len(fk) > 1:
+    for k in range(1, N + 1):
+        j = max(0, min(len(fk) - 2, next((q for q in range(len(fk) - 1) if fk[q] <= k <= fk[q + 1]), 0)))
+        a, b = fk[j], fk[j + 1]
+        u = 0.0 if b == a else (k - a) / (b - a)
+        c = fix[a] * (1 - u) + fix[b] * u
+        if abs(c - 1) > 0.02:
+            cd.lens = max(10.0, min(80.0, lens_v[k] * c))
+            cd.keyframe_insert("lens", frame=k)
+    say("framing corrected", "%d of %d sampled frames off by more than 2 %%" % (sum(abs(v - 1) > 0.02 for v in fix.values()), len(fix)))
 
 # --- read the scene back and check it before rendering ----------------------------------------------------------------
 body = h

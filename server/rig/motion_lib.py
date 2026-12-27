@@ -1108,6 +1108,8 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
         if limits:
             hold_bends(t, fr, notes)
     if feet and clip.get("plant_feet"):
+        if clip.get("thigh_gap"):
+            thighs_apart(t, clip, frames, notes, ratio=float(clip["thigh_gap"]), swing_only=True)
         floor_last(t, frames, notes)
     return t, frames, notes
 
@@ -1156,12 +1158,13 @@ def _thigh_gap(H):
     return best
 
 
-def thighs_apart(t, clip, frames, notes, ratio=0.85, smooth=4):
+def thighs_apart(t, clip, frames, notes, ratio=0.85, smooth=4, swing_only=False):
     """The inner thighs don't go through each other: a catwalk's crossing steps (and a pivot in a turn) bring the
     source's thin thighs closer than this body's can come. Where the gap between the upper halves of the thighs falls
     under `ratio` of the gap standing, the leg in the air (both, half each, when both or neither are down) turns out
     about the hips' forward axis just enough, widened and smoothed over ±`smooth` frames; clean_feet then puts a
-    planted foot back where it was."""
+    planted foot back where it was. `swing_only` (the pass after clean_feet): only a leg in the air turns, the whole
+    need on it, and a planted leg is never moved (a pivot pins the standing foot while the hips turn)."""
     n = len(frames)
     con = clip.get("contacts") or {}
     R = {k: v for k, v in t.head.items()}
@@ -1177,12 +1180,32 @@ def thighs_apart(t, clip, frames, notes, ratio=0.85, smooth=4):
         down = {sd: (con.get(f"heel_{sd}", "0" * n)[i] == "1" or con.get(f"toe_{sd}", "0" * n)[i] == "1") for sd in "lr"}
         if down["l"] != down["r"]:
             want["r" if down["l"] else "l"][i] = ang
+        elif swing_only:
+            if not down["l"]:
+                want["l"][i] = want["r"][i] = ang / 2
         else:
             want["l"][i] = want["r"][i] = ang / 2
     for sd, sign in (("l", 1), ("r", -1)):
         w = want[sd]
         wide = [max(w[max(0, i - smooth):i + smooth + 1]) for i in range(n)]
         sm = [sum(wide[max(0, i - smooth):i + smooth + 1]) / len(wide[max(0, i - smooth):i + smooth + 1]) for i in range(n)]
+        # while the foot is down the turn holds at its largest over the contact: clean_feet pins the foot where it
+        # landed, so a turn that grew during the contact would be undone
+        dn = [con.get(f"heel_{sd}", "0" * n)[i] == "1" or con.get(f"toe_{sd}", "0" * n)[i] == "1" for i in range(n)]
+        if swing_only:      # a planted leg is never moved; its neighbours in the air keep the smoothed turn
+            sm = [0.0 if dn[i] else sm[i] for i in range(n)]
+        i = 0
+        while i < n and not swing_only:
+            if dn[i]:
+                j = i
+                while j < n and dn[j]:
+                    j += 1
+                m = max(sm[i:j])
+                for q in range(i, j):
+                    sm[q] = m
+                i = j
+            else:
+                i += 1
         for fr, a in zip(frames, sm):
             if a <= 0.01:
                 continue

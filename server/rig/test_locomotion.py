@@ -140,6 +140,37 @@ class WalkPathTurns(unittest.TestCase):
             self.assertLess(t["seconds"], 3.0)
         self.assertGreaterEqual(w["x_range"][0], -3.8 + 0.6 - 0.02)   # the partition at -3.8, 0.6 m clear
         self.assertLessEqual(w["x_range"][1], 6.0 - 0.6)
+        self.assertLessEqual(w["off_path_max_m"], 0.05)
+
+    def test_stays_on_the_pavilion_aisle(self):
+        # the real pavilion's aisle by the long glass (house x -2.96 -> 3.59): the hips within 5 cm of the line, and a
+        # table edge 0.25 m off the line still 0.2 m clear by the shared clearance check
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("scene_checks", os.path.join(HERE, "..", "scene", "scene_checks.py"))
+        SC = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(SC)
+        leg = M.Target(REST).leg
+        y = 0.9
+        c = LM.walk_path([(-2.96, y), (3.59, y)], seconds=20, db_path=DB, leg_m=leg)
+        self.assertLessEqual(c["walk"]["off_path_max_m"], 0.05)
+        hips = [p[:2] for p in c["hips"]]
+        self.assertLessEqual(max(abs(p[1] - y) for p in hips), 0.05)
+        table = [((-1.0, y - 0.25), (1.0, y - 0.25))]
+        self.assertEqual(SC.check_path(hips, {"x": [-6, 6], "y": [-1.6, 1.6]}, walls=table, clearance=0.2), [])
+        # and planted feet still don't slide after the retarget
+        T, frames, notes = M.retarget(c, REST)
+        H = [T.fk(f["rot"], f["pelvis"]) for f in frames]
+        con = c["contacts"]
+        n = c["frames"]
+        anch = {"fps": c["fps"], "contacts": {}}
+        for s in "lr":
+            anch["contacts"]["heel_" + s] = con["heel_" + s]
+            anch["contacts"]["toe_" + s] = "".join("1" if con["toe_" + s][i] == "1" and con["heel_" + s][i] == "0"
+                                                   else "0" for i in range(n))
+        pos = {"heel_l": [h["foot_l"] for h in H], "toe_l": [h["ball_l"] for h in H],
+               "heel_r": [h["foot_r"] for h in H], "toe_r": [h["ball_r"] for h in H]}
+        pl = LM.planted_speed(anch, pos)
+        self.assertLessEqual(pl["over_3cm_s"], max(1, pl["planted_frames"] // 50))
 
 
 if __name__ == "__main__":

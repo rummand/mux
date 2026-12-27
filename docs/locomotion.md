@@ -75,6 +75,10 @@ made for another leg.
   waypoints back and forth until the time is used.
 - **Search** every 4 frames: the best frame for the query; staying costs the current frame's own cost and a jump must
   win by 0.4 (otherwise the walk chatters between takes). A jump is blended out over 0.3 s (inertialization).
+- **Onto the path** (`_onto_path`): the matched walk drifts up to 16–20 cm off the line where takes join; the whole
+  walk (hips and feet together) is moved back by its slow drift, smoothed over ±0.35 s so the hips' sway with each step
+  stays. The shift moves a planted foot by at most ~10–15 cm/s, which clean_feet holds still. The clip's `walk` reports
+  `off_path_before_m`, `off_path_max_m` (target ≤ 0.05) and `shift_speed_max_cm_s`.
 - **The clip** asks `retarget` to plant (`plant_feet`), and carries `arm_hang_deg`/`arm_min_deg`, `thigh_gap` and
   `hip_flesh` for this body (below). Its `walk` holds the measures.
 
@@ -90,8 +94,9 @@ The steps exist for any clip but only `walk_path`'s ask for them; every other cl
   with its skin weights over calf, foot and toes), and a toe-only foot out of reach turns heel-up about the toe joint
   until the ankle reaches. The knee's IK pole always points forward (`_knee_forward`): a source knee a few degrees past
   straight had made the solve bend it backwards.
-- `thighs_apart`: where the inner thighs come closer than 85 % of their standing gap (a crossing step, a pivot), the leg
-  in the air turns out just enough.
+- `thighs_apart`: where the inner thighs come closer than 90 % of their standing gap (a crossing step, a pivot), the leg
+  in the air turns out just enough, held through each contact; a second pass after clean_feet turns only a leg in the
+  air (a pivot pins the standing foot while the hips turn and brings the thighs together).
 - `relax_arms(hang_min=7°)`, `clear_arms(flesh=0.095)`: the arms hang at least 7° out (MakeHuman's armpit pressed 1 cm
   into the chest closer in) and hands miss her hips.
 - `floor_last`: after the joint limits and humanize, any sole point under the floor lifts its leg.
@@ -116,7 +121,8 @@ Path x −3.2 → 5.0 at y −0.3 (the pavilion's plan z 0.3) in a 12 × 3.2 × 
 | cadence | 105 / min | 102 / min |
 | turn-arounds | 1: 1.63 s, 178° | 4: 1.70, 1.80, 1.73, 2.00 s; 171–179° |
 | x range of the hips | −3.18 … 4.96 | −3.18 … 4.96 (0.62 m clear of the partition) |
-| off the line (y) | −0.34 … −0.14 | −0.35 … −0.14 |
+| off the line (hips, every frame) | 0.16 m before `_onto_path`, 0.032 m after | 0.16 → 0.032 m |
+| pavilion aisle (x −2.96 → 3.59, 20 s, two turns) | 0.086 → 0.035 m off the line; all checks ok | |
 | planted foot speed after retarget (worst; frames over 3 cm/s) | heel 1.9, toe 2.0 cm/s; 0 of 253 | heel 0.5, toe 3.9 cm/s; 1 of 804 |
 | soles while planted | −0.03 … +0.86 cm | −0.15 … +0.86 cm |
 | scene checks | room, path, framing (0.62–0.69), feet, intersections: all ok | all ok (framing 0.61–0.68 on 68 frames) |
@@ -128,7 +134,7 @@ planted, the armpit cut 1.0–1.5 cm into the chest and the inner thighs 1.8 cm 
 
 - The turn-arounds are a man's (CMU 69), levelled and blended in; they read as a practical pivot, not a model's turn.
   Bandai has no 180° turn. A feminine turn-around take would fix it at the source.
-- The walk weaves up to 16 cm off the line where it joins takes (the line pull is gentle so it doesn't skate).
+- In a pivot the leg in the air can swing out up to ~18° to clear the standing thigh; it reads as a wide step.
 - Most toe-offs are heel-up toe-only contacts; the right heel of the Bandai takes plants less often than the left.
 - The skin creases at MakeHuman's shoulder (within 8 faces) are reported, not failed: a property of the mesh, not of
   the pose.

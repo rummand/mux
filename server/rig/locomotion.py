@@ -644,19 +644,62 @@ def walk_path(waypoints, style="feminine", speed=None, seconds=None, fps=FPS, le
             "title": f"Walk a path ({style})",
             "source": {"kind": "walk_path", "style": style, "method": "motion matching", "credit": " | ".join(CREDITS),
                        "takes": sorted(used, key=used.get, reverse=True)[:12]}}
+    # onto the path: the matched walk drifts up to ~20 cm off the line where takes join; the whole body (hips and feet
+    # together) is moved back by its slow drift (smoothed over ±0.35 s, so the hips' own sway with each step stays)
+    wp = [tuple(float(x) for x in p[:2]) for p in waypoints]
+    onto = _onto_path(clip, wp)
     # planted means planted: lower and slower than motion_lib's default (4.5 cm, 35 cm/s), which also counts a heel
     # rising off the floor; these are the frames clean_feet holds still and puts on the floor
     clip["contacts"] = planted_flags(clip)
     clip["plant_feet"] = True            # retarget: planted feet on the floor, heels never under it
     clip["arm_hang_deg"] = ARM_HANG_DEG
     clip["arm_min_deg"] = ARM_MIN_DEG
-    clip["thigh_gap"] = 0.85             # retarget.thighs_apart: her inner thighs never closer than 85% of standing
+    clip["thigh_gap"] = 0.9              # retarget.thighs_apart: her inner thighs never closer than 90% of standing
     clip["hip_flesh"] = 0.095            # clear_arms: room for Elin's hips, so a hand swinging in a turn misses the thigh
     clip["walk"] = walk_stats(clip, pts[:], turns=turn_log)
     clip["walk"].update({"transitions": transitions, "speed_asked": speed, "waypoints": [list(p) for p in waypoints]})
+    clip["walk"].update(onto)
     if fps != FPS:
         clip = resample(clip, fps)
     return clip
+
+
+def _off_path(p, wp):
+    """(dx, dy) from the nearest point of the polyline wp to p."""
+    best = None
+    for a, b in zip(wp, wp[1:]):
+        ab = (b[0] - a[0], b[1] - a[1])
+        L2 = ab[0] ** 2 + ab[1] ** 2 or 1e-9
+        u = max(0.0, min(1.0, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / L2))
+        d = (p[0] - a[0] - u * ab[0], p[1] - a[1] - u * ab[1])
+        if best is None or d[0] ** 2 + d[1] ** 2 < best[0] ** 2 + best[1] ** 2:
+            best = d
+    return best if best is not None else (0.0, 0.0)
+
+
+def _onto_path(clip, wp, sigma_s=0.35):
+    """Move the walk (hips and every foot point, the same amount) back onto the path by its slow drift: the hips'
+    offset from the nearest point of the path, smoothed over ±sigma_s, is taken off every frame. A smooth shift moves a
+    planted foot by a few cm/s at most, which clean_feet holds still. → how far off the path the hips are before/after."""
+    n = clip["frames"]
+    if n < 3 or len(wp) < 2:
+        return {}
+    hp = clip["hips"]
+    off = [_off_path(p, wp) for p in hp]
+    k = max(1, int(sigma_s * clip["fps"]))
+    cx, cy = _gauss_lin([o[0] for o in off], k), _gauss_lin([o[1] for o in off], k)
+    before = max(math.hypot(*o) for o in off)
+    for i in range(n):
+        hp[i] = [hp[i][0] - cx[i], hp[i][1] - cy[i], hp[i][2]]
+        for key in clip["feet"]:
+            q = clip["feet"][key][i]
+            clip["feet"][key][i] = [q[0] - cx[i], q[1] - cy[i], q[2]]
+    after = [math.hypot(*_off_path(p, wp)) for p in hp]
+    slow = _gauss_lin([_off_path(p, wp)[0] for p in hp], k), _gauss_lin([_off_path(p, wp)[1] for p in hp], k)
+    return {"off_path_before_m": round(before, 3), "off_path_max_m": round(max(after), 3),
+            "off_path_drift_m": round(max(math.hypot(a, b) for a, b in zip(*slow)), 3),
+            "shift_speed_max_cm_s": round(100 * max(math.hypot(cx[i + 1] - cx[i], cy[i + 1] - cy[i]) * clip["fps"]
+                                                   for i in range(n - 1)), 1)}
 
 
 def resample(clip, fps):
