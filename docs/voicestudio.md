@@ -5,7 +5,7 @@ only, never the closed Pro build**) on the Mac Studio as a voice backend behind 
 fictional character) with Qwen3-TTS VoiceDesign. This step is a **local-only test**: no mux model, no route, no tenant,
 no launchd agent, no Railway. Whether and how it becomes a mux route is for the Thread proposal to decide.
 
-Script: `deploy/voicestudio.sh` (`--install`, `--test`). Test client: `server/voice/voicestudio_elin.py`.
+Script: `deploy/voicestudio.sh` (`--install`, `--test`, `--put-ref`, `--clone`). Clients: `server/voice/voicestudio_elin.py` (designed voices), `server/voice/voicestudio_clone.py` (cloned voices).
 
 ## Vetting (before anything ran)
 
@@ -44,7 +44,7 @@ VoiceStudio's own records are `backend/config/model_licenses.json`. What matters
 | --- | --- | --- |
 | VoiceStudio app | AGPL-3.0-only | yes |
 | Qwen3-TTS 12Hz 1.7B VoiceDesign (Qwen team, Alibaba) — mlx-community bf16 conversion | Apache-2.0 | **yes** (Elin) |
-| Qwen3-TTS 12Hz 1.7B / 0.6B Base (cloning) | Apache-2.0 | no |
+| Qwen3-TTS 12Hz 1.7B Base (cloning) — mlx-community bf16 conversion | Apache-2.0 | **yes** (Elin, cloned) |
 | AudioSeal (Meta) watermark | MIT | yes, marks every take |
 | mlx-audio (Blaizzy) | MIT | yes (the engine) |
 | OmniVoice (k2-fsa), VoiceStudio's default | code Apache-2.0; **weights CC BY-NC**; its audio tokenizer carries Boson Higgs Audio 2 and Meta Llama 3 community terms | no (not downloaded) |
@@ -59,6 +59,67 @@ Under the owner's rule (research, not commercial, the world) all of these may be
 ## Elin's voice
 
 Filled in after the test run (below).
+
+## Elin's voice: cloned from open TTS corpora
+
+Owner, 2026-12-27: none of the designed voices worked; find a speaker of Swedish or Norwegian (or English with that
+accent), three different voices, clone one with small changes. **Rule we kept:** no clip of an identifiable real person
+taken from the internet (no YouTube, podcasts, actors, interviews). Only speech recorded and released for speech
+technology, under an open licence, with anonymous speakers.
+
+### What we looked for, and what exists
+
+- **Recorded for synthesis, open licence:** the NST speech-synthesis databases (Språkbanken, National Library of Norway,
+  CC0) are **one professional male voice per language** (NST's own documentation, `nst_taledat_se.pdf` §8.2: *"én
+  herrestemme per språk"*; the Norwegian re-release `NST-tts-dataset-documentation.pdf`: *"a male speaker of Eastern
+  Norwegian"*). No open Swedish or Norwegian *female* synthesis corpus was found. So the three candidates come from the
+  next best: corpora recorded **for speech technology** (recognition, dictation, acoustic-phonetic research) by
+  recruited, anonymous informants, released CC0 by Språkbanken.
+- Not used: Mozilla Common Voice (CC0, but not studio and its terms forbid identifying speakers; not needed), NVCC
+  (CC0, 48 kHz; kept as a spare), Tuva (CC BY, studio; spare), any English-with-accent archive (recorded for linguistics,
+  not speech technology).
+
+### The three candidates
+
+| Name | Corpus (URL) | Licence (as the catalogue says it) | Purpose (as the catalogue says it) | Speaker (as the metadata says it) | Clip |
+| --- | --- | --- | --- | --- | --- |
+| `sv-nst-f188` | NST Swedish ASR Database (16 kHz) – reorganized, nb.no/sprakbanken/en/resource-catalogue/oai-nb-no-sbr-56/ (`lydfiler_16_1.tar.gz`, metadata `metadata_se_csv.zip`) | "Licence: CC Zero (public domain)"; rights holder National Library of Norway | "created by Nordic Language Technology for the development of automatic speech recognition and dictation in Swedish"; "The metadata files are anonymized" | speaker 188, female, 25, region of youth Mellansverige (Central Swedish), session 1999-08-11, Shure head-worn microphone, 16 kHz | 4 read sentences, 17.4 s |
+| `no-nbtale-oslo-f15` | NB Tale – Speech Database for Norwegian, nb.no/sprakbanken/en/resource-catalogue/oai-nb-no-sbr-31/ (`shure_1.tar.gz`, `Annotation.zip`) | "Licence: CC Zero (public domain)"; rights holder National Library of Norway | "an acoustic-phonetic speech database for Norwegian … produced by Lingit AS for the National Library of Norway and the Language Bank"; manuscript-read speech | informant p1_g12_f1_5: female, born 1987 (about 26 when recorded, 2013), Oslo (Eastern Norwegian), studio at NTNU Dragvoll, Shure studio microphone, 44.1/48 kHz | 3 read sentences, 18.2 s |
+| `no-nbtale-rogaland-f14` | NB Tale, as above | as above | as above | informant p1_g09_f1_4: female, born 1989 (about 24–25), Sandnes (Rogaland, south-west Norwegian), same studio and microphone | 4 read sentences, 16.4 s |
+
+Consent: neither catalogue entry nor the documentation we read states the speakers' consent to *synthesis* in words.
+Both were recruited informants recording for speech technology (NB Tale's recording procedure has each informant fill
+in a form before recording; NST's sessions are documented per speaker), and the National Library releases the
+recordings as public domain with anonymised metadata. That is the strongest consent statement available for female
+Swedish/Norwegian voices under an open licence; it is weaker than a corpus recorded for synthesis, and the owner should
+know it. We used only read sentences (no spontaneous speech, which in NB Tale is about the speaker's own life), never
+the informants' personal fields (NB Tale's informant sheet also holds height, weight and ethnicity: not read, not kept).
+Credit line for anything published: *"Voice reference: NST Swedish ASR Database / NB Tale (Språkbanken, National
+Library of Norway, CC0)."*
+
+### Method
+
+1. **References** (built off the Mac, in the agent's scratchpad): the corpora's tarballs were streamed and only the
+   first 450 MB (NST) / 400 MB (NB Tale) read; speakers in them scored for noise floor, SNR, clipping and pitch; the
+   chosen speaker's clean read sentences (flags clean, no fillers) trimmed (35 dB), joined with 0.35 s pauses,
+   resampled to 24 kHz mono, loudness-normalised to −20 LUFS (ffmpeg loudnorm). Previews of the original voice in its
+   own language: the first one or two sentences, −16 LUFS, cut at 8 s, MP3.
+2. **To the Mac:** each clip as Ogg Opus 32 kb/s (about 65 kB) in base64, three `--put-ref` jobs per clip (a job's
+   env holds 20 × 2000 characters), sha256-checked on the last part; logs show counts only. `--clone` deletes the clips
+   from the inbox as it reads them and the decoded WAVs after the run.
+3. **Clone:** VoiceStudio v0.6.3 with mlx-audio on **Qwen3-TTS-12Hz-1.7B-Base** (Qwen team, Alibaba Cloud,
+   **Apache-2.0**; mlx-community's bf16 MLX conversion, revision `a6eb4f6`, on the drive), `/generate` with the clip and
+   its corpus transcript as `ref_text`, `language=en`, seed 2701, `effect_preset=raw`, no denoise. Qwen3-TTS does not
+   list Swedish or Norwegian; the reference only sets the voice, and the English carries what the model keeps of its
+   accent.
+4. **A new voice, not a copy:** per voice a pitch change of a semitone or two and a formant (timbre) change of a few per
+   cent: `asetrate=sr·f, aresample, atempo=1/f` (pitch and formants by f, length kept), then
+   `rubberband=pitch=p/f:formant=preserved` (pitch on to p). VoiceStudio's AudioSeal mark is checked on the raw take,
+   on the changed take, and the changed take is marked again with VoiceStudio's own `embed_watermark` (same message).
+
+### Results
+
+Filled in after the run (below).
 
 ## AI-speech labelling (proposal, not built)
 

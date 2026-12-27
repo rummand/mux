@@ -9,7 +9,17 @@
 #   ./deploy/voicestudio.sh --install   code at the pinned commit, its venv, Qwen3-TTS 1.7B VoiceDesign (bf16, MLX) on the drive
 #   ./deploy/voicestudio.sh --test      start VoiceStudio, make Elin's three candidates (+ a Danish try), measure, stop it;
 #                                       prints each WAV as FLAC base64 between "B64 <name>" and "END <name>"
-#   ./deploy/voicestudio.sh             both
+#   ./deploy/voicestudio.sh --put-ref NAME PART TOTAL
+#                                       store part PART of TOTAL of a reference clip (Ogg Opus, base64 split over env
+#                                       B64_00..B64_19; the last part checks env REF_SHA, the clip's sha256) in
+#                                       ~/.mux/voicestudio/clone-inbox; prints byte counts only
+#   ./deploy/voicestudio.sh --clone     Qwen3-TTS 1.7B Base (bf16 MLX, fetched to the drive on first use) clones every
+#                                       clip in the inbox into Elin's English line (env REF_TEXT_<NAME>: the clip's
+#                                       transcript; MOD_<NAME>="semitones,formant ratio": the change that makes it a new
+#                                       voice; NAME in capitals, - as _), measures, checks the watermark, prints each
+#                                       take as FLAC base64, and deletes the clips. docs/voicestudio.md, "Elin's voice:
+#                                       cloned from open TTS corpora".
+#   ./deploy/voicestudio.sh             --install and --test
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
@@ -22,12 +32,87 @@ VS_COLD="$COLD/voicestudio"
 WEIGHTS_REPO=mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16
 WEIGHTS_REV=7d3824abff87e49756bb0f83fb5411de75d160c4
 WEIGHTS="$VS_COLD/models/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16"
+BASE_REPO=mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16
+BASE_REV=a6eb4f68e4b056f1215157bb696209bc82a6db48
+BASE_WEIGHTS="$VS_COLD/models/Qwen3-TTS-12Hz-1.7B-Base-bf16"
+INBOX="$VS_HOME/clone-inbox"
 PORT=8352
-INSTALL= TEST=
-for a in "$@"; do case "$a" in --install) INSTALL=1 ;; --test) TEST=1 ;; *) echo "unknown flag $a"; exit 2 ;; esac; done
-[ -n "$INSTALL$TEST" ] || { INSTALL=1; TEST=1; }
+INSTALL= TEST= PUT= CLONE=
+case "${1:-}" in
+  --put-ref) PUT=1 ;;
+  --clone) CLONE=1; [ $# -eq 1 ] || { echo "--clone takes no other flag"; exit 2; } ;;
+  *) for a in "$@"; do case "$a" in --install) INSTALL=1 ;; --test) TEST=1 ;; *) echo "unknown flag $a"; exit 2 ;; esac; done
+     [ -n "$INSTALL$TEST" ] || { INSTALL=1; TEST=1; } ;;
+esac
+PID= OUT=
+# Stops the on-demand server and cleans up. Under `set -e` a `kill` that failed inside the old EXIT trap (the server
+# already gone) ended the trap, and the script, with status 1 after every step had worked (job 20261227-0c58b0):
+# here no step may fail, and the trap exits with the script's own status.
+stop_server() {
+  [ -n "$PID" ] || return 0
+  kill "$PID" 2>/dev/null || true
+  i=0; while kill -0 "$PID" 2>/dev/null && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
+  kill -9 "$PID" 2>/dev/null || true
+  wait "$PID" 2>/dev/null || true
+  PID=
+}
+trap 'rc=$?; set +e; stop_server; [ -n "$OUT" ] && rm -rf "$OUT"; exit $rc' EXIT
+
+if [ -n "$PUT" ]; then
+  name="${2:-}" part="${3:-}" total="${4:-}"
+  echo "$name" | grep -Eq '^[a-z0-9][a-z0-9-]{0,39}$' || { echo "✗ NAME: a-z 0-9 -, up to 40"; exit 2; }
+  case "$part$total" in *[!0-9]*|"") echo "✗ PART and TOTAL are numbers"; exit 2 ;; esac
+  [ "$part" -ge 1 ] && [ "$part" -le "$total" ] && [ "$total" -le 9 ] || { echo "✗ 1 <= PART <= TOTAL <= 9"; exit 2; }
+  mkdir -p "$INBOX"; chmod 700 "$VS_HOME" "$INBOX"
+  python3 -I - "$INBOX" "$name" "$part" "$total" <<'EOPY'
+import base64, hashlib, os, sys
+inbox, name, part, total = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+s = "".join(os.environ.get(f"B64_{i:02d}", "") for i in range(20)).strip()
+base64.b64decode(s, validate=True)  # refuse anything that is not base64 before it is kept
+open(f"{inbox}/{name}.part{part}", "w").write(s)
+print(f"  part {part}/{total} of {name}: {len(s)} base64 characters")
+parts = [f"{inbox}/{name}.part{i}" for i in range(1, total + 1)]
+if all(os.path.exists(p) for p in parts):
+    b = base64.b64decode("".join(open(p).read() for p in parts))
+    want = os.environ.get("REF_SHA", "").strip().lower()
+    got = hashlib.sha256(b).hexdigest()
+    for p in parts:
+        os.remove(p)
+    if b[:4] != b"OggS":
+        sys.exit("✗ not an Ogg file: parts dropped")
+    if want and want != got:
+        sys.exit("✗ sha256 does not match REF_SHA: parts dropped, send them again")
+    open(f"{inbox}/{name}.opus", "wb").write(b)
+    print(f"  ✓ stored {name}.opus: {len(b)} bytes, sha256 {'checked' if want else 'not given'}")
+EOPY
+  ls "$INBOX" | sed 's/^/  inbox: /'
+  exit 0
+fi
 command -v uv >/dev/null || { echo "uv is needed (brew install uv)"; exit 1; }
 mkdir -p "$VS_HOME/data" "$MUX_HOME/logs/voicestudio"
+
+# start_server MODEL_DIR: VoiceStudio on 127.0.0.1:$PORT with mlx-audio on MODEL_DIR, until /health answers
+start_server() {
+  LOG="$MUX_HOME/logs/voicestudio/server.log"
+  echo "→ VoiceStudio on 127.0.0.1:$PORT (on demand; stopped at the end), model $(basename "$1")"
+  t0=$(date +%s)
+  # shellcheck disable=SC2086
+  (cd "$SRC/backend" && exec env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    OMNIVOICE_BIND_HOST=127.0.0.1 OMNIVOICE_PORT=$PORT \
+    OMNIVOICE_DATA_DIR="$VS_HOME/data" OMNIVOICE_LOG_DIR="$MUX_HOME/logs/voicestudio" \
+    OMNIVOICE_CACHE_DIR="$VS_COLD/cache" HF_HOME="$VS_COLD/hf" TORCH_HOME="$VS_COLD/torch" XDG_CACHE_HOME="$VS_COLD/xdg" \
+    OMNIVOICE_ANALYTICS_DISABLED=1 OMNIVOICE_DIAGNOSTICS_DISABLED=1 SUPERMETRY_SITE_ID= \
+    OMNIVOICE_HF_ENDPOINT_MODE=manual HF_ENDPOINT=https://huggingface.co HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 \
+    ORT_DISABLE_TELEMETRY=1 LITELLM_TELEMETRY=False \
+    OMNIVOICE_TTS_BACKEND=mlx-audio OMNIVOICE_MLX_AUDIO_MODEL="$1" \
+    "$VENV/bin/python" main.py) > "$LOG" 2>&1 &
+  PID=$!
+  i=0; until curl -sf -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; do
+    i=$((i + 2)); kill -0 $PID 2>/dev/null || { echo "✗ VoiceStudio exited:"; tail -30 "$LOG"; exit 1; }
+    [ $i -lt 300 ] || { echo "✗ /health not 200 within 300 s:"; tail -30 "$LOG"; exit 1; }; sleep 2; done
+  echo "  up in $(( $(date +%s) - t0 )) s (server pid $PID)"
+  echo "  listening: $(lsof -nP -a -p $PID -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $9}' | sort -u | tr '\n' ' ')"
+}
 
 if [ -n "$INSTALL" ]; then
   echo "→ VoiceStudio $VS_TAG ($VS_SHA) in $SRC"
@@ -65,26 +150,7 @@ if [ -n "$TEST" ]; then
   drive_online || { echo "✗ the external drive ($DRIVE) is not connected"; exit 1; }
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "✗ something already answers on :$PORT"; exit 1; fi
   OUT=$(mktemp -d "${TMPDIR:-/tmp}/voicestudio-elin.XXXXXX")
-  LOG="$MUX_HOME/logs/voicestudio/server.log"
-  echo "→ VoiceStudio on 127.0.0.1:$PORT (on demand; stopped at the end)"
-  t0=$(date +%s)
-  # shellcheck disable=SC2086
-  (cd "$SRC/backend" && exec env -i HOME="$HOME" PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-    OMNIVOICE_BIND_HOST=127.0.0.1 OMNIVOICE_PORT=$PORT \
-    OMNIVOICE_DATA_DIR="$VS_HOME/data" OMNIVOICE_LOG_DIR="$MUX_HOME/logs/voicestudio" \
-    OMNIVOICE_CACHE_DIR="$VS_COLD/cache" HF_HOME="$VS_COLD/hf" TORCH_HOME="$VS_COLD/torch" XDG_CACHE_HOME="$VS_COLD/xdg" \
-    OMNIVOICE_ANALYTICS_DISABLED=1 OMNIVOICE_DIAGNOSTICS_DISABLED=1 SUPERMETRY_SITE_ID= \
-    OMNIVOICE_HF_ENDPOINT_MODE=manual HF_ENDPOINT=https://huggingface.co HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 \
-    ORT_DISABLE_TELEMETRY=1 LITELLM_TELEMETRY=False \
-    OMNIVOICE_TTS_BACKEND=mlx-audio OMNIVOICE_MLX_AUDIO_MODEL="$WEIGHTS" \
-    "$VENV/bin/python" main.py) > "$LOG" 2>&1 &
-  PID=$!
-  trap 'kill $PID 2>/dev/null; sleep 3; kill -9 $PID 2>/dev/null; rm -rf "$OUT"' EXIT
-  i=0; until curl -sf -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; do
-    i=$((i + 2)); kill -0 $PID 2>/dev/null || { echo "✗ VoiceStudio exited:"; tail -30 "$LOG"; exit 1; }
-    [ $i -lt 300 ] || { echo "✗ /health not 200 within 300 s:"; tail -30 "$LOG"; exit 1; }; sleep 2; done
-  echo "  up in $(( $(date +%s) - t0 )) s (server pid $PID)"
-  echo "  listening: $(lsof -nP -a -p $PID -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $9}' | sort -u | tr '\n' ' ')"
+  start_server "$WEIGHTS"
   curl -sf "http://127.0.0.1:$PORT/watermark/status" | sed 's/^/  watermark: /' || true; echo
 
   echo "→ Elin's candidates (Qwen3-TTS VoiceDesign via VoiceStudio's /generate; first take includes the model load)"
@@ -97,6 +163,63 @@ if [ -n "$TEST" ]; then
   echo "→ server log, last lines"; tail -15 "$LOG" | cut -c1-240 | sed 's/^/  /'
 
   for f in "$OUT"/*.wav; do
+    n=$(basename "$f" .wav)
+    ffmpeg -loglevel error -y -i "$f" -c:a flac "$OUT/$n.flac"
+    echo "B64 $n"; base64 -i "$OUT/$n.flac" | fold -w 76; echo "END $n"
+  done
+fi
+
+if [ -n "$CLONE" ]; then
+  [ -x "$VENV/bin/python" ] || { echo "✗ not installed: run ./deploy/voicestudio.sh --install"; exit 1; }
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected"; exit 1; }
+  ls "$INBOX"/*.opus >/dev/null 2>&1 || { echo "✗ no reference clip in the inbox: --put-ref first"; exit 1; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "✗ something already answers on :$PORT"; exit 1; fi
+  ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' rubberband ' || { echo "✗ this ffmpeg has no rubberband filter"; exit 1; }
+  if [ ! -f "$BASE_WEIGHTS/.mux-rev-$BASE_REV" ]; then
+    echo "→ Qwen3-TTS 1.7B Base, bf16 MLX ($BASE_REPO @ $BASE_REV), to the external drive"
+    mkdir -p "$BASE_WEIGHTS"; t0=$(date +%s)
+    hf download "$BASE_REPO" --revision "$BASE_REV" --local-dir "$BASE_WEIGHTS" >/dev/null
+    rm -rf "$BASE_WEIGHTS/.cache"
+    grep -q '"base"' "$BASE_WEIGHTS/config.json" || { echo "✗ $BASE_WEIGHTS/config.json is not a Base checkpoint"; exit 1; }
+    touch "$BASE_WEIGHTS/.mux-rev-$BASE_REV"
+    echo "  ✓ $(du -sh "$BASE_WEIGHTS" | awk '{print $1}') in $BASE_WEIGHTS ($(( $(date +%s) - t0 )) s)"
+    grep -q 'Base' "$VS_COLD/NOTICE" 2>/dev/null || echo "Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud, Apache-2.0, as mlx-community's bf16 MLX conversion (cloning)." >> "$VS_COLD/NOTICE"
+  fi
+  OUT=$(mktemp -d "${TMPDIR:-/tmp}/voicestudio-clone.XXXXXX")
+  # the clips leave the inbox now: whatever happens next, they are not kept
+  n=0
+  for f in "$INBOX"/*.opus; do
+    name=$(basename "$f" .opus); var=$(echo "$name" | tr 'a-z-' 'A-Z_')
+    ffmpeg -loglevel error -y -i "$f" -ar 24000 -ac 1 -c:a pcm_s16le "$OUT/ref-$name.wav"
+    rm -f "$f"; n=$((n + 1))
+    eval "rt=\${REF_TEXT_$var:-}"; eval "md=\${MOD_$var:-0,1}"
+    [ -n "$rt" ] || { echo "✗ REF_TEXT_$var is not set"; exit 2; }
+    printf '%s\t%s\t%s\t%s\n' "$name" "$OUT/ref-$name.wav" "$md" "$rt" >> "$OUT/list.tsv"
+  done
+  echo "→ $n reference clips taken from the inbox (deleted there)"
+  "$VENV/bin/python" -I - "$OUT/list.tsv" "$OUT/manifest.json" <<'EOPY'
+import json, sys
+out = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    name, ref, md, text = line.rstrip("\n").split("\t", 3)
+    st, fm = (md.split(",") + ["1"])[:2]
+    assert -3 <= float(st) <= 3 and 0.9 <= float(fm) <= 1.1, f"{name}: MOD out of range (semitones -3..3, formant 0.9..1.1)"
+    out.append({"name": name, "ref": ref, "ref_text": text, "semitones": float(st), "formant": float(fm)})
+json.dump(out, open(sys.argv[2], "w", encoding="utf-8"))
+EOPY
+  start_server "$BASE_WEIGHTS"
+  curl -sf "http://127.0.0.1:$PORT/watermark/status" | sed 's/^/  watermark: /' || true; echo
+  echo "→ Elin's cloned candidates (Qwen3-TTS Base via /generate; the first includes the model load)"
+  (cd "$SRC/backend" && env OMNIVOICE_DATA_DIR="$VS_HOME/data" OMNIVOICE_LOG_DIR="$MUX_HOME/logs/voicestudio" \
+    OMNIVOICE_CACHE_DIR="$VS_COLD/cache" HF_HOME="$VS_COLD/hf" TORCH_HOME="$VS_COLD/torch" XDG_CACHE_HOME="$VS_COLD/xdg" \
+    OMNIVOICE_ANALYTICS_DISABLED=1 OMNIVOICE_DIAGNOSTICS_DISABLED=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_OFFLINE=1 \
+    "$VENV/bin/python" -I "$ROOT/server/voice/voicestudio_clone.py" "http://127.0.0.1:$PORT" "$OUT" "$OUT/manifest.json" "$SRC/backend")
+  rm -f "$OUT"/ref-*.wav "$OUT/list.tsv" "$OUT/manifest.json"
+  echo "→ outbound connections the server holds now (expect none):"
+  lsof -nP -a -p $PID -iTCP -sTCP:ESTABLISHED 2>/dev/null | awk 'NR>1{print "  "$9}' | grep -v '127.0.0.1' || echo "  none"
+  echo "→ server log, last lines"; tail -8 "$LOG" | cut -c1-200 | sed 's/^/  /'
+  for f in "$OUT"/elin-clone-*.wav; do
+    [ -f "$f" ] || continue
     n=$(basename "$f" .wav)
     ffmpeg -loglevel error -y -i "$f" -c:a flac "$OUT/$n.flac"
     echo "B64 $n"; base64 -i "$OUT/$n.flac" | fold -w 76; echo "END $n"
