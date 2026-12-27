@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · Runway walks: search for catwalk, runway or model walk now leads with Bandai Namco's feminine walks, `bandai-2-walk-feminine-003` first (ranked in `docs/motion.md` "Runway walks"). The scene server serves styled walks by id from `~/.mux/motion/library`. Tests use trimmed Bandai and 100STYLE fixtures (licences in `server/rig/fixtures/README.md`). On the Mac: nothing new beyond `./deploy/motion.sh --fetch-styles` (already run); restart the scene server when idle to pick up the routes (`./deploy/scene-render.sh --no-test`).
+
 - 2026-12-27 · (this commit) · Walks from professional capture: the BVH importer reads Bandai Namco Research's dataset (CC BY-NC 4.0; its zero pose isn't a rest, so the rest is the take's mean pose) and 100STYLE's (CC BY 4.0). `motion_lib.STYLED` lists the walks (feminine, proud, strutting, cross-over…). New: `./deploy/motion.sh --fetch-styles` (downloads to the drive, copies into ~/.mux/motion/library) and `--walks ID[@rate]…` (a comparison render). The room loses its grey boxes near the camera; a sofa and table stay far behind her. On the Mac: `./deploy/motion.sh --fetch-styles` once.
 
 - 2026-12-27 · body GLBs re-exported · default and Elin's bodies exported on the Mac with 48 morphs on every mesh and `mux.joint_deltas` (MPFB's rig fitting agrees to 0.01 mm for the five lengths and the height dial); the weight dial's 2.1 cm is MakeHuman's own range (MPFB 2.12 cm = numpy). Waiting: `./deploy/body-routes.sh` on the Mac (it restarts mux and the scene server when idle, then checks the routes with one photo); not run yet.

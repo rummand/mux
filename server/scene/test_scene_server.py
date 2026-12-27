@@ -594,11 +594,28 @@ class Motions(unittest.TestCase):
     def test_search_finds_by_words(self):
         st, j, _ = call("GET", "/v1/scenes/motions?q=catwalk")
         self.assertEqual(st, 200, j)
-        self.assertEqual(j["data"][0]["id"], "cmu-137_38")
-        self.assertEqual(j["data"][0]["source"]["kind"], "cmu")
+        ids = [d["id"] for d in j["data"]]
+        self.assertEqual(ids[0], "bandai-2-walk-feminine-003", "the professional runway pick leads")
+        self.assertEqual((j["data"][0]["source"]["kind"], j["data"][0]["source"]["licence"]), ("bandai", "CC BY-NC 4.0"))
+        self.assertIn("cmu-137_38", ids)
+        for q in ("runway", "model%20walk"):
+            self.assertEqual(call("GET", "/v1/scenes/motions?q=" + q)[1]["data"][0]["id"], "bandai-2-walk-feminine-003")
         self.assertEqual(call("GET", "/v1/scenes/motions?q=walk&limit=1")[1]["data"].__len__(), 1)
         self.assertEqual(call("GET", "/v1/scenes/motions?limit=0")[0], 400)
         self.assertIn("limit", call("GET", "/v1/scenes/motions?limit=x")[1]["error"]["message"])
+
+    def test_a_styled_walk_from_the_library(self):
+        e = S.MO.ML.STYLED_BY_ID["bandai-2-walk-feminine-019"]
+        st, j, _ = call("GET", "/v1/scenes/motions/bandai-2-walk-feminine-019?walk=1&seconds=1.5")
+        self.assertEqual(st, 503, j)
+        self.assertIn("--fetch-styles", j["error"]["message"])
+        dst = os.path.join(MOTION, "library", "bandai-namco", e["file"])
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy(os.path.join(RIG, "fixtures", "bandai_walk_feminine_019_trim.bvh"), dst)
+        st, c, _ = call("GET", "/v1/scenes/motions/bandai-2-walk-feminine-019?walk=1&seconds=1.5&rate=1.1")
+        self.assertEqual(st, 200, c)
+        self.assertEqual((c["id"], c["fps"], c["frames"]), ("bandai-2-walk-feminine-019", 24, 36))
+        self.assertIn("CC BY-NC 4.0", c["source"]["credit"])
 
     def test_a_cmu_clip_cut_to_its_walk(self):
         st, c, _ = call("GET", "/v1/scenes/motions/cmu-35_01?walk=1&seconds=1.5&fps=30")

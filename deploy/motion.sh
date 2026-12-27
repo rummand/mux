@@ -84,7 +84,7 @@ case "${1:-}" in
   echo "→ the licence, as the release states it"
   sed -n '/^USAGE RIGHTS:/,/NSF EIA-0196217/p' "$CMU/READMEFIRST.txt" | sed 's/^/  /'
   echo "→ the clips the library's tags name"
-  for id in $("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(' '.join(sorted({'cmu-'+k for v in M.TAGS.values() for k in v})))"); do
+  for id in $("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(' '.join(sorted({'cmu-'+k for v in M.TAGS.values() for k in v if k[0].isdigit()})))"); do
     fetch_one "$id"
   done
   echo "  $(find "$CMU/data" -name '*.bvh' 2>/dev/null | wc -l | tr -d ' ') clips on the drive ($(du -sh "$CMU" | cut -f1)); $(find "$LIB" -name '*.bvh' 2>/dev/null | wc -l | tr -d ' ') in the library ($(du -sh "$LIB" | cut -f1))"
@@ -209,7 +209,7 @@ EOF
   echo "  $(du -k "$MODEL" | cut -f1) kB · sha256 $(shasum -a 256 "$MODEL" | cut -c1-16)…; copied in for use ($WORKS/models)"
   mkdir -p "$WORKS/models"; cmp -s "$MODEL" "$WORKS/models/pose_landmarker_heavy.task" || cp "$MODEL" "$WORKS/models/pose_landmarker_heavy.task"
   echo "→ CMU's tagged clips into the library ($LIB)"
-  for id in $("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(' '.join(sorted({'cmu-'+k for v in M.TAGS.values() for k in v})))"); do
+  for id in $("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(' '.join(sorted({'cmu-'+k for v in M.TAGS.values() for k in v if k[0].isdigit()})))"); do
     fetch_one "$id"
   done
   echo "  $(find "$LIB" -name '*.bvh' | wc -l | tr -d ' ') clips"

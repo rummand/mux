@@ -316,6 +316,47 @@ class Acting(unittest.TestCase):
             self.assertTrue(close(M.qrot(q, v), want, 1e-9))
 
 
+class StyledSources(unittest.TestCase):
+    """Bandai Namco's and 100STYLE's skeletons (2 s of each, trimmed: fixtures/README.md has their licences)."""
+
+    def clip(self, name, source):
+        src = M.SOURCES[source]
+        b = M.parse_bvh(open(os.path.join(here, "fixtures", name)).read())
+        c = M.clip_from_bvh(b, mapping=src["map"], unit_m=src["unit_m"], fps=24, skip_first=False, rest=src["rest"])
+        return M.facing_walk(c, 1.5)[0]
+
+    def check_walk(self, c, hip_lo, hip_hi):
+        n = c["frames"]
+        hp = c["hips"]
+        d = M.vsub(hp[-1], hp[0])
+        self.assertGreater(-d[1], 5 * abs(d[0]) + 0.5, "walks toward -y")   # 1.5 s at a walk
+        z = sum(p[2] for p in hp) / n
+        self.assertTrue(hip_lo < z < hip_hi, z)
+        for s in "lr":
+            self.assertIn("1", c["contacts"]["heel_" + s])
+        # the pelvis faces where she walks, the head stays upright, the thighs hang down
+        mid = n // 2
+        fwd = M.qrot(c["rot"]["pelvis"][mid], (0, -1, 0))
+        self.assertGreater(fwd[1] * -1, 0.9)
+        up = M.qrot(c["rot"]["head"][mid], (0, 0, 1))
+        self.assertGreater(up[2], 0.9)
+        for s in "lr":
+            self.assertLess(M.qrot(c["rot"]["thigh_" + s][mid], (0, 0, -1))[2], -0.8)
+
+    def test_bandai_mean_rest(self):
+        self.check_walk(self.clip("bandai_walk_feminine_019_trim.bvh", "bandai"), 0.75, 0.95)
+
+    def test_100style(self):
+        self.check_walk(self.clip("100style_strutting_fw_trim.bvh", "100style"), 0.85, 1.05)
+
+    def test_styled_library(self):
+        ids = [e["id"] for e in M.STYLED]
+        self.assertEqual(len(ids), len(set(ids)))
+        for e in M.STYLED:
+            self.assertIn(e["source"], M.SOURCES)
+            self.assertTrue(e["file"].endswith(".bvh"))
+
+
 def landmarks_from_bvh(b, rest_frames=None):
     """World landmarks as MediaPipe would give them for the CMU walk (hips-centred, x right, y down, z away)."""
     out = []

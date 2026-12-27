@@ -85,6 +85,8 @@ Any skeleton can be driven from this format; `motion_lib.retarget` drives the Ma
 | What | Licence | Kept beside it / attribution |
 |-|-|-|
 | CMU Graphics Lab Motion Capture Database, in Bruce Hahne's 2010 MotionBuilder-friendly BVH release, from the `una-dinosauria/cmu-mocap` mirror | READMEFIRST: *"CMU places no restrictions on the use of the original dataset… free for use in research and commercial projects worldwide"*; Bruce adds none. | Credit line, carried in every CMU clip's `source.credit`: *"The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217."* |
+| Bandai Namco Research Motion Dataset 1 and 2 (Bandai Namco Research Inc., 2022; three professional actors in Bandai Namco's capture studio, 30 fps BVH) | CC BY-NC 4.0 (the LICENSE in each dataset folder): share and adapt with credit, non-commercial only. Allowed by the owner's rule (research, not commercial). | Drive: `mux-cold/motion/bandai-namco/` with both LICENSE files and the README; credit in every clip's `source.credit` and in `motion_lib.BANDAI_CREDIT`, citing Kobayashi et al. 2023, "Motion Capture Dataset for Practical Use of AI-based Motion Editing and Stylization". If a tenant charges for output from it, raise it with the owner first. |
+| 100STYLE (Ian Mason, Sebastian Starke, Taku Komura, 2022; one performer, 100 locomotion styles, 60 fps BVH) | CC BY 4.0 (Zenodo record 8127870): any use with credit | Drive: `mux-cold/motion/100style/100STYLE.zip` (the whole release) plus the unpacked walks; credit in `motion_lib.STYLE100_CREDIT` and every clip's `source.credit`. |
 | MediaPipe (Pose Landmarker heavy, float16) | Apache-2.0 (code and model card) | `~/.mux/motion/venv`; the model is on the drive at `mux-cold/motion/models/` |
 | yt-dlp | Unlicense (public domain) | venv |
 | OpenCV (through MediaPipe) | Apache-2.0 | venv |
@@ -102,6 +104,44 @@ Any skeleton can be driven from this format; `motion_lib.retarget` drives the Ma
 - Only the chosen seconds are downloaded, at 720p or less, with no sound, into the job's folder. The scene server and
   learn_motion.py log counts only.
 - If Thread ever charges for something built on this, raise it with the owner first.
+
+## Runway walks from professional capture (2026-12-27)
+
+The owner turned down CMU 142_18 twice ("this catwalk is so fucked up"). It is an amateur capture with a hammy strut.
+The library now also holds walks by professional actors, all in `motion_lib.STYLED`:
+
+- **Bandai Namco Research Motion Dataset** (dataset 1 and 2). Three professional actors, 30 fps. The walk takes are
+  straight, about 7–9 s.
+- **100STYLE**. One performer, 100 styles at 60 fps. The forward-walking stretch of each style comes from
+  `Frame_Cuts.csv`.
+
+They get onto the Mac with `./deploy/motion.sh --fetch-styles`, which downloads to the drive and copies into
+`~/.mux/motion/library`. The scene server serves them by id like CMU clips (`?walk=1&seconds=&rate=`), and they go into
+a take as `take.body.motion`.
+
+- **Bandai's BVH has no rest pose at zero.** Every bone lies along +x, and the root motion sits on `Hips` under a still
+  `joint_Root`. The importer therefore takes the rest from the take's mean pose (`motion_lib.mean_rest`: each joint's
+  local rotation averaged), turns that rest to face −y, and reads `Hips`' own translation channels. The cost is that a
+  walk's average forward lean becomes upright.
+- 100STYLE has a T-pose at zero facing +z, like CMU.
+
+**Ranked by eye** on Elin's fitted body, 5 s full-body in the room. Command: `motion.sh --walks …`. Sheet and mp4s from
+job 20261227-2ecb68.
+
+| # | Walk | Rate | Pace | Verdict |
+|-|-|-|-|-|
+| 1 | `bandai-2-walk-feminine-003` | 1.0 | 1.20 m/s | The best. Feet land one in front of the other on a line, the head is level, the shoulders still, and the arms swing close. The hands carry a slight feminine flick, softer than a runway's straight arm. |
+| 2 | `bandai-2-walk-feminine-010` | 1.0 | 1.24 m/s | Like 1. One arm flicks out wider now and then. |
+| 3 | `bandai-2-walk-feminine-019` | 1.0 | 1.36 m/s | Faster, with a longer stride. The feet are a little wider and the arms a little away from the body. |
+| 4 | `bandai-1-walk-feminine-002` | 1.05 | 1.23 m/s | Theatrical: big arm swings with wrist flicks. Not runway. |
+| 5 | `100style-proud` | 1.15 | 0.74 m/s | Its stretch starts in a turn, the performer's build is male, and the arms march. No. |
+| 6 | `100style-strutting` | 1.3 | 0.79 m/s | A swagger with a wide stance, and it starts in a turn. No. |
+| 7 | `100style-crossover` | 1.5 | 0.66 m/s | Head down, an exaggerated scissor step. No. |
+| – | `cmu-142_18` (baseline) | 1.25 | 0.77 m/s | The rejected one. |
+
+None of these is a true runway walk. A runway walk has a longer, more deliberate stride, a hip swing that comes from
+the step, and arms hanging straighter. The Bandai feminine walks are the nearest: natural, and done by professionals.
+Search for "catwalk", "runway" or "model walk" now lists the top four first, then CMU's.
 
 ## Video → motion: what was weighed
 

@@ -25,6 +25,7 @@ MOTION_HOME = home(os.environ.get("MUX_MOTION_HOME", "~/.mux/motion"))
 # prompt. deploy/motion.sh downloads to the drive and copies what the library serves in (CMU's tagged clips, 17 MB; the
 # pose model, 30 MB), the way h3_in brings a model in for use.
 CMU_DIR = os.environ.get("MUX_MOTION_CMU", os.path.join(MOTION_HOME, "cmu"))
+STYLE_DIR = os.environ.get("MUX_MOTION_LIBRARY", os.path.join(MOTION_HOME, "library"))  # deploy/motion.sh --fetch-styles
 INDEX = os.environ.get("MUX_MOTION_INDEX", os.path.join(MOTION_HOME, "cmu-index.json"))
 LEARNED = os.environ.get("MUX_MOTION_LEARNED", os.path.join(MOTION_HOME, "learned"))
 PYTHON = os.environ.get("MUX_MOTION_PYTHON", os.path.join(MOTION_HOME, "venv", "bin", "python"))
@@ -80,11 +81,15 @@ def search(q, limit=20):
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
         raise BadInput("limit must be a whole number from 1 to 100")
     learned = learned_entries()
-    hits = ML.search(learned + cmu_entries(), q, limit) if q.strip() else (learned + cmu_entries())[:limit]
+    every = learned + ML.STYLED + cmu_entries()
+    hits = ML.search(every, q, limit) if q.strip() else every[:limit]
     return [view(e) for e in hits]
 
 
 def view(e):
+    if e["id"] in ML.STYLED_BY_ID:
+        src = ML.SOURCES[e["source"]]
+        return {"id": e["id"], "title": e["title"], "source": {"kind": e["source"], "licence": src["licence"], "credit": src["credit"]}}
     if e["id"].startswith("cmu-"):
         return {"id": e["id"], "title": e["description"], "source": {"kind": "cmu", "subject": e.get("subject"), "about": e.get("about")}}
     return {"id": e["id"], "title": e.get("title") or e["description"], "source": e.get("source", {}), "created_at": e.get("created_at")}
@@ -121,6 +126,8 @@ def clip(mid, qs=None):
             return json.load(open(os.path.join(LEARNED, mid + ".json")))
         except OSError:
             raise KeyError(mid) from None
+    if mid in ML.STYLED_BY_ID:
+        return styled(mid, qs)
     if not (mid or "").startswith("cmu-"):
         raise KeyError(mid)
     try:
@@ -141,6 +148,29 @@ def clip(mid, qs=None):
     if walk:
         c, (a, e) = ML.facing_walk(c, seconds or 5)
         c["source"]["window_s"] = [round((start or 0) + a * rate / fps, 2), round((start or 0) + e * rate / fps, 2)]
+    elif seconds and c["frames"] > seconds * fps:
+        c = ML.cut(c, 0, int(round(seconds * fps)))
+    if c["frames"] > 60 * fps:
+        c = ML.cut(c, 0, 60 * fps)
+    return ML.pack(c)
+
+
+def styled(mid, qs):
+    """A professional walk (motion_lib.STYLED) from the library's copy; cut like a CMU clip (walk, start/end, rate)."""
+    e = ML.STYLED_BY_ID[mid]
+    path = os.path.join(STYLE_DIR, ML.SOURCES[e["source"]]["root"], e["file"])
+    if not os.path.isfile(path):
+        raise LookupError(f"{mid} is not in this Mac's library yet: run deploy/motion.sh --fetch-styles")
+    fps = int(_opt_num(qs, "fps", 12, 60, int) or 24)
+    seconds = _opt_num(qs, "seconds", 1, 60)
+    rate = _opt_num(qs, "rate", 0.5, 2) or 1.0
+    start, end = _opt_num(qs, "start", 0, 3600), _opt_num(qs, "end", 0, 3600)
+    if start is not None and end is not None and end <= start:
+        raise BadInput("end must come after start")
+    c = ML.styled_clip(e, path, fps=fps, rate=rate, start_s=start, end_s=end)
+    if str(qs.get("walk", "")).lower() in ("1", "true", "yes"):
+        c, (a, z) = ML.facing_walk(c, seconds or 5)
+        c["source"]["window_s"] = [round((start or 0) + a * rate / fps, 2), round((start or 0) + z * rate / fps, 2)]
     elif seconds and c["frames"] > seconds * fps:
         c = ML.cut(c, 0, int(round(seconds * fps)))
     if c["frames"] > 60 * fps:
@@ -174,7 +204,7 @@ def body_clip(body, seconds, fps):
         return c if c["fps"] == fps else retime(c, 0.0, 1.0, fps)
     mid, rate, start = body["motion"], body.get("rate", 1.0), body.get("start")
     qs = {"rate": rate, "fps": fps}
-    if mid.startswith("cmu-") and start is None:
+    if (mid.startswith("cmu-") or mid in ML.STYLED_BY_ID) and start is None:
         qs.update(walk="1", seconds=seconds * rate + 0.5)
     elif start is not None:
         qs["start"] = start

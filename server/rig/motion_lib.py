@@ -1248,11 +1248,13 @@ CMU_CREDIT = ("The data used in this project was obtained from mocap.cs.cmu.edu.
               "from NSF EIA-0196217. BVH conversion by B. Hahne (cgspeed.com).")
 # Words a search should also match: the library says "Sexy Lady Walk", the owner says "catwalk". Curated by looking at
 # the clips (docs/motion.md); 137_04 "Cat Walk" is someone walking like a cat, so it is not a catwalk.
+# The professional walks lead (ranked by eye on Elin's body, 2026-12-27: docs/motion.md "Runway walks"); CMU's after
+_RUNWAY = ["bandai-2-walk-feminine-003", "bandai-2-walk-feminine-010", "bandai-2-walk-feminine-019", "bandai-1-walk-feminine-002"]
 TAGS = {
-    "catwalk": ["137_38", "91_30", "142_18", "137_24", "142_10"],
-    "runway": ["137_38", "91_30", "142_18", "137_24", "142_10"],
-    "model": ["137_38", "91_30", "142_18", "137_24"],
-    "strut": ["137_38", "91_30", "142_18", "142_04", "08_07"],
+    "catwalk": _RUNWAY + ["137_38", "91_30", "142_18", "137_24", "142_10"],
+    "runway": _RUNWAY + ["137_38", "91_30", "142_18", "137_24", "142_10"],
+    "model": _RUNWAY + ["137_38", "91_30", "142_18", "137_24"],
+    "strut": ["100style-strutting", "137_38", "91_30", "142_18", "142_04", "08_07"],
     "female": ["137_24", "137_38", "106_01", "111_01"],
     "graceful": ["137_24"],
     "confident": ["82_09", "142_04"],
