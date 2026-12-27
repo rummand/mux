@@ -29,6 +29,8 @@
 #                                        {macros, targets}; never printed) if set; k=v sets framing=, size=, quality=,
 #                                        seconds=, motion=, rate=; reloads the scene server first (when no job runs); the mp4 and a
 #                                        contact sheet come back base64 like --walk
+#   ./deploy/motion.sh --film [seed=N]   the try-on haul in clay: three hand-keyed shots (film_lib) and the catwalk in the
+#                                        dress, shaped by ACT_BODY_SHAPE, joined; the film as B64, each shot's sheet as W<n>
 #   ./deploy/motion.sh --youtube WORDS   YouTube's search for a few words through the venv's yt-dlp (no download)
 # Downloads go to the external drive (owner's rule); converted clips and renders under ~/.mux/motion. Nothing about a
 # clip or a video is logged beyond counts. --walk, --fetch and --search never unload or restart anything.
@@ -154,6 +156,50 @@ EOF
   j=0; for arg in "$@"; do j=$((j + 1)); [ -s "$ALL/$j/walk.mp4" ] || continue
     echo "W$j-BEGIN"; base64 < "$ALL/$j/walk.mp4" | fold -w 160; echo "W$j-END"; done
   echo "SHEET-BEGIN"; base64 < "$ALL/sheet.jpg" | fold -w 160; echo "SHEET-END"
+  exit 0 ;;
+--film)
+  # ./deploy/motion.sh --film [seed=N]: the try-on haul (owner, 2026-12-27), clay only: three hand-keyed shots
+  # (server/rig/film_lib.py: on the sofa talking about the dress, standing with it held against her, wearing it) and the
+  # catwalk in it (bandai-2-walk-feminine-003), each rendered by render_walk.py on the Performer shaped by
+  # ACT_BODY_SHAPE (never printed), joined with plain cuts; the film back as B64, each shot's sheet as W<n>
+  shift
+  [ -x "$BLENDER" ] || { echo "✗ no Blender at $BLENDER"; exit 1; }
+  SEED=0; for kv in "$@"; do case "$kv" in seed=*) SEED=${kv#seed=} ;; esac; done
+  ALL="$WORKS/film-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$ALL"; LIST="$ALL/list.txt"; : > "$LIST"
+  "$PY" -I "$TOOL" styled "$WORKS/library" bandai-2-walk-feminine-003 "$ALL/walk.json" --walk --seconds 5 --rate 1.0 | sed 's/^/  /'
+  i=0
+  for SHOT in haul-sit-talk haul-stand-hold haul-wear-turn haul-catwalk; do
+    i=$((i + 1)); WORK="$ALL/$i"; mkdir -p "$WORK/frames"
+    "$PY" -I - "$ROOT/server/rig/walk_elin.json" "$WORK" "$SHOT" "$SEED" "$ALL/walk.json" "$ROOT/server/rig" <<'PYEOF'
+import json, os, sys
+j = json.load(open(sys.argv[1])); w, shot, seed = sys.argv[2], sys.argv[3], int(sys.argv[4])
+sys.path.insert(0, sys.argv[6]); import film_lib as FL
+j.update(out=w + "/frames/", seed=seed, size="1344x768", fps=24, hair=["bun", "ponytail"])
+if shot == "haul-catwalk":      # the catwalk in the dress, from in front of the sofa toward the camera
+    keys, head, _ = FL.talk_face(5.0, 24, seed + 3, speech=[], smile=0.4)
+    j.update(clip=sys.argv[5], room="haul", dress="worn", seconds=5, keys={str(k): v for k, v in keys.items()},
+             head={str(k): v for k, v in head.items()})
+else:
+    j.update(shot=shot)
+shape = os.environ.get("ACT_BODY_SHAPE")
+if shape:
+    sh = json.loads(shape); j["macros"] = sh.get("macros", j["macros"]); j["targets"] = sh.get("targets", {})
+json.dump(j, open(w + "/job.json", "w"))
+PYEOF
+    echo "→ $i: $SHOT"; t0=$(date +%s)
+    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 \
+      | grep -E '^MUX (shot|clip|arms|human|outfit|dress|cloth|face)|Error|Traceback|line [0-9]' | sed 's/^MUX /  /' | head -14
+    n=$(ls "$WORK/frames" | wc -l | tr -d ' '); echo "  $n frames in $(( $(date +%s) - t0 )) s"
+    [ "$n" -gt 0 ] || { echo "✗ no frames for $SHOT"; exit 1; }
+    ffmpeg -v error -y -framerate 24 -i "$WORK/frames/f_%04d.png" -c:v libx264 -crf 19 -pix_fmt yuv420p -movflags +faststart "$WORK/shot.mp4"
+    ffmpeg -v error -y -i "$WORK/shot.mp4" -vf "select='not(mod(n\,12))',scale=448:-2,tile=4x4" -frames:v 1 "$WORK/sheet.jpg"
+    rm -rf "$WORK/frames"; echo "file '$WORK/shot.mp4'" >> "$LIST"
+  done
+  ffmpeg -v error -y -f concat -safe 0 -i "$LIST" -c copy -movflags +faststart "$ALL/haul-clay.mp4"
+  echo "  film: $(du -k "$ALL/haul-clay.mp4" | cut -f1) kB, $(ffprobe -v error -show_entries format=duration -of csv=p=0 "$ALL/haul-clay.mp4") s"
+  for j in 1 2 3 4; do echo "  shot $j: $(ffprobe -v error -count_frames -select_streams v -show_entries stream=nb_read_frames -of csv=p=0 "$ALL/$j/shot.mp4") frames"; done
+  echo "B64-BEGIN"; base64 < "$ALL/haul-clay.mp4" | fold -w 160; echo "B64-END"
+  for j in 1 2 3 4; do echo "W$j-BEGIN"; base64 < "$ALL/$j/sheet.jpg" | fold -w 160; echo "W$j-END"; done
   exit 0 ;;
 --search)
   shift
@@ -304,5 +350,5 @@ EOF
   "$WORKS/venv/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch8:$*" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('entries') or [])) + ' results')"
   exit 0 ;;
 *)
-  sed -n '2,34p' "$0"; exit 2 ;;
+  sed -n '2,36p' "$0"; exit 2 ;;
 esac

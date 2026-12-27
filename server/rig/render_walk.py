@@ -45,6 +45,24 @@ if TARGETS:
     say("targets", json.dumps(TARGETS))
 rig = HS.add_builtin_rig(h, "game_engine")
 ud = LS.get_user_data()
+# the try-on haul (film_lib): a hand-keyed shot, or any clip in the haul's room; the shot decides outfit, dress and face
+SHOT, HAUL, ROOM_OFF = None, bool(job.get("shot") or job.get("room") == "haul"), (0.0, 0.0)
+if HAUL:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import film_lib as FL, haul_scene as HC
+    _AW = rig.matrix_world
+    REST = {b.name: {"parent": b.parent.name if b.parent else None, "head": list(_AW @ b.head_local), "tail": list(_AW @ b.tail_local),
+                     "matrix": [list(r) for r in (_AW.to_3x3() @ b.matrix_local.to_3x3())]} for b in rig.data.bones}
+    ROOM = FL.haul_room(FL.Target(REST))
+    if job.get("shot"):
+        SHOT = FL.shot(job["shot"], REST, fps=FPS, seed=int(job.get("seed", 0)))
+        job.setdefault("outfit", SHOT["outfit"]); job.setdefault("dress", SHOT["dress"])
+        if not job.get("keys"): job["keys"] = {str(k): v for k, v in SHOT["keys"].items()}
+        N = len(SHOT["frames"])
+        say("shot", job["shot"], N, "frames;", json.dumps(SHOT["notes"].get("talk")), "human", json.dumps(SHOT["notes"].get("human")))
+    o = ROOM["sit"] if SHOT else ROOM["walk_start"]
+    ROOM_OFF = (-o[0], -o[1])
+PRE = int(job.get("preroll", 36 if job.get("dress") else 0))   # frames held at the start so a cloth settles, not rendered
 def proxy(sub, kind, want):
     hits = sorted(glob.glob(os.path.join(ud, sub, "**", "*.mhclo"), recursive=True))
     pick = next((x for x in hits if want in os.path.basename(x)), None)
@@ -58,6 +76,8 @@ for want in job.get("hair", ["bun", "ponytail"]):
     hair = proxy("hair", "Hair", want)
     if hair: break
 say("hair", hair or "none")
+OUTFITS = {"casual": "female_casualsuit01"}
+if job.get("outfit"): say("outfit", proxy("clothes", "Clothes", OUTFITS.get(job["outfit"], job["outfit"])))
 if FACE_KEYS:                                              # the 52 ARKit face shapes, on the body and moved to its proxies
     FS = import_module(M + ".services.faceservice").FaceService
     FS.load_targets(h, load_microsoft_visemes=False, load_meta_visemes=False, load_arkit_faceunits=True)
@@ -70,12 +90,13 @@ def mat(name, rgb, rough=0.6):
     return m
 clay, dark, room = mat("clay", (0.42, 0.42, 0.42)), mat("dark", (0.06, 0.06, 0.06), 0.4), mat("room", (0.30, 0.30, 0.31), 0.8)
 teeth_m, tongue_m = mat("teeth", (0.7, 0.7, 0.68), 0.35), mat("tongue", (0.36, 0.3, 0.3), 0.5)
+cloth_m, dress_m, belt_m = mat("outfit", (0.55, 0.55, 0.54), 0.75), mat("dress", (0.66, 0.65, 0.63), 0.7), mat("belt", (0.2, 0.2, 0.2), 0.5)
 for o in [o for o in bpy.data.objects if o.type == "MESH"]:
     n = o.name.lower()
     o.data.materials.clear()
-    o.data.materials.append(teeth_m if "teeth" in n else tongue_m if "tongue" in n else dark if any(k in n for k in ("eye", "high-poly", "brow", "lash")) else clay)
+    o.data.materials.append(cloth_m if "suit" in n else teeth_m if "teeth" in n else tongue_m if "tongue" in n else dark if any(k in n for k in ("eye", "high-poly", "brow", "lash")) else clay)
 def box(name, x, y, z, sx, sy, sz, m=room):
-    bpy.ops.mesh.primitive_cube_add(size=1, location=(x, y, z)); o = bpy.context.object; o.name = name
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(x + ROOM_OFF[0], y + ROOM_OFF[1], z)); o = bpy.context.object; o.name = name
     o.scale = (sx, sy, sz); o.data.materials.append(m); return o
 Y0, Y1 = -10.0, 7.0                                          # the room's length along the walk (she walks toward -Y)
 box("floor", 0, (Y0 + Y1) / 2, -0.01, 3.6, Y1 - Y0, 0.02)
@@ -89,7 +110,11 @@ box("sill", 1.8, (Y0 + Y1) / 2, 0.02, 0.08, Y1 - Y0, 0.04, dark)
 for y in (4.5, 3.6, -3.0, -6.5): box("curtain", 1.45, y, 1.33, 0.12, 0.7, 2.62)
 # only a sofa and a low table, far behind her start (the owner, 2026-12-27: grey boxes near the camera become stone
 # blocks once LTX paints the room)
-box("sofa", -1.15, 5.6, 0.36, 0.9, 2.3, 0.72); box("table", -0.55, 5.0, 0.2, 0.8, 0.8, 0.4)
+if HAUL:                                                     # the haul: a real sofa she sits on, a low table by the glass
+    SOFA = HC.build_sofa(ROOM, ROOM_OFF, room, mat("cushion", (0.36, 0.36, 0.36), 0.85))
+    HC.collide([bpy.data.objects["floor"]], friction=0.5, thickness=0.012)
+else:
+    box("sofa", -1.15, 5.6, 0.36, 0.9, 2.3, 0.72); box("table", -0.55, 5.0, 0.2, 0.8, 0.8, 0.4)
 
 cam_d, cam_z = float(job.get("camera_distance", 3.1)), float(job.get("camera_height", 0.95))
 cd = bpy.data.cameras.new("cam"); cd.lens = float(job.get("lens", 35)); cam = bpy.data.objects.new("cam", cd)
@@ -203,7 +228,8 @@ if CLIP:
         lp = ML.local_pose(T, fr["rot"], fr["pelvis"])
         for name, (q, loc) in lp.items():
             pb = pbs[name]; pb.rotation_quaternion = q; pb.location = loc
-            pb.keyframe_insert("rotation_quaternion", frame=f); pb.keyframe_insert("location", frame=f)
+            for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
+                pb.keyframe_insert("rotation_quaternion", frame=kf); pb.keyframe_insert("location", frame=kf)
         if FIXED:
             cam.location, cam.rotation_euler = FIXED
             if job.get("view") == "side":
@@ -218,8 +244,29 @@ if CLIP:
             cam.location = (ax[f - 1], ay[f - 1] - dist, az[f - 1])
         else:
             cam.location = (xs[f - 1], ys[f - 1] - cam_d, cam_z)
-        cam.keyframe_insert("location", frame=f)
-        key.location = (0.4, ys[f - 1] - 1.2, 2.6); key.keyframe_insert("location", frame=f)
+        cam.keyframe_insert("location", frame=f + PRE)
+        key.location = (0.4, ys[f - 1] - 1.2, 2.6); key.keyframe_insert("location", frame=f + PRE)
+        if f % 24 == 1: say("posed", f, "of", N)
+elif SHOT:
+    # a hand-keyed shot (film_lib): solved and humanized already; the talk's head motion goes on top, the camera as keyed
+    import motion_lib as ML
+    T, frames = SHOT["target"], SHOT["frames"]
+    for f, fr in enumerate(frames, 1):
+        ML.add_head(T, fr, *SHOT["head"].get(f, (0, 0, 0)))
+    scn.frame_end = N
+    cd.sensor_fit = "HORIZONTAL"
+    for f in range(1, N + 1):
+        fr = frames[f - 1]
+        lp = ML.local_pose(T, fr["rot"], fr["pelvis"])
+        for name, (q, loc) in lp.items():
+            pb = pbs[name]; pb.rotation_quaternion = q; pb.location = loc
+            for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
+                pb.keyframe_insert("rotation_quaternion", frame=kf); pb.keyframe_insert("location", frame=kf)
+        loc, look, lens = SHOT["camera"][f - 1]
+        HC.look_at(cam, loc, look); cd.lens = lens
+        for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
+            cam.keyframe_insert("location", frame=kf); cam.keyframe_insert("rotation_euler", frame=kf); cd.keyframe_insert("lens", frame=kf)
+        key.location = (loc[0] + 0.9, loc[1] + 0.8, 2.5); key.keyframe_insert("location", frame=f + PRE)
         if f % 24 == 1: say("posed", f, "of", N)
 else:
     for f in range(1, N + 1):
@@ -271,12 +318,30 @@ if FACE_KEYS:                                              # the face, keyed eve
             if kb is None: continue
             kb.slider_max = PL.slider_top(u); hit += 1
             for f in sorted(FACE_KEYS):
-                if f > scn.frame_end: break
-                kb.value = PL.shape_value(u, FACE_KEYS[f].get(u, 0.0), gain); kb.keyframe_insert("value", frame=f)
+                if f > N: break
+                kb.value = PL.shape_value(u, FACE_KEYS[f].get(u, 0.0), gain)
+                for kf in ((1, f + PRE) if f == 1 and PRE else (f + PRE,)):
+                    kb.keyframe_insert("value", frame=kf)
     say("face", len(used), "units keyed on", hit, "shape keys")
     if used and not hit:
         raise RuntimeError("the face has no ARKit shapes: install MakeHuman's faceunits01 pack (deploy/face-rig.sh --render once)")
 
+if job.get("dress"):                                       # the dress (haul_scene): worn and skinned, or held on its hanger
+    if job["dress"] == "worn":
+        dress, belt, dinfo = HC.make_worn(h, rig, dress_m, belt_m, PRE + N)
+    else:
+        dress, dinfo = HC.make_held(h, rig, dress_m, dark, "hand_l", 1, PRE + N, lie=job.get("dress_lie", True))
+    say("dress", job["dress"], json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in dinfo.items()}))
+    HC.collide([h] + [o for o in bpy.data.objects if o.type == "MESH" and "suit" in o.name.lower()])
+    say("cloth", "simulating", PRE + N, "frames")
+    HC.simulate(1, PRE + N)
+    for f in (1, PRE + 1, PRE + N):
+        scn.frame_set(f); dg = bpy.context.evaluated_depsgraph_get(); me = dress.evaluated_get(dg).to_mesh()
+        vs = [dress.matrix_world @ v.co for v in me.vertices]
+        say("dress at", f, "x %.2f..%.2f y %.2f..%.2f z %.2f..%.2f" % (min(v.x for v in vs), max(v.x for v in vs), min(v.y for v in vs),
+            max(v.y for v in vs), min(v.z for v in vs), max(v.z for v in vs)))
+        dress.evaluated_get(dg).to_mesh_clear()
+scn.frame_start, scn.frame_end = PRE + 1, PRE + N
 r = scn.render
 if job.get("engine") == "workbench":                      # a quick look (no materials), for checking a retarget
     r.engine = "BLENDER_WORKBENCH"; scn.display.shading.light = "STUDIO"; scn.display.shading.color_type = "SINGLE"
@@ -292,6 +357,13 @@ except TypeError: pass
 try: scn.eevee.taa_render_samples = int(job.get("samples", 32))
 except AttributeError: pass
 say("render", N, "frames", f"{W}x{H}")
-bpy.app.handlers.render_write.append(lambda sc, *_: say("frame", sc.frame_current, sc.frame_end))  # the scene server's progress
-bpy.ops.render.render(animation=True)
+bpy.app.handlers.render_write.append(lambda sc, *_: say("frame", sc.frame_current - PRE, N))  # the scene server's progress
+if job.get("only"):                                       # a few stills (a check): their numbers as in the take
+    for f in job["only"]:
+        scn.frame_set(PRE + int(f)); r.filepath = os.path.join(OUT, "f_%04d.png" % int(f)); bpy.ops.render.render(write_still=True)
+else:
+    bpy.ops.render.render(animation=True)
+    if PRE:                                               # numbered from 1 again, as the encoders expect
+        for f in range(1, N + 1):
+            os.replace(os.path.join(OUT, "f_%04d.png" % (f + PRE)), os.path.join(OUT, "f_%04d.png" % f))
 say("done")

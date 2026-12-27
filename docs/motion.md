@@ -206,6 +206,54 @@ None of these is a true runway walk. A runway walk has a longer, more deliberate
 the step, and arms hanging straighter. The Bandai feminine walks are the nearest: natural, and done by professionals.
 Search for "catwalk", "runway" or "model walk" now lists the top four first, then CMU's.
 
+## The try-on haul (2026-12-27)
+
+The owner: *"Make a try-on haul with Elin in the house, sitting on the sofa... talking about a dress... putting the
+dress on... catwalk... only render the paper model."* `./deploy/motion.sh --film` renders it in clay (no LTX), on Elin's
+fitted body (`ACT_BODY_SHAPE`), four shots joined with plain cuts. She is clothed throughout: a T-shirt and jeans
+until the cut, then the dress; the change is the cut.
+
+| Shot | What | How |
+|-|-|-|
+| 1, 7 s | On the sofa, the dress on its hanger draped over her lap, talking to the camera: an open palm, pointing at it, feeling the fabric, a hand to her chest; looks down at it and back | `film_lib.shot_sit_talk`, medium, 50 mm |
+| 2, 4.6 s | Stands up, holds the dress against herself, looks down, smooths it, turns side to side | `shot_stand_hold`, the camera tilts up with her |
+| 3, 4 s | Wearing it: sets the belt, a turn of the hips each way so the skirt swings, a hand on her hip and a smile | `shot_wear_turn`, the camera eases back from medium to full |
+| 4, 5 s | The catwalk in the dress toward the camera | bandai-2-walk-feminine-003 with humanize, the dolly |
+
+- **No capture for sitting and talking.** The capture libraries here hold walks and a few gestures, nobody seated with
+  a dress. So shots 1–3 are hand-keyed in `server/rig/film_lib.py`. Each shot is a set of key poses in the body's own
+  space:
+  - where the hips are, how the pelvis and spine turn;
+  - where each palm is, which way the hand points and the palm faces, the elbow's side;
+  - where the head looks.
+- **From keys to frames.** The keys are splined (Catmull-Rom; a contact key holds) and solved per frame with two-bone
+  IK on her skeleton. Half the hand's twist goes into the forearm. The hand turns 0.07 s after the arm. Seeded drift
+  keeps nothing quite still. Then the same `humanize` every capture gets runs (breathing, shoulders, uneven sides,
+  relaxed fingers), with the head left as keyed.
+- **Hands.** The hand shapes are open, touch, point, grip and pinch, blended over the relaxed curl.
+- **Sitting.** `sit_pose` puts the hip joints 0.1 of the leg above a 45 cm seat as its cushion gives 2.5 cm, the
+  pelvis rolled back 14°, the feet flat on the floor ahead of the knees. The sofa is built from the pose, so her back
+  meets the back cushion. Tested: the thighs rest on the seat and not in it, the knees are past its edge, and the knees
+  bend 60–110°.
+- **Talking.** `talk_face(seconds, fps, seed, speech, looks)` is a seeded speech rhythm, built from ARKit shapes:
+  - syllables about 4.5 a second, each a viseme (open, e, o, u, m/b/p, f/v, s/t), rising and falling;
+  - a stress or two a phrase, each with a brow lift and a small nod;
+  - between phrases the mouth rests in a smile;
+  - blinks every 2.6–4.2 s, often at a phrase's end;
+  - the eyes and lids go down when she looks at the dress.
+  Tested: deterministic for a seed, the mouth opens in syllables while she talks and rests in the pauses. There is no
+  sound: the words are rhythm, not lip-sync to a voice.
+- **The dress.** MakeHuman's CC0 system assets have no dress (casual suits, an elegant suit with a skirt, a sports
+  suit), so `server/rig/haul_scene.py` builds one on her body:
+  - the bodice is the base mesh's own tights helper over the torso (sleeveless, fitting any shape);
+  - the skirt is an A-line, ring by ring, from the waist to 8 cm under the knee;
+  - a dark belt band sits at the waist.
+  Worn, the bodice is skinned like the body and the skirt to the pelvis, and a cloth simulation pinned at the waist
+  swings it against her legs. Held, the same dress is flattened and hangs from a hanger in her left hand. Its skirt is
+  sewn to the bodice by cloth sewing springs, and it drapes during a 36-frame pre-roll that is never shown.
+- **Outfit.** For shots 1–2 she wears MakeHuman's `female_casualsuit01` (a T-shirt and jeans) from the system assets
+  pack (CC0, makehumancommunity.org; credit kept here). Everything renders as clay.
+
 ## Video → motion: what was weighed
 
 | Model | Code / weights | Body model | Notes |
