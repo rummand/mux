@@ -23,7 +23,7 @@ run() { # NAME CALL
       const L=(x,k)=>Array.isArray(x)?x:(x[k]||x.items||[]);
       const prov=Object.fromEntries(L(p,'providers').map(x=>[x.id,x.kind]));
       const models=Object.fromEntries(L(m,'models').map(x=>[x.id,x]));
-      const cloud=id=>{const x=models[id];if(!x)return false;if(x.backend==='external')return true;return !!x.provider_id&&prov[x.provider_id]!=='mux';};
+      const cloud=id=>{const x=models[id];if(!x)return false;return !!x.provider_id&&prov[x.provider_id]!=='mux';};
       for(const rt of L(r,'routes')){const c=rt.candidates||[];const bad=c.filter(cloud);if(bad.length)console.log(rt.name+'\t'+JSON.stringify(c.filter(x=>!cloud(x)))+'\t'+bad.length);}
     })")
   if [ -z "$PLAN" ]; then echo "  no route lists a cloud model"; else
