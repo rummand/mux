@@ -119,7 +119,8 @@ def train():
     epochs = max(1, math.ceil(want / n))
     total = epochs * n
     every = int(CFG["sample_every"])
-    prompts = list(CFG.get("sample_prompts") or [])
+    # mflux's monitoring needs at least one data/preview*.txt: without prompts of the caller's, the trigger alone
+    prompts = list(CFG.get("sample_prompts") or []) or [f"{CFG['trigger']}, a photograph"]
     for i, p in enumerate(prompts):
         (DATA / f"preview_{i}.txt").write_text(p)
     OUT.mkdir(exist_ok=True)
