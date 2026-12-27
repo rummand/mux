@@ -345,4 +345,4 @@ def keep_inside(loc, look, lens, root, box=INSIDE):
     if k <= 0: return tuple(loc), lens, False
     k = min(k, 0.85)
     q = p + d * k
-    return tuple(root @ q), lens * (1 - k), True
+    return tuple(root @ q), lens * (1 - k) * 0.88, True   # and a little wider: headroom a deeper room gave
