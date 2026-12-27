@@ -203,6 +203,16 @@ async function roomForService(m: Model): Promise<void> {
   }
 }
 const VIDEO_KINDS = new Set(["video", "video-camera", "video-subject"]);
+/**
+ * Room for a LoRA training (lora-training.ts): the trainer is a process of its own outside mux's budget, so only the
+ * Mac's free memory counts. The governor lets idle models go as for a service (the model servers only in mode "swap").
+ */
+export async function roomForTraining(needGb: number): Promise<{ ok: boolean; why: string }> {
+  const except = new Set<string>();
+  if (settings().governorMode !== "swap") for (const b of currentBackends()) if (b.kind === "service") except.add(b.id);
+  const r = await gov.makeRoom({ id: "lora-training", name: "lora-training", needGb }, except);
+  return r.ok ? { ok: true, why: "" } : { ok: false, why: r.why };
+}
 
 /** Make room for `needGb`: unload idle models, least recently used first. Returns whether it fits. */
 async function makeRoom(needGb: number, except: string): Promise<{ ok: boolean; why: string }> {

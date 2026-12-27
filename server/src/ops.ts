@@ -9,6 +9,7 @@ import type { FastifyInstance } from "fastify";
 import { config } from "./config.js";
 import { db, event, settings } from "./db.js";
 import { listProviders } from "./providers.js";
+import { trainingHold } from "./gpu-hold.js";
 import { coldRoot, driveOnline, folders, freeGb, makeRoomFor, moveModel, moving, plan } from "./storage.js";
 
 /**
@@ -241,7 +242,7 @@ async function declOnMain(script: string): Promise<LaneDecl> {
   return laneDecl((await run("git", ["-C", ROOT, "show", `origin/main:deploy/${script}`], { timeout: 20_000, maxBuffer: 4 << 20 })).stdout);
 }
 
-async function freeMemoryGb(): Promise<number> {
+export async function freeMemoryGb(): Promise<number> {
   const { systemStats } = await import("./runtime/system.js");
   return (await systemStats()).memFreeGb;
 }
@@ -277,6 +278,10 @@ async function start(input: { script?: unknown; args?: unknown; env?: unknown; m
   if (lane === "exclusive" && running.length) throw busy(running[0], `deploy/${script} is exclusive and starts only with no job running`);
   const inLane = running.find((j) => j.lane === lane);
   if (inLane) throw busy(inLane, `the ${lane} lane is busy (one job at a time in a lane)`);
+  if (lane === "gpu" || lane === "exclusive") {
+    const t = trainingHold();
+    if (t) throw new OpsError(`the gpu lane is held by LoRA training ${t.id} (${t.status}): one training at a time holds it (docs/lora-training.md); wait for it, or cancel it with POST /v1/loras/trainings/${t.id}/cancel`, 409);
+  }
   const same = running.find((j) => j.script === script);
   if (same) throw busy(same, `deploy/${script} is already running in another lane`);
 

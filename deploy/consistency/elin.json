@@ -1,0 +1,333 @@
+{
+ "name": "Elin",
+ "trigger": "elinthread woman",
+ "about": "Thread's invented adult model (FLUX.2 klein text to image, seed 614, 2026-12-17; no real person's photos). Canon: the homepage stills elin-window and elin-pavilion-walk.",
+ "refs": [
+  {
+   "src": "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp",
+   "crop": [
+    460,
+    0,
+    900,
+    460
+   ],
+   "scale": 1.6
+  }
+ ],
+ "score_refs": [
+  "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp"
+ ],
+ "identity": "A real photograph of the same young woman as in the picture, keep her identity exactly: her face shape, ice-blue eyes, straight light brows, nose, full lips, defined jaw, clear fair skin and ash-blonde hair; she is 24. New photograph:",
+ "edit_model": "image-edit",
+ "edit_steps": 8,
+ "shots": [
+  {
+   "id": "front-closeup-neutral",
+   "size": "832x1216",
+   "prompt": "a straight-on close-up portrait, neutral expression, looking into the lens, soft overcast daylight, plain warm grey studio backdrop, a simple white t-shirt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "close-up portrait, front view, neutral expression, white t-shirt, plain grey backdrop, soft daylight",
+   "seed": 100
+  },
+  {
+   "id": "front-closeup-smile",
+   "size": "832x1216",
+   "prompt": "a straight-on close-up portrait, a warm open smile, soft window light from the left, plain off-white wall, a black crew-neck sweater. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "close-up portrait, front view, smiling, black sweater, off-white wall, window light",
+   "seed": 107
+  },
+  {
+   "id": "tq-left-neutral",
+   "size": "832x1216",
+   "prompt": "a three-quarter view portrait turned to her left, calm expression, head and shoulders, soft studio light, plain beige backdrop, a cream cable knit sweater. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter view to the left, head and shoulders, calm, cream knit, beige backdrop",
+   "seed": 114
+  },
+  {
+   "id": "tq-right-smile",
+   "size": "832x1216",
+   "prompt": "a three-quarter view portrait turned to her right, a small smile, head and shoulders, golden hour sun from behind, a blurred meadow, a navy linen shirt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter view to the right, slight smile, navy linen shirt, meadow at golden hour, backlight",
+   "seed": 121
+  },
+  {
+   "id": "profile-left",
+   "size": "832x1216",
+   "prompt": "a clean side profile facing left, hair in a low bun, neutral, plain light grey backdrop, even soft light, a white collared shirt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "side profile facing left, low bun, white collared shirt, grey backdrop",
+   "seed": 128
+  },
+  {
+   "id": "profile-right",
+   "size": "832x1216",
+   "prompt": "a clean side profile facing right, looking ahead, plain dark charcoal backdrop, a single soft key light, a black turtleneck. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "side profile facing right, black turtleneck, dark backdrop, single key light",
+   "seed": 135
+  },
+  {
+   "id": "closeup-hair-down",
+   "size": "832x1216",
+   "prompt": "a close-up portrait with her ash-blonde hair worn down and loose over her shoulders, gentle smile, overcast daylight outdoors, a soft green garden behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "close-up, hair down, gentle smile, outdoors, green garden, overcast",
+   "seed": 142
+  },
+  {
+   "id": "closeup-ponytail",
+   "size": "832x1216",
+   "prompt": "a close-up portrait with her hair in a sleek low ponytail, serious expression, hard midday sun, a white plaster wall. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "close-up, sleek ponytail, serious, hard sunlight, white plaster wall",
+   "seed": 149
+  },
+  {
+   "id": "half-length-blazer",
+   "size": "832x1216",
+   "prompt": "a half-length portrait, arms relaxed, a tailored camel blazer over a white top, standing in a bright minimal room with a light oak floor. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "half-length, camel blazer, white top, bright minimal room",
+   "seed": 156
+  },
+  {
+   "id": "half-length-denim",
+   "size": "832x1216",
+   "prompt": "a half-length portrait, hands in the pockets of a light blue denim jacket, laughing, a city street out of focus behind, afternoon light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "half-length, denim jacket, laughing, city street behind, afternoon",
+   "seed": 163
+  },
+  {
+   "id": "full-body-studio-dress",
+   "size": "832x1216",
+   "prompt": "a full-length photograph standing, a simple black slip dress and flat sandals, plain white seamless studio backdrop, soft even light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, standing, black slip dress, white studio backdrop",
+   "seed": 170
+  },
+  {
+   "id": "full-body-studio-jeans",
+   "size": "832x1216",
+   "prompt": "a full-length photograph, walking towards the camera, straight-leg jeans and a grey t-shirt, white sneakers, plain light grey studio backdrop. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, walking, jeans, grey t-shirt, sneakers, grey studio",
+   "seed": 177
+  },
+  {
+   "id": "full-body-meadow",
+   "size": "832x1216",
+   "prompt": "a full-length photograph walking through tall meadow grass at golden hour, a long olive linen dress, low warm sun from the side. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, walking in a meadow, olive linen dress, golden hour",
+   "seed": 184
+  },
+  {
+   "id": "full-body-beach",
+   "size": "1216x832",
+   "prompt": "a full-length photograph walking along a pale beach at dusk, a white linen shirt over a navy one-piece swimsuit, soft pink sky. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, beach at dusk, white linen shirt, navy swimsuit",
+   "seed": 191
+  },
+  {
+   "id": "seated-chair",
+   "size": "832x1216",
+   "prompt": "seated on a simple wooden chair, legs crossed, a soft grey knit dress, a plain warm white wall, window light from the right, looking at the camera. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "seated on a wooden chair, grey knit dress, white wall, window light",
+   "seed": 198
+  },
+  {
+   "id": "seated-floor",
+   "size": "1216x832",
+   "prompt": "sitting on a light oak floor leaning back on her hands, relaxed smile, a loose white shirt and black trousers, a sunlit empty room. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "sitting on the floor, white shirt, black trousers, sunlit room, relaxed smile",
+   "seed": 205
+  },
+  {
+   "id": "low-angle",
+   "size": "832x1216",
+   "prompt": "photographed from a low angle against a clear blue sky, chin slightly down, a black leather jacket, bright daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "low angle, blue sky, black leather jacket, daylight",
+   "seed": 212
+  },
+  {
+   "id": "high-angle",
+   "size": "832x1216",
+   "prompt": "photographed from above, looking up at the camera, lying on white bed linen, hair spread out, soft morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "high angle from above, looking up, lying on white linen, morning light",
+   "seed": 219
+  },
+  {
+   "id": "night-city",
+   "size": "832x1216",
+   "prompt": "a half-length portrait at night on a city street, neon and street lights, a dark wool coat, shallow depth of field. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "half-length, night, city lights, dark wool coat",
+   "seed": 226
+  },
+  {
+   "id": "rain",
+   "size": "832x1216",
+   "prompt": "a half-length portrait in light rain under a clear umbrella, a yellow raincoat, a grey city behind, wet hair strands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "half-length, rain, clear umbrella, yellow raincoat, grey city",
+   "seed": 233
+  },
+  {
+   "id": "winter",
+   "size": "832x1216",
+   "prompt": "a head-and-shoulders portrait outdoors in winter, a chunky oatmeal scarf and a camel coat, snow softly falling, overcast light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "head and shoulders, winter, oatmeal scarf, camel coat, snow",
+   "seed": 240
+  },
+  {
+   "id": "forest",
+   "size": "1216x832",
+   "prompt": "a half-length portrait in an autumn forest, warm leaves behind, a rust-coloured sweater, dappled light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "half-length, autumn forest, rust sweater, dappled light",
+   "seed": 247
+  },
+  {
+   "id": "cafe",
+   "size": "832x1216",
+   "prompt": "seated at a small café table by a window, holding a cup, a striped breton top, soft daylight, a blurred café interior. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "seated in a café, breton top, holding a cup, window daylight",
+   "seed": 254
+  },
+  {
+   "id": "kitchen",
+   "size": "832x1216",
+   "prompt": "standing in a bright kitchen, a cream apron over a white t-shirt, smiling down at a bowl, morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "in a kitchen, apron, white t-shirt, smiling, morning light",
+   "seed": 261
+  },
+  {
+   "id": "pavilion-glass",
+   "size": "832x1216",
+   "prompt": "standing inside a modern room with floor-to-ceiling glass and black steel frames, a meadow outside at golden hour, linen curtains, a black shirt dress with a cognac belt. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "inside a glass room, black shirt dress, cognac belt, meadow outside, golden hour",
+   "seed": 268
+  },
+  {
+   "id": "pavilion-corten",
+   "size": "832x1216",
+   "prompt": "standing outside against a weathered rust-brown corten steel wall, warm low sun, a long black trench coat. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "outside by a corten steel wall, black trench coat, low sun",
+   "seed": 275
+  },
+  {
+   "id": "sofa",
+   "size": "1216x832",
+   "prompt": "seated on a low rounded sand-coloured wool sofa, a round travertine table in front, an oak-panelled room, a cream knit cardigan, soft evening light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "seated on a sand wool sofa, travertine table, oak room, cream cardigan, evening light",
+   "seed": 282
+  },
+  {
+   "id": "laughing-closeup",
+   "size": "832x1216",
+   "prompt": "a close-up, laughing with her eyes half closed, a white linen shirt, bright outdoor daylight, a soft blurred sea behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "close-up, laughing, white linen shirt, sea behind, bright daylight",
+   "seed": 289
+  },
+  {
+   "id": "pensive-window",
+   "size": "832x1216",
+   "prompt": "a head-and-shoulders portrait looking out of a window, pensive, rim light on her face, a soft grey hoodie, a dim room. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "head and shoulders, looking out of a window, pensive, grey hoodie, rim light",
+   "seed": 296
+  },
+  {
+   "id": "evening-gown",
+   "size": "832x1216",
+   "prompt": "a three-quarter length portrait in a simple emerald silk evening dress, small gold earrings, a dark warm interior, candle light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, emerald silk dress, gold earrings, dark interior, candle light",
+   "seed": 303
+  },
+  {
+   "id": "sport",
+   "size": "832x1216",
+   "prompt": "a half-length portrait after a run, a black sports top and a light grey zip jacket, a park path in morning light, a few loose hair strands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "half-length, sportswear, park path, morning light",
+   "seed": 310
+  },
+  {
+   "id": "glasses",
+   "size": "832x1216",
+   "prompt": "a close-up portrait wearing thin round tortoiseshell glasses, reading, a soft knit, warm lamp light, a bookshelf blurred behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "close-up, round glasses, reading, warm lamp light, bookshelf",
+   "seed": 317
+  }
+ ],
+ "training": {
+  "base": "flux2-klein-4b",
+  "subject": "fictional",
+  "steps": 1200,
+  "rank": 16,
+  "learning_rate": 0.0001,
+  "resolution": 768,
+  "sample_every": 300,
+  "sample_prompts": [
+   "elinthread woman, three-quarter portrait, cream knit sweater, soft window light",
+   "elinthread woman, full-length, walking in a meadow at golden hour, long black shirt dress"
+  ]
+ },
+ "plates": {
+  "exterior": "https://thread-production-c43ca674.up.railway.app/showcase/img/pavilion-real-low-f35e78ee46-f.webp",
+  "interior": "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-pavilion-walk-1b2d4681e0-f.webp",
+  "window": "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp"
+ },
+ "proof": [
+  {
+   "id": "01-meadow-walk",
+   "old": "shot-01",
+   "plate": "exterior",
+   "size": "1344x672",
+   "seed": 501,
+   "prompt": "Add elinthread woman to this photograph, caught mid-step walking through the meadow grass in front of the pavilion, towards the camera, full length, the low sun raking from the side. She wears a floor-length black crepe shirt dress with small round gold buttons and rolled sleeves, a wide cognac leather belt with a brass buckle, thin gold bracelets and flat gold-tan sandals, a woven jute tote in her right hand. Keep the house, its corten steel and glass, the meadow, the light and the camera exactly as in the picture. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "02-sofa-suit",
+   "old": "shot-02",
+   "plate": "interior",
+   "size": "1344x672",
+   "seed": 521,
+   "prompt": "Replace the woman in this photograph with elinthread woman seated relaxed on the rounded sand wool sofa, one arm along the backrest, looking calmly into the lens. She wears a cream wool tailored trouser suit with a single-breasted blazer, a fine white silk camisole and pointed tan loafers. Keep the room exactly as in the picture: the light oak walls, floor and ceiling, the glass in black steel frames, the linen curtains, the rounded sand wool sofa, the round travertine table on the oatmeal rug, the oak sideboard with the vase of dry branches, the meadow outside, the light and the camera. A real photograph, natural colour, real skin texture, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "04-glass-knit",
+   "old": "shot-04",
+   "plate": "window",
+   "size": "1344x672",
+   "seed": 541,
+   "prompt": "Replace the woman in this photograph with elinthread woman standing by the floor-to-ceiling window, turned three-quarters, looking out past the camera with a relaxed half-smile. She wears an oversized chunky cream cable-knit wool sweater with a high collar. The low evening sun behind her rim-lights her hair. Keep the window, the oak jamb, the curtain, the meadow, the light and the camera exactly as in the picture. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "09-lounge-read",
+   "old": "shot-09",
+   "plate": "interior",
+   "size": "1344x672",
+   "seed": 561,
+   "prompt": "Replace the woman in this photograph with elinthread woman curled up on the rounded sand wool sofa reading a linen-bound book, feet tucked up. She wears a soft oatmeal knitted lounge set and thick wool socks. Keep the room exactly as in the picture: the light oak walls, floor and ceiling, the glass in black steel frames, the linen curtains, the rounded sand wool sofa, the round travertine table on the oatmeal rug, the oak sideboard with the vase of dry branches, the meadow outside, the light and the camera. A real photograph, natural colour, real skin texture, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "19-sideboard-silk",
+   "old": "shot-19",
+   "plate": "interior",
+   "size": "1344x672",
+   "seed": 581,
+   "prompt": "Replace the woman in this photograph with elinthread woman standing by the low light oak sideboard, arranging the dry branches in the vase. She wears an ivory silk blouse with a soft bow at the neck, sleeves pushed up, tucked into a chocolate-brown leather midi skirt. Keep the room exactly as in the picture: the light oak walls, floor and ceiling, the glass in black steel frames, the linen curtains, the rounded sand wool sofa, the round travertine table on the oatmeal rug, the oak sideboard with the vase of dry branches, the meadow outside, the light and the camera. A real photograph, natural colour, real skin texture, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "20-meadow-cardigan",
+   "old": "shot-20",
+   "plate": "exterior",
+   "size": "1344x672",
+   "seed": 601,
+   "prompt": "Add elinthread woman to this photograph, sitting in the tall golden meadow grass in the foreground, knees drawn up, smiling softly at the camera, the pavilion behind her. She wears a rust-orange chunky hand-knitted cardigan buttoned up, a cream satin midi slip skirt and tan suede ankle boots. Keep the house, its corten steel and glass, the meadow, the light and the camera exactly as in the picture. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "11-city-suit",
+   "old": "shot-11",
+   "size": "832x1216",
+   "seed": 621,
+   "prompt": "A full-length candid fashion photograph of elinthread woman walking across a cobblestone street in an old European city, pastel townhouses and bicycles behind. She wears a navy double-breasted pinstripe trouser suit, a crisp white shirt open at the collar, black leather loafers and a small black leather shoulder bag. Bright afternoon sun, sharp shadows. Shot on a 50 mm lens from street level. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "16-beauty-turtleneck",
+   "old": "shot-16",
+   "size": "832x1216",
+   "seed": 641,
+   "prompt": "A beauty portrait of elinthread woman, head and shoulders, facing the camera with a calm direct gaze, against a plain soft white studio backdrop. She wears a fitted black ribbed turtleneck. Hair pulled back cleanly with a few loose strands. Soft large butterfly light, natural skin with visible pores. Shot on a 100 mm lens. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+  }
+ ],
+ "gen_model": "image",
+ "proof_steps": null
+}

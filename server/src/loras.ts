@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
+import { closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { config } from "./config.js";
@@ -435,6 +435,32 @@ export function addUpload(c: LoraCaller, tmp: string, size: number, sha256: stri
   insert(ready);
   event("info", "loras", `${ready.id} (${ready.family}) uploaded by ${c.shownAs}, ${(size / 1024 ** 2).toFixed(0)} MB`);
   return toLora(ready, c);
+}
+
+/**
+ * A LoRA mux trained itself (lora-training.ts): the trainer's file, hashed here, checked like any upload (header,
+ * family, the refusals) and kept as the caller's own. Unlike an upload, notes and the source are mux's own words.
+ */
+export function addTrained(c: LoraCaller, file: string, f: AddFields & { source: string }): Lora {
+  const h = createHash("sha256");
+  const fd = openSync(file, "r");
+  try { const buf = Buffer.alloc(1 << 20); let n: number; while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n)); } finally { closeSync(fd); }
+  const size = statSync(file).size;
+  const row: Row = { ...baseRow(c, f, f.source.slice(0, 200)), notes: (f.notes ?? "").slice(0, 2000) };
+  const tmp = join(loraDir(), "tmp", `trained-${row.id}.part`);
+  mkdirSync(join(loraDir(), "tmp"), { recursive: true });
+  renameOrCopy(file, tmp);
+  const ready = admit(tmp, size, h.digest("hex"), row, [], {});
+  insert(ready);
+  event("info", "loras", `${ready.id} (${ready.family}) trained for ${c.shownAs}, ${(size / 1024 ** 2).toFixed(0)} MB`);
+  return toLora(ready, c);
+}
+/** The library may be on another volume (the external drive, linked back): rename, else copy and delete. */
+function renameOrCopy(from: string, to: string) {
+  try { renameSync(from, to); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
+    copyFileSync(from, to); rmSync(from, { force: true });
+  }
 }
 
 // Where a fetch may go. The first URL must be huggingface.co or civitai.com; their downloads redirect to their own
