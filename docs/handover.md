@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · Docs: Elin's three cloned candidates measured in docs/voicestudio.md (job 20261227-ea7a80 exited 0, the exit-code fix holds): whole line said in each, 3.7–3.9 words/s, no clipping; a pitch/formant change strips the AudioSeal mark, so changed takes are marked again (checked 1.0 after MP3). Qwen3-TTS 1.7B Base now on the drive (4.2 GB). **On the Mac:** nothing; the owner picks a voice by ear.
 - 2026-12-27 · (this commit) · VoiceStudio `--clone`: the Mac's ffmpeg has no rubberband filter, so the clone job makes raw clones only when it is missing (the pitch/formant change is then made off the Mac and the take marked again with AudioSeal there). **On the Mac:** nothing by hand.
 - 2026-12-27 · (this commit) · Docs: the walk-aware legs measured (learn-test job 20261227-808144) and three runway picks judged on Elin (two walks, one not a walk). Nothing to run.
 - 2026-12-27 · (this commit) · Pavilion haul cameras: a camera key moved inside the room also widens 12 % for headroom. **On the Mac:** nothing.

@@ -117,9 +117,26 @@ Library of Norway, CC0)."*
    `rubberband=pitch=p/f:formant=preserved` (pitch on to p). VoiceStudio's AudioSeal mark is checked on the raw take,
    on the changed take, and the changed take is marked again with VoiceStudio's own `embed_watermark` (same message).
 
-### Results
+### Results (job 20261227-ea7a80, main at 243ede1, exit 0)
 
-Filled in after the run (below).
+The Mac's Homebrew ffmpeg has no `rubberband` filter, so the job made the **raw** clones and the change (step 4) was
+made off the Mac with the same chain (`voicestudio_clone.modify`), the changed take marked again with VoiceStudio
+v0.6.3's own `services.watermark.embed_watermark` (AudioSeal, torch 2.10 CPU) and checked with its `detect_watermark`.
+Both versions were then levelled toward −18 LUFS with a plain gain (no limiter) and saved as 192 kb/s MP3.
+
+| Voice | Change | Take | Pace | Median pitch raw → changed | Peak / clipping | Watermark |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sv-nst-f188` | +1 semitone, formants ×1.03 (brighter) | 5.6 s, 2.1 s to make | 3.9 words/s | 195 → 203 Hz (reference 198) | 0.92 / none | raw 1.0; changed 0.0 → re-marked 1.0; after MP3 1.0 |
+| `no-nbtale-oslo-f15` | −1 semitone, formants ×0.97 (warmer) | 5.9 s, 5.0 s (incl. model load) | 3.7 words/s | 191 → 179 Hz (reference 220) | 0.92 / none | raw 1.0; changed 0.0 → 1.0; MP3 1.0 |
+| `no-nbtale-rogaland-f14` | −1.5 semitones, formants ×0.98 | 6.0 s, 2.3 s | 3.7 words/s | 270 → 247 Hz (reference 253) | 0.85 / none | raw 1.0; changed 0.01 → 1.0; MP3 1.0 |
+
+Each take says the whole line (faster-whisper small, English: "Okay, so this is the one I've been waiting for. Feel
+this fabric, it's so soft. Let me try it on."; the raw Rogaland take was heard as "fieldless fabric", its changed take
+right). The pace is brisk (3.7–3.9 words a second; relaxed speech is nearer 2.5–3): if the chosen voice should be
+calmer, ask for `speed` < 1. **What we learned:** a pitch/formant change removes the AudioSeal mark (confidence 0), so
+every changed take must be marked again before it leaves; done here, and any later pipeline must do the same. How much
+Swedish or Norwegian accent survives in the English was not measured (no accent classifier); the owner judges by ear.
+Spares if none fits: NST speaker 905 (Swedish, Västra sydsverige, 30), NVCC's five women (Norwegian, 48 kHz, CC0).
 
 ## AI-speech labelling (proposal, not built)
 
