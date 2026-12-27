@@ -81,23 +81,9 @@ hunyuanvideo-1.5+later hunyuanvideo-1.5-sr-720p hf tencent/HunyuanVideo-1.5 9b49
 hunyuanvideo-1.5+later hunyuanvideo-1.5-sr-720p hf tencent/HunyuanVideo-1.5 9b49404b3f5df2a8f0b31df27a0c7ab872e7b038 upsampler/720p_sr_distilled/config.json git:09e8cfb803712fa3ad41c5afa460ae93289b3ff3
 
 # ── MiniMax H3 (MiniMax H3 Community License unless said) ────────────────────────────────────────────────────────────
-minimax-h3-base-ref2va+later minimax-h3-turbo-fusion hf lightx2v/Minimax-H3-Turbo-Fusion 660ce29d8082a504bc14bf6b7299e60441c05633 minimax_h3_ref2v_turbo_fusion_4step_v1.0_lite_r32.safetensors a6000c4dcf11fd691fcb139f3b7b85bec6c972579829140413ed8c7fd850bfad
-minimax-h3-base-ref2va+later minimax-h3-turbo-fusion hf lightx2v/Minimax-H3-Turbo-Fusion 660ce29d8082a504bc14bf6b7299e60441c05633 LICENSE git:c389b45855337ccec8ddeb389f4fe902abcd0b19
-minimax-h3-base-ref2va+later minimax-h3-turbo-fusion hf lightx2v/Minimax-H3-Turbo-Fusion 660ce29d8082a504bc14bf6b7299e60441c05633 NOTICE git:65d507740b0ae63baacdcc501b35ee1ffa5d1226
 # X2 Detail decoder (community; its LICENSE/NOTICE files are fetched beside it): for video-singularity
-minimax-h3-singularity-v2+later minimax-h3-x2-detail-vae hf speach1sdef178/MiniMax-H3-X2-Detail-VAE d2df321faadc4e4decbba069b3ff8ba0146dfc61 MiniMax-H3-X2-Detail-v1.safetensors 2296840f4acedcaa976688e7d7b97f7bf570b136e400385d3f46224011897aac
-minimax-h3-singularity-v2+later minimax-h3-x2-detail-vae hf speach1sdef178/MiniMax-H3-X2-Detail-VAE d2df321faadc4e4decbba069b3ff8ba0146dfc61 LICENSE git:67a24327e9fb64ada3a90cddb5a8c41802ceaaf3
-minimax-h3-singularity-v2+later minimax-h3-x2-detail-vae hf speach1sdef178/MiniMax-H3-X2-Detail-VAE d2df321faadc4e4decbba069b3ff8ba0146dfc61 NOTICE git:5c70db37a2f755f82f75dd9528b5433d6bb01087
 # H3 prompt rewriter, Qwen3.5-9B (lightx2v; the card states no licence, the repo has a LICENSE file, fetched with it):
 # download only, it needs an MLX conversion (mlx-lm) before mux's LLM side can run it
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00001-of-00004.safetensors b5babb3df60772b5da4a81dcd5679caebd698a1e14fd87ef1f08b8f45a52b936
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00002-of-00004.safetensors 1fe9111e80f8115baec1228e59e4687725ba581fd98f3ba9373eaf885bea8e52
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00003-of-00004.safetensors 78ad51ee78488d4f505d13844a3d979315072d5e7dba4d51ab724bf38406148a
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-00004-of-00004.safetensors a3884f7f84535bb0f1a7c3907d2799f7def14b1d0763ab6c9999fedd43d20afe
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 model-mtp.safetensors c41ed69b9d21f0772737d4fb74bf48283a473ec34fb5df07afb487f35d67c28f
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 tokenizer.json 06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 LICENSE git:f938136e3adacfd92be087f6e113b5d6d97f678f
-minimax-h3-base-ref2va+later minimax-h3-prompt-rewriter hf lightx2v/MiniMax-H3-Prompt-Rewriter-Qwen3.5-9B-Ref2VA 4b602d004317e6c7d6a9dc113bb3280835b49b71 config.json git:b973859005309b21a9da16859cd5b31a0ab80189
 
 # ── Images ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 # FLUX.2 klein 4B (image, image-edit): try-on and consistency-edit LoRAs (xocialize, Apache-2.0); Real Skin (Civitai,

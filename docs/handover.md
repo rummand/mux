@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-27 · `deploy/remove-h3-leftovers.sh` (download lane): deletes the H3 prompt rewriter, H3 Turbo, Turbo fusion and the X2 detail VAE (~25 GB; their models are gone), owner: "Old H3 leftovers (~25 GB)"; their pins are out of must.pins/nice.pins. Runs through ops. Also new: `deploy/storage-list.sh` listed the drive.
 - 2026-12-27 · `deploy/storage-list.sh` (light lane, read-only): lists model folders on both disks with size, place, last use and users, and drive folders mux doesn't know, for the owner's "What else could we delete". Deletes nothing.
 - 2026-12-27 · `deploy/remove-fasth3-omni.sh` (download lane): deletes FastH3 Omni 8-step (~61 GB) for room for H3-Tiny (owner: "Delete fasth3-omni-8step (61 GB"): stops com.mux.video-h3, deletes route video-h3 and the model, deletes its weights on both disks. Runs through ops; then `video-h3-tiny.sh --railway`.
 - 2026-12-27 · `deploy/remove-singularity-v2.sh` (download lane): deletes MiniMax H3 Singularity V2 (~50 GB) for room for H3-Tiny (owner: "Delete minimax-h3-singularity-v2 (50 GB)"): stops com.mux.video-singularity, deletes route video-singularity and the model, deletes its weights on both disks; the shared venv and Shuttrr home stay. Owner runs nothing: it goes through ops. training-film.sh still names V2 and fails until it names another H3 model.

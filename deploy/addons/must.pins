@@ -24,9 +24,6 @@ wan2.2-a14b wan2.2-distill-loras hf lightx2v/Wan2.2-Distill-Loras 57adea585d1d21
 wan2.2-a14b wan2.2-distill-loras hf lightx2v/Wan2.2-Distill-Loras 57adea585d1d21085e2dfc91ce3c7b646cdd9345 wan2.2_t2v_A14b_low_noise_lora_rank64_lightx2v_4step_1217.safetensors 4df7c206f3189472da2f92c0a42dcf308f04433d9c14302d08d56e99a3f51322
 
 # 4. MiniMax H3 Ref2V 4-step adapter v0.1 (MiniMax H3 Community License): download only (docs/video-h3-base.md)
-minimax-h3-base-ref2va+later minimax-h3-turbo hf lightx2v/Minimax-h3-Turbo ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e minimax_h3_ref2v_turbo_4step_v0.1_bf16.safetensors 9e642fc8749c74f8da5e2382877ab5c7aa37b9a73b7fd0d6d457bd1b3cb1ae99
-minimax-h3-base-ref2va+later minimax-h3-turbo hf lightx2v/Minimax-h3-Turbo ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e LICENSE git:c389b45855337ccec8ddeb389f4fe902abcd0b19
-minimax-h3-base-ref2va+later minimax-h3-turbo hf lightx2v/Minimax-h3-Turbo ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e NOTICE git:3b971270b4d9c22113e285a8704860ebe342b620
 
 # 5. Qwen-Image 2.1 Lightning v2-RL 4-step LoRA (Qwen Research License): fast: true on image-qwen
 qwen-image-2.1-q8 qwen-image-2.1-lightning-v2-rl hf lightx2v/Qwen-Image-2.1-Lightning-v2-RL 682b2529ffb5ae9ba39ceb81a31ce99e602da2ee qwen_image_21_lightning_v2_rl_4steps_lora_rank64.safetensors 02363ec990ef2c908be8be3fc5e757d169830efe09bc03490af8c5ead3b09c6d
