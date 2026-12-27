@@ -185,6 +185,13 @@ above. Two steps in `motion_lib.retarget`, both on for every source:
 - Tested: bones move under 6° (pelvis, spine, legs, feet) or 9° (head, arms, clavicle) from the plain retarget, the
   hips under 3 cm, every knee bent at least ~5°, the same seed gives the same take and the hands differ.
 
+- Rendered on the Mac on Elin's fitted body: feminine-003 front and side (job 20261227-a0900e, the palm turned back up
+  to 16.8°), and the acting take through mux (job 20261227-3af95c: `--act fixture=act_walk003_smile`, 5 s full-body
+  1344x768, 41 s to render). The palm now stays toward the thigh on the back swing and the fingers curl; breathing,
+  the shoulder roll and the head's steadying are too small to see at full-body size, by design. Still artificial: the
+  untextured, hairless mannequin (a render matter, not motion), a walking stride rather than a runway one, the arm
+  swing a little small and even, and the feet landing flat-toed.
+
 None of these is a true runway walk. A runway walk has a longer, more deliberate stride, a hip swing that comes from
 the step, and arms hanging straighter. The Bandai feminine walks are the nearest: natural, and done by professionals.
 Search for "catwalk", "runway" or "model walk" now lists the top four first, then CMU's.

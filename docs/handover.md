@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · Docs: the humanized feminine-003 and the acting take (job 20261227-3af95c, `--act fixture=act_walk003_smile`) measured and judged in docs/motion.md. No step for the owner.
 - 2026-12-27 · (this commit) · Fix: render_walk passed humanize's settings to `add_head` too (a replace that matched two calls), so acting takes with head turns failed (job 20261227-b63748). No step for the owner.
 - 2026-12-27 · (this commit) · Motion: `--walks` prints the humanize notes; feminine-003 rendered with the palm fix and humanize on the Mac (job 20261227-a0900e, palm turned up to 16.8°). No step for the owner.
 - 2026-12-27 · (this commit) · Motion: more human than human. The palm faces the thigh through the swing (`palm_to_thigh`) and every retarget adds `humanize` (soft knees, shoulders following the arms, breathing, a steadied head, uneven sides, relaxed fingers that trail the wrist), seeded and small; `motion.sh --act fixture=act_walk003_smile` renders feminine-003 with a soft smile. No step for the owner.
