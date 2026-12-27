@@ -18,6 +18,8 @@
 #                                     LS_DEEPCACHE=0), measured before and after; a sheet. Files come back base64
 #                                     (<NAME>-BEGIN/END). env ENGINES (default "a2f visemes lam"), SKIP_LS=1, ONLY_LS=1
 # Nothing loaded is unloaded and nothing is restarted. Inputs are deleted when --run ends; nothing of them is logged.
+# mux-lane: gpu; --put=light, --setup=download
+# mux-min-free-gb: 24
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
