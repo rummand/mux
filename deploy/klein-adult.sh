@@ -81,7 +81,7 @@ case "$MODE" in
     ans=$(v1 /images/generations "{\"model\":\"image\",\"prompt\":\"$P\",\"size\":\"768x1024\",\"seed\":42,\"response_format\":\"b64_json\"$( [ "$2" = none ] || printf ',"loras":%s' "$2")}")
     code=$(printf '%s' "$ans" | tail -1); body=$(printf '%s' "$ans" | sed '$d')
     if [ "$code" != 200 ]; then echo "  ✗ $1: HTTP $code $(printf '%s' "$body" | head -c 300)"; return 0; fi
-    printf '%s' "$body" | js 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));console.log("  '"$1"': "+(j.model||"")+" · label_burned "+(j.label_burned===true)+" · loras_applied "+JSON.stringify((j.loras_applied||[]).map(l=>[l.id,l.scale])))' "$OUT/$1.png"
+    printf '%s' "$body" | OUTF="$OUT/$1.png" js 'require("fs").writeFileSync(process.env.OUTF,Buffer.from(j.data[0].b64_json,"base64"));console.log("  '"$1"': "+(j.model||"")+" · label_burned "+(j.label_burned===true)+" · loras_applied "+JSON.stringify((j.loras_applied||[]).map(l=>[l.id,l.scale])))'
     echo "    $(( $(date +%s) - t0 )) s"
     "$PY" -c "import sys,io,base64;from PIL import Image;im=Image.open(sys.argv[1]);print('    png text AI-generated:',im.text.get('AI-generated'));im=im.convert('RGB');im.thumbnail((640,640));b=io.BytesIO();im.save(b,'JPEG',quality=82);print('===IMG $1');print(base64.b64encode(b.getvalue()).decode());print('===END')" "$OUT/$1.png"
   }
