@@ -68,7 +68,10 @@ in doubt, leave it out*. What was done, in order:
 5. **Close-ups**: none survived. New head-and-shoulder shots edited from image 7 (12) all look 40 or older; the
    regenerated drifted close-ups read 35–70 on InsightFace. The set is full and three-quarter length.
 6. **The set**: 16 pictures (one lingerie view, the back, with image 7's face by HyperSwap), captions describing
-   everything but her identity, trained as `lt_9118b6974532` (rank 16, 1200 steps, lr 1e-4, 768 px).
+   everything but her identity, trained as `lt_9118b6974532` (rank 16, 1200 steps, lr 1e-4, 768 px) → LoRA `lora_cb8cbf2023455234`.
+7. **The test** (8 new settings, scale 1.0): ArcFace vs image 7 averages 0.35 (0.22 without the LoRA); 5 of 8 pass the age
+   rule. The two close-ups and one half-length read 32–36 on InsightFace, with smooth skin and no freckles: a set without
+   close-ups teaches a face only at a distance. Next set: add close-ups that read 24, then retrain.
 
 Licences of what was used: FLUX.2 [klein] 4B (Apache-2.0), InsightFace buffalo_l models (non-commercial research; the
 owner's rule allows it), HyperSwap 1c (ResearchRAIL-MS), GFPGAN 1.4 (Apache-2.0), MediaPipe Pose Landmarker (Apache-2.0),
