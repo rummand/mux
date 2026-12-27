@@ -19,6 +19,16 @@
 #                                       voice; NAME in capitals, - as _), measures, checks the watermark, prints each
 #                                       take as FLAC base64, and deletes the clips. docs/voicestudio.md, "Elin's voice:
 #                                       cloned from open TTS corpora".
+#   ./deploy/voicestudio.sh --bench-install
+#                                       the other cross-lingual cloning engines, on the drive: VoxCPM2, OmniVoice and
+#                                       Chatterbox Multilingual (bf16/fp MLX, pinned) for mlx-audio, and CosyVoice 3 and
+#                                       IndexTTS 2.5 by VoiceStudio's own one-click installer (its pinned sources and
+#                                       weights) into $VS_COLD/engines
+#   ./deploy/voicestudio.sh --bench     Elin from NST speaker 188 (the owner's pick, 2026-12-27): fetches her read
+#                                       sentences from nb.no (CC0, only the files named in server/voice/elin-sv188.json),
+#                                       builds the references, has every engine say the English lines (several seeds),
+#                                       watermarks and checks each take, prints each as FLAC base64, deletes the clips.
+#                                       env BENCH_ONLY (config ids), BENCH_SEEDS, BENCH_PARAMS (see voicestudio_bench.py)
 #   ./deploy/voicestudio.sh             --install and --test
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
@@ -36,10 +46,17 @@ BASE_REPO=mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16
 BASE_REV=a6eb4f68e4b056f1215157bb696209bc82a6db48
 BASE_WEIGHTS="$VS_COLD/models/Qwen3-TTS-12Hz-1.7B-Base-bf16"
 INBOX="$VS_HOME/clone-inbox"
+ENGINES="$VS_COLD/engines"
+# mlx-audio checkpoints for --bench (mlx-community conversions, pinned): folder repo revision
+BENCH_MODELS="VoxCPM2-bf16 mlx-community/VoxCPM2-bf16 a7fb80d9056983135a54ca3f71fcc5a637ccddf5
+OmniVoice-bf16 mlx-community/OmniVoice-bf16 8fb0b754cad788aaefec690cd55c207e8a628f85
+chatterbox-multilingual-v3 mlx-community/chatterbox-multilingual-v3 03565773edd72e949572557597af8063bb49a18a"
 PORT=8352
-INSTALL= TEST= PUT= CLONE=
+INSTALL= TEST= PUT= CLONE= BINST= BENCH=
 case "${1:-}" in
   --put-ref) PUT=1 ;;
+  --bench-install) BINST=1 ;;
+  --bench) BENCH=1 ;;
   --clone) CLONE=1; [ $# -eq 1 ] || { echo "--clone takes no other flag"; exit 2; } ;;
   *) for a in "$@"; do case "$a" in --install) INSTALL=1 ;; --test) TEST=1 ;; *) echo "unknown flag $a"; exit 2 ;; esac; done
      [ -n "$INSTALL$TEST" ] || { INSTALL=1; TEST=1; } ;;
@@ -104,7 +121,7 @@ start_server() {
     OMNIVOICE_ANALYTICS_DISABLED=1 OMNIVOICE_DIAGNOSTICS_DISABLED=1 SUPERMETRY_SITE_ID= \
     OMNIVOICE_HF_ENDPOINT_MODE=manual HF_ENDPOINT=https://huggingface.co HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 \
     ORT_DISABLE_TELEMETRY=1 LITELLM_TELEMETRY=False \
-    OMNIVOICE_TTS_BACKEND=mlx-audio OMNIVOICE_MLX_AUDIO_MODEL="$1" \
+    OMNIVOICE_TTS_BACKEND=mlx-audio OMNIVOICE_MLX_AUDIO_MODEL="$1" OMNIVOICE_ENGINES_DIR="$ENGINES" \
     "$VENV/bin/python" main.py) > "$LOG" 2>&1 &
   PID=$!
   i=0; until curl -sf -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; do
@@ -112,6 +129,20 @@ start_server() {
     [ $i -lt 300 ] || { echo "✗ /health not 200 within 300 s:"; tail -30 "$LOG"; exit 1; }; sleep 2; done
   echo "  up in $(( $(date +%s) - t0 )) s (server pid $PID)"
   echo "  listening: $(lsof -nP -a -p $PID -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{print $9}' | sort -u | tr '\n' ' ')"
+}
+
+# fetch_base: Qwen3-TTS 1.7B Base (cloning) on the drive, once
+fetch_base() {
+  if [ ! -f "$BASE_WEIGHTS/.mux-rev-$BASE_REV" ]; then
+    echo "→ Qwen3-TTS 1.7B Base, bf16 MLX ($BASE_REPO @ $BASE_REV), to the external drive"
+    mkdir -p "$BASE_WEIGHTS"; t0=$(date +%s)
+    hf download "$BASE_REPO" --revision "$BASE_REV" --local-dir "$BASE_WEIGHTS" >/dev/null
+    rm -rf "$BASE_WEIGHTS/.cache"
+    grep -q '"base"' "$BASE_WEIGHTS/config.json" || { echo "✗ $BASE_WEIGHTS/config.json is not a Base checkpoint"; exit 1; }
+    touch "$BASE_WEIGHTS/.mux-rev-$BASE_REV"
+    echo "  ✓ $(du -sh "$BASE_WEIGHTS" | awk '{print $1}') in $BASE_WEIGHTS ($(( $(date +%s) - t0 )) s)"
+    grep -q 'Base' "$VS_COLD/NOTICE" 2>/dev/null || echo "Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud, Apache-2.0, as mlx-community's bf16 MLX conversion (cloning)." >> "$VS_COLD/NOTICE"
+  fi
 }
 
 if [ -n "$INSTALL" ]; then
@@ -175,16 +206,7 @@ if [ -n "$CLONE" ]; then
   ls "$INBOX"/*.opus >/dev/null 2>&1 || { echo "✗ no reference clip in the inbox: --put-ref first"; exit 1; }
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "✗ something already answers on :$PORT"; exit 1; fi
   RB=1; ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' rubberband ' || { RB=; echo "  this ffmpeg has no rubberband filter: raw clones only (the change is made where rubberband is)"; }
-  if [ ! -f "$BASE_WEIGHTS/.mux-rev-$BASE_REV" ]; then
-    echo "→ Qwen3-TTS 1.7B Base, bf16 MLX ($BASE_REPO @ $BASE_REV), to the external drive"
-    mkdir -p "$BASE_WEIGHTS"; t0=$(date +%s)
-    hf download "$BASE_REPO" --revision "$BASE_REV" --local-dir "$BASE_WEIGHTS" >/dev/null
-    rm -rf "$BASE_WEIGHTS/.cache"
-    grep -q '"base"' "$BASE_WEIGHTS/config.json" || { echo "✗ $BASE_WEIGHTS/config.json is not a Base checkpoint"; exit 1; }
-    touch "$BASE_WEIGHTS/.mux-rev-$BASE_REV"
-    echo "  ✓ $(du -sh "$BASE_WEIGHTS" | awk '{print $1}') in $BASE_WEIGHTS ($(( $(date +%s) - t0 )) s)"
-    grep -q 'Base' "$VS_COLD/NOTICE" 2>/dev/null || echo "Qwen3-TTS-12Hz-1.7B-Base by the Qwen team, Alibaba Cloud, Apache-2.0, as mlx-community's bf16 MLX conversion (cloning)." >> "$VS_COLD/NOTICE"
-  fi
+  fetch_base
   OUT=$(mktemp -d "${TMPDIR:-/tmp}/voicestudio-clone.XXXXXX")
   # the clips leave the inbox now: whatever happens next, they are not kept
   n=0
@@ -219,6 +241,89 @@ EOPY
   lsof -nP -a -p $PID -iTCP -sTCP:ESTABLISHED 2>/dev/null | awk 'NR>1{print "  "$9}' | grep -v '127.0.0.1' || echo "  none"
   echo "→ server log, last lines"; tail -8 "$LOG" | cut -c1-200 | sed 's/^/  /'
   for f in "$OUT"/elin-clone-*.wav; do
+    [ -f "$f" ] || continue
+    n=$(basename "$f" .wav)
+    ffmpeg -loglevel error -y -i "$f" -c:a flac "$OUT/$n.flac"
+    echo "B64 $n"; base64 -i "$OUT/$n.flac" | fold -w 76; echo "END $n"
+  done
+fi
+if [ -n "$BINST" ]; then
+  [ -x "$VENV/bin/python" ] || { echo "✗ not installed: run ./deploy/voicestudio.sh --install"; exit 1; }
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+  fetch_base
+  echo "$BENCH_MODELS" | while read -r folder repo rev; do
+    d="$VS_COLD/models/$folder"
+    [ -f "$d/.mux-rev-$rev" ] && { echo "  ✓ $folder ($rev) already on the drive"; continue; }
+    echo "→ $repo @ $rev to the external drive"; mkdir -p "$d"; t0=$(date +%s)
+    hf download "$repo" --revision "$rev" --local-dir "$d" >/dev/null
+    rm -rf "$d/.cache"; touch "$d/.mux-rev-$rev"
+    echo "  ✓ $(du -sh "$d" | awk '{print $1}') in $d ($(( $(date +%s) - t0 )) s)"
+  done
+  grep -q 'VoxCPM2' "$VS_COLD/NOTICE" 2>/dev/null || cat >> "$VS_COLD/NOTICE" <<'N'
+VoxCPM2 (OpenBMB, Apache-2.0), mlx-community's bf16 MLX conversion. OmniVoice (k2-fsa; code Apache-2.0, weights
+CC BY-NC; audio tokenizer under Boson Higgs Audio 2 and Meta Llama 3 terms), mlx-community's bf16 conversion.
+Chatterbox Multilingual V3 (Resemble AI, MIT), mlx-community's conversion. CosyVoice 3 (FunAudioLLM, Apache-2.0) and
+IndexTTS 2.5 (bilibili Model Use License Agreement; BigVGAN v2 NVIDIA MIT, w2v-BERT 2.0 Meta MIT) installed by
+VoiceStudio's own installer in engines/.
+N
+  mkdir -p "$ENGINES"
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "✗ something already answers on :$PORT"; exit 1; fi
+  start_server "$BASE_WEIGHTS"
+  for e in cosyvoice indextts2; do
+    echo "→ $e: VoiceStudio's one-click install into $ENGINES"
+    curl -s -m 60 -X POST "http://127.0.0.1:$PORT/engines/sidecar/$e/install" | cut -c1-300 | sed 's/^/  /'; echo
+    last=
+    while :; do
+      st=$(curl -s -m 30 "http://127.0.0.1:$PORT/engines/sidecar/$e/install/status")
+      line=$(echo "$st" | "$VENV/bin/python" -I -c 'import json,sys
+j=json.load(sys.stdin); job=j.get("job") or {}
+if not job: print("installed" if j.get("installed") else "nojob"); sys.exit()
+run=[s["id"] for s in job.get("steps", []) if s.get("state") == "running"]
+err=[s["id"] + ": " + str(s.get("detail"))[:300] for s in job.get("steps", []) if s.get("state") == "error"]
+print(job.get("state"), "|", ",".join(run), "|", "; ".join(err) or (job.get("log") or [""])[-1][:200])' 2>/dev/null || echo "? $st" | cut -c1-300)
+      [ "$line" != "$last" ] && { echo "  $(date +%H:%M:%S) $line"; last=$line; }
+      case "$line" in succeeded*|failed*|installed*|nojob*) break ;; esac
+      sleep 20
+    done
+    echo "$st" | "$VENV/bin/python" -I -c 'import json,sys
+j=json.load(sys.stdin); job=j.get("job") or {}
+print("  installed:", j.get("installed"), "dir:", j.get("install_dir"))
+for s in job.get("steps", []): print("   step", s.get("id"), s.get("state"), str(s.get("detail") or "")[:200])
+for l in (job.get("log") or [])[-15:]: print("   log", str(l)[:220])' 2>/dev/null || true
+  done
+  echo "  engines: $(du -sh "$ENGINES" 2>/dev/null | awk '{print $1}') in $ENGINES"
+  curl -s -m 120 "http://127.0.0.1:$PORT/engines/tts" | "$VENV/bin/python" -I -c 'import json,sys
+j=json.load(sys.stdin); xs=j if isinstance(j,list) else j.get("engines") or j.get("backends") or []
+for x in xs:
+    if x.get("id") in ("cosyvoice","indextts2","mlx-audio"): print("  engine", x.get("id"), "available:", x.get("available"), "|", str(x.get("reason") or x.get("last_error") or "")[:200])' || true
+fi
+
+if [ -n "$BENCH" ]; then
+  [ -x "$VENV/bin/python" ] || { echo "✗ not installed: run ./deploy/voicestudio.sh --install"; exit 1; }
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected"; exit 1; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "✗ something already answers on :$PORT"; exit 1; fi
+  OUT=$(mktemp -d "${TMPDIR:-/tmp}/voicestudio-bench.XXXXXX")
+  B="$ROOT/server/voice/voicestudio_bench.py"; DATA="$ROOT/server/voice/elin-sv188.json"
+  echo "→ her references, built from NST (nb.no, CC0)"
+  "$VENV/bin/python" -I "$B" refs "$OUT" "$DATA"
+  "$VENV/bin/python" -I "$B" plan "$OUT" "$DATA" "$VS_COLD/models"
+  VSENV="OMNIVOICE_DATA_DIR=$VS_HOME/data OMNIVOICE_LOG_DIR=$MUX_HOME/logs/voicestudio OMNIVOICE_CACHE_DIR=$VS_COLD/cache HF_HOME=$VS_COLD/hf TORCH_HOME=$VS_COLD/torch XDG_CACHE_HOME=$VS_COLD/xdg OMNIVOICE_ANALYTICS_DISABLED=1 OMNIVOICE_DIAGNOSTICS_DISABLED=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_OFFLINE=1"
+  if grep -q '"id"' "$OUT/plan-mlx.json"; then
+    echo "→ mlx-audio engines in VoiceStudio's environment (in-process; each take marked with its AudioSeal)"
+    # shellcheck disable=SC2086
+    (cd "$SRC/backend" && env $VSENV "$VENV/bin/python" -I "$B" mlx "$OUT" "$OUT/plan-mlx.json" "$SRC/backend")
+  fi
+  if grep -q '"id"' "$OUT/plan-vs.json"; then
+    start_server "$BASE_WEIGHTS"
+    echo "→ CosyVoice 3 / IndexTTS 2.5 through VoiceStudio's /generate (its sidecars; it marks each take)"
+    # shellcheck disable=SC2086
+    (cd "$SRC/backend" && env $VSENV "$VENV/bin/python" -I "$B" vs "$OUT" "$OUT/plan-vs.json" "http://127.0.0.1:$PORT" "$SRC/backend")
+    echo "→ outbound connections the server holds now (expect none):"
+    lsof -nP -a -p $PID -iTCP -sTCP:ESTABLISHED 2>/dev/null | awk 'NR>1{print "  "$9}' | grep -v '127.0.0.1' || echo "  none"
+    echo "→ server log, last lines"; tail -12 "$LOG" | cut -c1-240 | sed 's/^/  /'
+  fi
+  rm -f "$OUT"/ref-*.wav "$OUT"/plan-*.json
+  for f in "$OUT"/*.wav; do
     [ -f "$f" ] || continue
     n=$(basename "$f" .wav)
     ffmpeg -loglevel error -y -i "$f" -c:a flac "$OUT/$n.flac"

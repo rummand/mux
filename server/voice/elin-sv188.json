@@ -1,0 +1,93 @@
+{
+ "_about": "Elin's voice (owner's pick, 2026-12-27): NST Swedish ASR Database, speaker 188 (female, 25, Central Swedish), session se15x188-11081999-1453, read sentences only. Språkbanken, National Library of Norway, CC0. Per reference: each file's cut (start/end sample at 16 kHz, after removing the file's mean), its gain, the clip's gain in dB; 0.15 s lead, 0.3 s pauses, 10 ms fades. Built by the agent's build step (trim 35 dB, each sentence to the same active level, the whole to -20 LUFS, peak <= 0.89); docs/voicestudio.md.",
+ "refs": {
+  "short": {
+   "text": "Vi tar en promenad runt huset, hon vill prata och orden forsar ur henne. Och så vill jag ha det som gör att huden brinner, och hjärtat bultar. Enkel och trivsam inredning och perfekt service.",
+   "gain_db": 3.5,
+   "parts": [
+    [
+     "se15x188-11081999-1453_u0477077-1.wav",
+     19456,
+     87040,
+     0.726643443107605
+    ],
+    [
+     "se15x188-11081999-1453_u0477094-1.wav",
+     20224,
+     76544,
+     0.707081139087677
+    ],
+    [
+     "se15x188-11081999-1453_u0477066-1.wav",
+     20992,
+     71680,
+     0.9141826033592224
+    ]
+   ]
+  },
+  "long": {
+   "text": "Ner till brunnen går en stig som myrorna anser som sin, den kryllar av myrkaravaner. Vi tar en promenad runt huset, hon vill prata och orden forsar ur henne. Jag kan inte påminna mig någon där värdet av samarbete mellan partierna och över blockgränsen inte har hyllats. Det har hymlats och smusslats i årtionden och funnits en handfallen attityd. Och så vill jag ha det som gör att huden brinner, och hjärtat bultar. I flera år uppmuntrade hon mig att teckna och försökte få mig intresserad av skolan. Enkel och trivsam inredning och perfekt service. Den som tittar noga kan se ytterligare en svensk stjärna skymta förbi på filmen. Behandlingen är väldigt tuff och tär oerhört på kroppen.",
+   "gain_db": 2.464737892150879,
+   "parts": [
+    [
+     "se15x188-11081999-1453_u0477165-1.wav",
+     23296,
+     112896,
+     0.9510575532913208
+    ],
+    [
+     "se15x188-11081999-1453_u0477077-1.wav",
+     19456,
+     87040,
+     0.726643443107605
+    ],
+    [
+     "se15x188-11081999-1453_u0477027-1.wav",
+     22784,
+     134656,
+     1.048357605934143
+    ],
+    [
+     "se15x188-11081999-1453_u0477118-1.wav",
+     256,
+     109568,
+     1.0449715852737427
+    ],
+    [
+     "se15x188-11081999-1453_u0477094-1.wav",
+     20224,
+     76544,
+     0.707081139087677
+    ],
+    [
+     "se15x188-11081999-1453_u0477110-1.wav",
+     19200,
+     97536,
+     0.753115177154541
+    ],
+    [
+     "se15x188-11081999-1453_u0477066-1.wav",
+     20992,
+     71680,
+     0.9141826033592224
+    ],
+    [
+     "se15x188-11081999-1453_u0477177-1.wav",
+     20480,
+     98048,
+     1.1053558588027954
+    ],
+    [
+     "se15x188-11081999-1453_u0477111-1.wav",
+     28672,
+     85760,
+     0.7392881512641907
+    ]
+   ]
+  }
+ },
+ "lines": {
+  "l1": "Okay, so this is the one I've been waiting for. Feel this fabric — it's so soft. Let me try it on.",
+  "l2": "I wasn't sure about the color at first, but in this light it looks almost like the sea back home. Do you think it's too long? Maybe if I roll the sleeves up a little, it would work with my boots."
+ }
+}
