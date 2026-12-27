@@ -159,6 +159,7 @@ case "${1:-}" in
   echo "SHEET-BEGIN"; base64 < "$W/sheet.jpg" | fold -w 160; echo "SHEET-END"
   echo "SRC-BEGIN"; base64 < "$W/src.jpg" | fold -w 160; echo "SRC-END"
   for c in front-rtmw-motionbert side-rtmw-motionbert; do echo "MP4-$c-BEGIN"; base64 < "$W/r-$c/walk.mp4" | fold -w 160; echo "MP4-$c-END"; done
+  for c in truth front-mediapipe front-rtmw-motionbert side-mediapipe side-rtmw-motionbert; do [ -s "$W/$c.json" ] || continue; echo "CLIP-$c-BEGIN"; gzip -c "$W/$c.json" | base64 | fold -w 160; echo "CLIP-$c-END"; done
   exit 0 ;;
 --yt-pick)
   shift; [ -x "$VENV/bin/python" ] || { echo "✗ run --setup first"; exit 1; }

@@ -6,9 +6,10 @@ how far it travels, its stride, its knee bend and each joint's angle error. Stan
 Prints one JSON line. Lengths are in the truth's scale: a learned clip's lengths are taken by its own leg (leg_m) and
 given back at the truth's, because retargeting scales a clip's root by the target's leg ÷ the clip's leg.
 """
-import json, math, sys
+import json, math, os, sys
 
-import motion_lib as ML
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import motion_lib as ML  # noqa: E402
 
 BONES = ("pelvis", "spine_03", "head", "thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r",
          "upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r")

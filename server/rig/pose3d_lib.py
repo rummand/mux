@@ -309,12 +309,38 @@ def focal_from_steps(inv_k, cam_xy, phases, size, leg_m, default_fov=50.0, step_
     return f, "steps"
 
 
+LEG_CHAINS = (("hip_l", "knee_l"), ("knee_l", "ankle_l"), ("hip_r", "knee_r"), ("knee_r", "ankle_r"))
+
+
+def fix_limb_depth(rel, chains=LEG_CHAINS, q=0.9):
+    """Each bone keeps its length along the camera's axis: MotionBERT keeps a leg's direction across the picture and
+    the sign of its depth but gives about half the depth (a leg swinging toward the camera looks shorter in the
+    picture than its length says). The bone's length is its `q`-quantile over the clip; its depth is rebuilt from that
+    and its picture-plane part, with the model's sign. In place, parents first."""
+    n = len(rel)
+    for a, b in chains:
+        ia, ib = J[a], J[b]
+        lens = sorted(ML.vlen(ML.vsub(f[ib], f[ia])) for f in rel)
+        L = lens[min(n - 1, int(q * n))]
+        for f in rel:
+            d = ML.vsub(f[ib], f[ia])
+            xy = d[0] * d[0] + d[1] * d[1]
+            dz = math.copysign(math.sqrt(L * L - xy), d[2]) if xy < L * L else d[2]
+            moved = ML.vsub((f[ia][0] + d[0], f[ia][1] + d[1], f[ia][2] + dz), f[ib])
+            # what hangs below the bone (the ankle below the knee) moves with its end
+            f[ib] = ML.vadd(f[ib], moved)
+            if b.startswith("knee"):
+                ank = J["ankle_" + b[-1]]
+                f[ank] = ML.vadd(f[ank], moved)
+    return rel
+
+
 def _up_rot(up):
     """The rotation turning `up` (picture axes) to straight up, (0, -1, 0)."""
     return ML.qarc(ML.vnorm(up), (0.0, -1.0, 0.0))
 
 
-def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None):
+def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, depth_fix=None):
     """MotionBERT's 3D joints (T × 17 × 3, its units), the 2D joints (T × 17 × [x, y, score], pixels) and the other
     parts (T × `parts2d`: feet, hands, ears) → {frames: T × 33 MediaPipe-style world points in metres about the hips
     (x right, y down, z away, turned so the person stands upright), root: T × [x, y, z] the hips' path in the same axes
@@ -328,6 +354,11 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None):
     s = [leg_m / max(1e-6, L) for L in legs]                                   # metres per model unit
     k = [L * U / leg_m for L in legs]                                           # pixels per metre at the hips
     rel = [[ML.vscale(ML.vsub(p, f[0]), s[i]) for p in f] for i, f in enumerate(pose3d)]
+    if depth_fix is None:
+        import os
+        depth_fix = os.environ.get("MUX_POSE3D_DEPTH_FIX") == "1"
+    if depth_fix:
+        fix_limb_depth(rel)
     # up: the legs' mean over the clip, from the ankles' middle to the hips (a walk's feet are as far ahead as behind)
     up = (0.0, 0.0, 0.0)
     for f in rel:
