@@ -53,7 +53,12 @@ agent() {
 }
 
 fetch() {
-  h3_fetch "$W_REPO" "$W_REV" "$W" --include "pretrained_weights/personalive/*.pth" "README.md"
+  # hf download reads the names after --include as files, not patterns: every file by name
+  if [ ! -d "$W" ] && drive_online; then
+    have=$(free_gb "$DRIVE"); [ "$have" -ge 12 ] || { echo "✗ the external drive has $have GB free; PersonaLive's weights want about 11 GB there (every download goes to the drive): free room on it first"; exit 1; }
+  fi
+  h3_fetch "$W_REPO" "$W_REV" "$W" --include README.md $(for f in denoising_unet reference_unet temporal_module motion_encoder motion_extractor pose_guider; do printf 'pretrained_weights/personalive/%s.pth ' "$f"; done)
+  ls "$FETCHED"/pretrained_weights/personalive/denoising_unet.pth >/dev/null || { echo "✗ PersonaLive's weights did not arrive"; exit 1; }
   h3_fetch "$BASE_REPO" "$BASE_REV" "$BASE" --include "model_index.json" "unet/config.json" "unet/diffusion_pytorch_model.bin" \
     "image_encoder/config.json" "image_encoder/pytorch_model.bin"
   h3_fetch "$VAE_REPO" "$VAE_REV" "$VAE" --include "config.json" "diffusion_pytorch_model.safetensors" "README.md"

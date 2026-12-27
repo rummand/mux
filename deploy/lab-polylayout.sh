@@ -66,7 +66,7 @@ if [ "$MODE" = --setup ]; then
   if [ -d "$MA" ] || [ -d "$COLD/map-anything-apache" ]; then
     echo "  MapAnything Apache: already here (the measure server's)"
   else
-    h3_fetch "$MAPANYTHING_REPO" "$MAPANYTHING_REV" "$MA" --include "config.json" "model.safetensors" "README.md" "LICENSE*"
+    h3_fetch "$MAPANYTHING_REPO" "$MAPANYTHING_REV" "$MA" --include config.json model.safetensors README.md
   fi
   if [ -f "$CKPT" ] || [ -f "$COLD/polylayout/polylayout_scannetpp_fine_tuned/checkpoint_best.tar" ]; then
     echo "  PolyLayout: already here"
