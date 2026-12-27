@@ -13,6 +13,12 @@ CONFIGS = {
              "MUX_SINGULARITY_WHAT": "H3 Base", "MUX_SINGULARITY_DEPLOY": "deploy/video-h3-base.sh"},
     "v3": {"MUX_SINGULARITY_MODEL": "minimax-h3-singularity-v3", "MUX_SINGULARITY_ROUTE": "video-h3-v3",
            "MUX_SINGULARITY_WHAT": "Singularity V3", "MUX_SINGULARITY_DEPLOY": "deploy/video-h3-v3.sh"},
+    # what deploy/video-h3-tiny.sh puts in its launchd agent
+    "tiny": {"MUX_SINGULARITY_MODEL": "minimax-h3-tiny-17b-fewstep", "MUX_SINGULARITY_ROUTE": "video-h3-tiny",
+             "MUX_SINGULARITY_WHAT": "H3-Tiny", "MUX_SINGULARITY_DEPLOY": "deploy/video-h3-tiny.sh",
+             "MUX_SINGULARITY_SIZES": "1344x768,768x1344,864x480,480x864,512x320,320x512,256x160,160x256",
+             "MUX_SINGULARITY_DEFAULT_SIZE": "864x480", "MUX_H3_ACCELERATION": "quality",
+             "MUX_H3_ACCELERATIONS": "quality", "MUX_H3_POINTS": "7"},
 }
 which = os.environ.get("MUX_TEST_H3_CONFIG")
 if which is None:   # run each configuration in a process of its own (the module reads its environment once)
@@ -20,7 +26,7 @@ if which is None:   # run each configuration in a process of its own (the module
         r = subprocess.run([sys.executable, __file__], env={**os.environ, "MUX_TEST_H3_CONFIG": name})
         if r.returncode:
             sys.exit(r.returncode)
-    print("all ok (base and v3)")
+    print("all ok (base, v3 and tiny)")
     sys.exit(0)
 cfg = CONFIGS[which]
 
@@ -92,6 +98,7 @@ def wait(jid, limit=60):
 
 
 route, model = cfg["MUX_SINGULARITY_ROUTE"], cfg["MUX_SINGULARITY_MODEL"]
+ACC = cfg.get("MUX_H3_ACCELERATION", "maximum")
 s, j = call("GET", "/health")
 assert s == 200 and j["data"][0]["id"] == model, j
 PROMPT = "subject_definitions:\n<Subject 1> is the woman in <Picture 1>.\n\nsummary:\n[reference generation] She does a goblet squat."
@@ -102,13 +109,14 @@ s, j = call("POST", "/v1/videos/generations", BASE)
 assert s == 202 and j["model"] == model, (s, j)
 d = wait(j["id"])
 assert d["status"] == "succeeded" and not d.get("label_burned"), d
-assert d["stats"]["acceleration"] == "maximum" and d["stats"]["seconds"] >= 0, d
+assert d["stats"]["acceleration"] == ACC and d["stats"]["seconds"] >= 0, d
 got = json.load(open(os.path.join(tmp, "argv.json")))
 a = got["argv"]
 assert a[:4] == ["video", "generate", "--model-root", model_dir], a
 assert [a[i + 1] for i, x in enumerate(a) if x == "--reference"] == [f"image:{os.path.join(os.path.dirname(a[a.index('--output') + 1]), n)}" for n in ("ref1.png", "ref2.png")], a
 pairs = {a[i]: a[i + 1] for i in range(len(a) - 1) if a[i].startswith("--") and a[i] not in ("--progress-json", "--")}
-assert (pairs["--num-frames"], pairs["--width"], pairs["--height"], pairs["--seed"], pairs["--h3-acceleration"]) == ("107", "512", "320", "9", "maximum"), pairs
+assert (pairs["--num-frames"], pairs["--width"], pairs["--height"], pairs["--seed"], pairs["--h3-acceleration"]) == ("107", "512", "320", "9", ACC), pairs
+assert pairs.get("--steps") == cfg.get("MUX_H3_POINTS"), pairs   # H3-Tiny: the 7-point schedule its AdaLN table holds
 assert "--progress-json" in a and a[-2:] == ["--", PROMPT], a
 assert got["models"] == os.path.join(tmp, "store"), got
 s, data = call("GET", f"/v1/videos/{j['id']}/content")
@@ -124,8 +132,11 @@ d = wait(j["id"])
 assert d["status"] == "succeeded" and d["label_burned"] is True and d["stats"]["acceleration"] == "quality", d
 ok("the 256x160 smoke size, acceleration asked for, a label when asked")
 
-for change, word in [({"model": "video-singularity"}, route), ({"size": "640x352"}, "size"), ({"acceleration": "fast"}, "acceleration"),
-                     ({"x2": True}, "x2"), ({"steps": 8}, "steps"), ({"reference_images_b64": []}, "reference_images_b64")]:
+bad = [({"model": "video-singularity"}, route), ({"size": "640x352"}, "size"), ({"acceleration": "fast"}, "acceleration"),
+       ({"x2": True}, "x2"), ({"steps": 8}, "steps"), ({"reference_images_b64": []}, "reference_images_b64")]
+if which == "tiny":
+    bad += [({"acceleration": "maximum"}, "acceleration")]   # block reuse would skip some of its 6 steps
+for change, word in bad:
     s, j = call("POST", "/v1/videos/generations", {**BASE, **change})
     assert s == 400 and word in j["error"]["message"], (change, s, j)
 ok("400s: other routes' names and sizes, unknown acceleration, Shuttrr's x2/steps")

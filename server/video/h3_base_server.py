@@ -18,6 +18,11 @@ Environment (beside singularity_server.py's MUX_SINGULARITY_* ones, which this f
   MUX_MERE_RUN            the mere.run binary (~/.mux/mere-run/bin/mere.run)
   MUX_MERE_MODELS         mere.run's model store (~/.mux/mere-run/models; mux never pulls into it)
   MUX_H3_ACCELERATION     quality | balanced | maximum (maximum: the lane mere.run measured; a request may ask another)
+  MUX_H3_ACCELERATIONS    the ones a request may ask for (all three; H3-Tiny: quality only, its 6 steps skip nothing)
+  MUX_H3_POINTS           mere.run's --steps (schedule points) for a model distilled to one schedule (H3-Tiny: 7)
+
+The same file also serves H3-Tiny 17B few-step (route `video-h3-tiny`, deploy/video-h3-tiny.sh, docs/video-h3-tiny.md):
+the pruned 42-block transformer converted by mux, with an AdaLN table for its 6-step schedule.
 
   POST /v1/videos/generations {model: "video-h3-base", prompt, reference_images_b64: [1–9 pictures], seed?,
        seconds (1–10), size ("512x320" | "320x512" | "256x160" | "160x256" | "864x480" | "480x864"), audio?, label?,
@@ -44,8 +49,11 @@ vs = sg.vs
 
 MERE = os.path.expanduser(os.environ.get("MUX_MERE_RUN", "~/.mux/mere-run/bin/mere.run"))
 MERE_MODELS = os.path.expanduser(os.environ.get("MUX_MERE_MODELS", "~/.mux/mere-run/models"))
-ACCELERATIONS = ("quality", "balanced", "maximum")
+ACCELERATIONS = tuple(a.strip() for a in os.environ.get("MUX_H3_ACCELERATIONS", "quality,balanced,maximum").split(",") if a.strip())
 ACCELERATION = os.environ.get("MUX_H3_ACCELERATION", "maximum")
+# A distilled model runs one fixed schedule, the one its AdaLN table was built for (H3-Tiny few-step: 6 evaluations,
+# 7 points); unset, mere.run picks its own
+POINTS = int(os.environ["MUX_H3_POINTS"]) if os.environ.get("MUX_H3_POINTS") else None
 if ACCELERATION not in ACCELERATIONS:
     raise SystemExit(f"MUX_H3_ACCELERATION must be one of {', '.join(ACCELERATIONS)} (got {ACCELERATION})")
 # How far each mere.run stage takes the job's progress (0–1): the denoise is nearly all of the time
@@ -81,6 +89,8 @@ def command(req, refs, out_path):
     cmd = [MERE, "video", "generate", "--model-root", sg.MODEL_DIR]
     for p in refs:
         cmd += ["--reference", f"image:{p}"]
+    if POINTS:
+        cmd += ["--steps", str(POINTS)]
     cmd += ["--num-frames", str(req["frames"]), "--width", str(w), "--height", str(h), "--seed", str(req["seed"]),
             "--h3-acceleration", req["acceleration"], "--progress-json", "--output", out_path, "--", req["prompt"]]
     return cmd

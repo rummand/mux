@@ -15,6 +15,7 @@ The H3 family on mux now (one comparison plan for all four: [below](#comparing-t
 | `video-h3` | `fasth3-omni-8step` | FastVideo's own 8-step Ref2VA distill | 8 (distilled) | Shuttrr | this file |
 | `video-h3-base` | `minimax-h3-base-ref2va` | MiniMax's full base Ref2VA, int8 | released schedule (9–21 points) | mere.run | `video-h3-base.md` |
 | `video-h3-v3` | `minimax-h3-singularity-v3` | Singularity V3: base Ref2VA fine-tune + FL2VA merge | released schedule | mere.run | `video-h3-v3.md` |
+| `video-h3-tiny` | `minimax-h3-tiny-17b-fewstep` | H3-Tiny: base Ref2VA pruned to 17B (42 blocks), MeanFlow few-step | 6 (distilled) | mere.run (+ a 42-block patch) | `video-h3-tiny.md` |
 
 ## Why it was added
 

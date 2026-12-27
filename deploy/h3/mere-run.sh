@@ -7,6 +7,18 @@ MERE_SRC="$MUX_HOME/src/mere-run"
 MERE_HOME="$MUX_HOME/mere-run"
 MERE="$MERE_HOME/bin/mere.run"
 MERE_MODELS="$MERE_HOME/models"   # mere.run's own model store: mux never pulls into it (the weights are passed by path)
+# mux's one change to mere.run's source (MERE_PATCH names it in the build stamp): MiniMax-H3's config check accepts 1 to
+# 50 blocks, not exactly 50, so the pruned H3-Tiny 17B (42 blocks, video-h3-tiny) loads. Every other dimension check,
+# the 14336-wide FFN of the fused kernels included, stays. A 50-block model runs exactly as before.
+MERE_PATCH=p1-layers
+mere_patch() {
+  f="$MERE_SRC/Sources/MereRunH3Model/MiniMaxH3Configuration.swift"
+  grep -q 'num_layers must be 1 to 50' "$f" && return 0
+  grep -q 'if layerCount != 50 { issues.append("num_layers must be 50") }' "$f" || { echo "✗ mere.run's H3 config check moved: update mere_patch in deploy/h3/mere-run.sh"; exit 1; }
+  sed -i '' 's/if layerCount != 50 { issues.append("num_layers must be 50") }/if layerCount < 1 || layerCount > 50 { issues.append("num_layers must be 1 to 50") }/' "$f"
+  grep -q 'num_layers must be 1 to 50' "$f" || { echo "✗ mere_patch did not apply"; exit 1; }
+  echo "  patched: MiniMax-H3 config accepts 1 to 50 blocks ($MERE_PATCH)"
+}
 
 # mere_watch <what> <command…>: run it in mere.run's source tree, its output appended to $LOG; print a line every 5 min
 # with the log's newest line; kill it (its whole process group) if the log has not grown for MERE_QUIET_MIN (15) minutes.
@@ -59,12 +71,13 @@ mere_clear_stale() {
 }
 
 mere_build() {
-  if [ -x "$MERE" ] && [ -f "$MERE_HOME/bin/.built-$MERE_REV" ]; then echo "  built before: $MERE"; return 0; fi
+  if [ -x "$MERE" ] && [ -f "$MERE_HOME/bin/.built-$MERE_REV-$MERE_PATCH" ]; then echo "  built before: $MERE"; return 0; fi
   command -v xcodebuild >/dev/null || { echo "✗ Xcode is needed to build mere.run (App Store, then: sudo xcode-select -s /Applications/Xcode.app)"; exit 1; }
   git lfs version >/dev/null 2>&1 || { echo "✗ Git LFS is needed (brew install git-lfs)"; exit 1; }
   xcodebuild -showComponent MetalToolchain >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain || true
   [ -d "$MERE_SRC/.git" ] || git clone -q "$MERE_REPO" "$MERE_SRC"
-  if [ "$(git -C "$MERE_SRC" rev-parse HEAD)" != "$MERE_REV" ]; then git -C "$MERE_SRC" fetch -q origin; git -C "$MERE_SRC" checkout -q "$MERE_REV"; fi
+  if [ "$(git -C "$MERE_SRC" rev-parse HEAD)" != "$MERE_REV" ]; then git -C "$MERE_SRC" checkout -q -- Sources; git -C "$MERE_SRC" fetch -q origin; git -C "$MERE_SRC" checkout -q "$MERE_REV"; fi
+  mere_patch
   git -C "$MERE_SRC" lfs install --local >/dev/null && git -C "$MERE_SRC" lfs pull
   mkdir -p "$MERE_HOME/bin" "$MERE_MODELS"
   LOG="$MUX_HOME/logs/mere-run-build.log"; : > "$LOG"
@@ -88,6 +101,6 @@ mere_build() {
   mere_watch "build" env MERERUN_INSTALL_BIN_DEST="$MERE" "$MERE_SRC/scripts/install-local.sh" \
     || { echo "✗ the mere.run build failed: ./deploy/log-tail.sh mere-run-build"; tail -15 "$LOG"; exit 1; }
   "$MERE" --version >/dev/null || { echo "✗ the built mere.run does not run"; exit 1; }
-  rm -f "$MERE_HOME/bin"/.built-*; touch "$MERE_HOME/bin/.built-$MERE_REV"
+  rm -f "$MERE_HOME/bin"/.built-*; touch "$MERE_HOME/bin/.built-$MERE_REV-$MERE_PATCH"
   echo "  $("$MERE" --version 2>/dev/null | head -1)"
 }
