@@ -27,7 +27,23 @@ def sample_ok(boxes, kp, sc, size):
     return bool(single), bool(whole), bool(frontal), float(hs[0] / h if hs else 0.0)
 
 
+def merge_picks(pick, found):
+    """The private list of picks: earlier ones first, then each new video once, the best stretch first. Prints counts
+    and scores only (never a video's address)."""
+    old = json.load(open(pick)) if os.path.exists(pick) and os.path.getsize(pick) else []
+    old = old if isinstance(old, list) else [old]
+    new = sorted((json.loads(x) for x in open(found) if x.strip()), key=lambda p: -p["score"])
+    ids = {p["id"] for p in old}
+    lst = old + [p for p in new if p["id"] not in ids]
+    json.dump(lst, open(pick, "w"))
+    print("  picks: %d kept (%d new); scores %s" % (len(lst), len(lst) - len(old), [round(p.get("score", 0), 2) for p in lst]))
+    return lst
+
+
 def main(argv):
+    if argv and argv[0] == "--merge-picks":
+        merge_picks(argv[1], argv[2])
+        return 0
     import cv2
     from rtmlib import YOLOX, RTMPose
     video, models = argv[:2]

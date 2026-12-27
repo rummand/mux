@@ -101,6 +101,10 @@ def main(path):
              "engine": lm.get("engine", "mediapipe")}
     if root:
         stats.update(root=root, focal=lm.get("focal_how"), steps=lm.get("steps"))
+    if lm.get("cut"):      # source frames cut at the start and the end (a far or unclear walker)
+        stats["cut"] = lm["cut"]
+    if lm.get("legs_held"):
+        stats["legs"] = lm["legs_held"]
     out = ML.pack(c)
     ML.check_clip(out)
     json.dump(out, open(job["out"], "w"), separators=(",", ":"))

@@ -127,8 +127,10 @@ class Root(unittest.TestCase):
         r = L["root"]
         travel = math.hypot(r[-1][0] - r[0][0], r[-1][2] - r[0][2])
         self.assertEqual(L["focal_how"], "steps")
-        self.assertLess(abs(L["focal"] - F) / F, 0.1, L["focal"])
-        self.assertLess(abs(L["focal_fit"] - F) / F, 0.1, "with true depths the standing foot's fit agrees")
+        # the synthetic step is 0.667 legs against the prior's 0.70 (5 %), and stances are counted to the frame
+        self.assertLess(abs(L["focal"] - F) / F, 0.12, L["focal"])
+        raw = P3.landmarks_from_lift(mb, kp2d, feet, (W, H), 30, leg_m=0.9, knee_fix=False)
+        self.assertLess(abs(raw["focal_fit"] - F) / F, 0.1, "with true depths the standing foot's fit agrees")
         self.assertLess(abs(travel - true_travel) / true_travel, 0.1, (travel, true_travel))
         self.assertLess(r[-1][2], r[0][2], "toward the camera: depth falls")
         self.assertLess(L["slide"], 0.2)
@@ -207,6 +209,80 @@ class Hands(unittest.TestCase):
         with self.assertRaises(ML.BadInput):
             ML.check_clip(c)
 
+
+
+class Readable(unittest.TestCase):
+    def test_score_scale_is_rtmws(self):
+        self.assertEqual(P3.score_to_conf(5.0), 1.0)
+        self.assertAlmostEqual(P3.score_to_conf(1.0), 0.2)
+
+    def test_far_frames_are_cut_at_the_ends(self):
+        def person(tall, score=5.0):
+            return [[0.0, H / 2 - tall * H / 2 + j * tall * H / 16, score] for j in range(17)]
+        seq = [person(0.3)] * 20 + [person(0.6)] * 60 + [person(0.6, 0.5)] * 5 + [person(0.7)] * 40 + [None] * 3
+        ok = P3.readable(seq, (W, H))
+        self.assertEqual(ok[:20], [False] * 20)
+        self.assertFalse(any(ok[80:85]), "unclear frames inside")
+        self.assertEqual(P3.keep_span(ok, 30), (20, 125))
+        self.assertEqual(P3.keep_span(ok[:30], 30), (0, 30), "never below two seconds")
+
+
+class WalkLegs(unittest.TestCase):
+    def test_hampel_takes_out_a_spike(self):
+        xs = [0.1 * math.sin(i / 5) for i in range(40)]
+        xs[17] += 0.5
+        out, hit = P3.hampel(xs)
+        self.assertEqual(hit, 1)
+        self.assertLess(abs(out[17] - xs[16]), 0.05)
+
+    def _frames(self):
+        pose, feet = walker(toward=True)
+        kp2d, mb = project(pose)
+        return P3.landmarks_from_lift(mb, kp2d, feet, (W, H), 30, leg_m=0.9, walk_filter=False)["frames"]
+
+    @staticmethod
+    def _knee(f, s):
+        hip, knee, ank = (f[ML.MP[f"{n}_{s}"]] for n in ("hip", "knee", "ankle"))
+        a, b = ML.vnorm(ML.vsub(knee, hip)), ML.vnorm(ML.vsub(ank, knee))
+        return math.degrees(math.acos(max(-1, min(1, ML.vdot(a, b)))))
+
+    def test_a_walk_in_range_is_left_alone(self):
+        fr = self._frames()
+        before = [[list(p) for p in f] for f in fr]
+        got = P3.walk_legs(fr, knee_max=100, flex_max=80, ext_max=80)   # the synthetic walker crouches (knee 47–94°)
+        self.assertEqual(got["knee_held"], 0)
+        self.assertEqual(got["hip_held"], 0)
+        worst = max(ML.vlen(ML.vsub(a, b)) for fa, fb in zip(before, fr) for a, b in zip(fa, fb))
+        self.assertLess(worst, 0.02)
+
+    def test_a_kick_is_folded_back_and_a_spike_cleared(self):
+        fr = self._frames()
+        i = 70
+        f = fr[i]
+        knee = tuple(f[ML.MP["knee_r"]])
+        # the lower leg kicked up behind to the knee's height (a misread back foot), for one frame
+        for nm in ("ankle_r", "heel_r", "toe_r"):
+            p = f[ML.MP[nm]]
+            f[ML.MP[nm]] = [p[0], knee[1], knee[2] + (knee[1] - p[1]) + 0.05]
+        got = P3.walk_legs(fr)
+        self.assertGreater(got["spikes"], 0)
+        for g in fr:
+            for s in "lr":
+                self.assertLessEqual(self._knee(g, s), P3.WALK_KNEE_MAX + 0.5)
+        self.assertGreater(fr[i][ML.MP["ankle_r"]][1] - fr[i][ML.MP["knee_r"]][1], 0.15, "the foot back below the knee")
+
+    def test_knee_and_hip_are_held(self):
+        fr = self._frames()
+        for g in fr[40:80]:                                  # a long high-knee stretch (not a spike): held, not cleared
+            hip, knee = g[ML.MP["hip_l"]], g[ML.MP["knee_l"]]
+            L = ML.vlen(ML.vsub(knee, hip))
+            g[ML.MP["knee_l"]] = [hip[0], hip[1] + 0.3 * L, hip[2] - 0.95 * L]   # thigh ~72° forward (toward the camera)
+        got = P3.walk_legs(fr)
+        self.assertGreater(got["hip_held"], 30)
+        for g in fr[40:80]:
+            hip, knee = g[ML.MP["hip_l"]], g[ML.MP["knee_l"]]
+            th = ML.vsub(knee, hip)
+            self.assertLess(math.degrees(math.atan2(-th[2], th[1])), P3.WALK_HIP_FLEX_MAX + 6)
 
 if __name__ == "__main__":
     unittest.main()

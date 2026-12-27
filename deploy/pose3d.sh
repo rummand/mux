@@ -14,7 +14,7 @@
 #   ./deploy/pose3d.sh --yt-pick WORDS  YouTube's first 8 results for WORDS: a minute of each (≤ 480p, no sound) scanned
 #                                     for a stretch where one person walks toward the camera, whole and facing it;
 #                                     each video deleted after its scan; the best kept in a private file (never printed)
-#   ./deploy/pose3d.sh --yt-learn [ENGINE] the picked stretch learned through the scene server's route (the video
+#   ./deploy/pose3d.sh --yt-learn [ENGINE] [N] the picked stretch learned through the scene server's route (the video
 #                                     deleted at once), then 5 s full-body on the Performer shaped by ACT_BODY_SHAPE
 #                                     (JSON {macros, targets}; never printed); mp4 and sheet back as B64/SHEET blocks
 # Downloads go to the external drive (owner's rule). Nothing about a video is logged beyond counts.
@@ -78,8 +78,10 @@ learn() {  # learn VIDEO ENGINE OUT.json: learn_motion.py on a copy of the video
   printf '{"out":"%s/clip.json","model":"%s","max_seconds":30,"fps":24,"kind":"video","video":"%s/video.mp4","engine":"%s","pose3d":{"python":"%s","models":"%s"}}' \
     "$T" "$WORKS/models/pose_landmarker_heavy.task" "$T" "$2" "$VENV/bin/python" "$MODELS" > "$T/job.json"
   t0=$(date +%s)
-  "$MPY" -I "$ROOT/server/rig/learn_motion.py" "$T/job.json" 2>&1 | grep -E '^MUX (stats|landmarks|joints2d|lifted|error)|Error' | sed 's/^MUX /    /'
+  "$MPY" -I "$ROOT/server/rig/learn_motion.py" "$T/job.json" 2>&1 | grep -E '^MUX (stats|landmarks|joints2d|lifted|readable|error)|Error' | sed 's/^MUX /    /' | tee "$T/log"
   echo "    $(( $(date +%s) - t0 )) s"
+  # the source frames the learner cut at the start (a far walker): the measure compares from there
+  sed -n 's/^    stats //p' "$T/log" | "$PY" -I -c 'import json,sys;print((json.loads(sys.stdin.read() or "{}").get("cut") or [0])[0])' > "$3.skip" 2>/dev/null || echo 0 > "$3.skip"
   [ -s "$T/clip.json" ] && cp "$T/clip.json" "$3"; rm -rf "$T"
 }
 
@@ -142,7 +144,7 @@ case "${1:-}" in
     for e in mediapipe rtmw-motionbert; do
       echo "  learned by $e"
       learn "$W/$v/walk.mp4" "$e" "$W/$v-$e.json"
-      [ -s "$W/$v-$e.json" ] && echo "MEASURE $v $e $(cd "$ROOT/server/rig" && "$PY" -I pose3d_measure.py "$W/truth.json" "$W/$v-$e.json")"
+      [ -s "$W/$v-$e.json" ] && echo "MEASURE $v $e $(cd "$ROOT/server/rig" && "$PY" -I pose3d_measure.py "$W/truth.json" "$W/$v-$e.json" --skip "$(cat "$W/$v-$e.json.skip" 2>/dev/null || echo 0)")"
     done
   done
   echo "→ on the Performer: the truth, then each learned walk (front-view learning first)"
@@ -180,19 +182,27 @@ case "${1:-}" in
     rm -f "$S"/v.*
     echo "  $n: $R"
     sc=$(printf %s "$R" | js 'console.log(j.best ? j.best.score : -1)' 2>/dev/null || echo -1)
-    if [ "$(echo "$sc > $BS" | bc)" = 1 ]; then BS=$sc; BEST=$(printf %s "$R" | js "console.log(JSON.stringify({id: '$id', start: $a + j.best.start, end: $a + j.best.end}))"); fi
+    if [ "$(echo "$sc > 0" | bc)" = 1 ]; then
+      printf %s "$R" | js "console.log(JSON.stringify({id: '$id', start: $a + j.best.start, end: $a + j.best.end, score: j.best.score}))" >> "$S/found.txt"
+      BEST=1
+    fi
   done < "$S/ids.txt"
+  [ -n "$BEST" ] || { rm -rf "$S"; echo "✗ no stretch with one whole person walking toward the camera"; exit 1; }
+  # every video with a stretch joins the private list of picks (one per video, earlier picks kept first)
+  ( umask 077; "$PY" -I "$ROOT/server/rig/pose3d_scan.py" --merge-picks "$PICK" "$S/found.txt" )
   rm -rf "$S"
-  [ -n "$BEST" ] || { echo "✗ no stretch with one whole person walking toward the camera"; exit 1; }
-  ( umask 077; printf %s "$BEST" > "$PICK" )
-  echo "  picked: result score $BS, $(printf %s "$BEST" | js 'console.log((j.end - j.start).toFixed(1) + " s")') (kept in a private file)"
   exit 0 ;;
 --yt-learn)
-  ENGINE=${2:-rtmw-motionbert}
+  ENGINE=${2:-rtmw-motionbert}; IDX=${3:-0}
   [ -s "$PICK" ] || { echo "✗ run --yt-pick first"; exit 1; }
+  ONE=$("$PY" -I -c "import json;l=json.load(open('$PICK'));l=l if isinstance(l,list) else [l];i=int('$IDX');print(json.dumps(l[i]) if i<len(l) else '')")
+  [ -n "$ONE" ] || { echo "✗ no pick $IDX"; exit 1; }
   reload_scene
   W="$WORKS/pose3d-yt-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$W"
-  BODY=$(js "console.log(JSON.stringify({youtube_url: 'https://www.youtube.com/watch?v=' + j.id, start: j.start, end: j.end, engine: '$ENGINE', name: 'Runway walk (learned, $ENGINE)'}))" < "$PICK")
+  BODY=$(js "console.log(JSON.stringify({youtube_url: 'https://www.youtube.com/watch?v=' + j.id, start: j.start, end: j.end, engine: '$ENGINE', name: 'Runway walk $IDX (learned, $ENGINE)'}))" <<EOF
+$ONE
+EOF
+)
   JOB=$(curl -s -X POST -H "content-type: application/json" -d "$BODY" "http://127.0.0.1:8319/v1/scenes/motions/learn" | js 'console.log(j.id || ("ERR " + JSON.stringify(j.error)))')
   case "$JOB" in ERR*) echo "✗ $JOB"; exit 1 ;; esac
   echo "→ learning ($ENGINE)"
@@ -207,6 +217,12 @@ case "${1:-}" in
   MID=$(printf %s "$ST" | js 'console.log(j.stats.motion_id)')
   curl -s "http://127.0.0.1:8319/v1/scenes/motions/$MID" > "$W/clip.json"
   "$PY" -I -c "import json;c=json.load(open('$W/clip.json'));print('  clip:', c.get('frames'), 'frames', c.get('error', ''))"
+  # the walk starts 3.5 m further down the room, so the sofa and table at its far end stay small behind her
+  "$PY" -I -c "
+import json; p='$W/clip.json'; c=json.load(open(p))
+c['hips']=[[h[0], h[1] - 3.5, h[2]] for h in c['hips']]
+c['feet']={k: [[q[0], q[1] - 3.5, q[2]] for q in v] for k, v in c['feet'].items()}
+json.dump(c, open(p, 'w'))"
   echo "→ 5 s full-body on the Performer"
   render "$W/clip.json" "$W/r" seconds=5
   ffmpeg -v error -y -i "$W/r/walk.mp4" -vf "select='not(mod(n\,10))',scale=448:-2,tile=4x3" -frames:v 1 "$W/sheet.jpg"

@@ -159,17 +159,51 @@ def fill_gaps(seq):
     return out, len(good) / len(seq)
 
 
-def score_to_conf(s, full=0.6):
-    """RTMW's scores (not 0..1; a clear joint scores 0.6 and up on our renders) → MotionBERT's 0..1 confidence."""
+RTMW_FULL = 5.0      # RTMW's scores run about 0–10 (SimCC peaks, not probabilities); a clearly seen joint scores 5 and up
+
+
+def score_to_conf(s, full=RTMW_FULL):
+    """RTMW's score → MotionBERT's 0..1 confidence: a joint scoring `full` or more is sure."""
     return max(0.0, min(1.0, s / full))
 
 
-def mb_input(seq17, size, full=0.6):
+def mb_input(seq17, size, full=RTMW_FULL):
     """17 × [x, y, score] per frame (pixels) → MotionBERT's input: x, y about the picture's centre in units of half the
     short side (its "pixel" mode, which keeps the person's size, so the depth path survives), confidence 0..1."""
     w, h = size
     u = min(w, h) / 2.0
     return [[[(p[0] - w / 2) / u, (p[1] - h / 2) / u, score_to_conf(p[2], full)] for p in f] for f in seq17]
+
+
+MIN_HEIGHT = 0.45     # a walker shorter than this share of the picture is too small to read a leg from
+MIN_SCORE = 2.0       # nor one whose body points score this little on average (RTMW's scale)
+
+
+def readable(seq17, size, min_height=MIN_HEIGHT, min_score=MIN_SCORE):
+    """Per frame, whether the walker is big and clear enough to learn from: the body from the head's top to the lower
+    ankle at least `min_height` of the picture, and the 17 points' mean score at least `min_score`."""
+    h = size[1]
+    out = []
+    for f in seq17:
+        if f is None:
+            out.append(False)
+            continue
+        ys = [p[1] for p in f]
+        tall = (max(ys) - min(ys)) / h
+        out.append(tall >= min_height and sum(p[2] for p in f) / len(f) >= min_score)
+    return out
+
+
+def keep_span(ok, fps, min_s=2.0):
+    """The frames to learn from [a, b): unreadable frames at the start and the end are cut (a far walker at the start of
+    a walk toward the camera), unless that leaves less than `min_s` seconds. Unreadable frames inside are left to the
+    caller to fill."""
+    n = len(ok)
+    a = next((i for i in range(n) if ok[i]), n)
+    b = next((i for i in range(n - 1, -1, -1) if ok[i]), -1) + 1
+    if b - a < min_s * fps:
+        return 0, n
+    return a, b
 
 
 def windows(n, length=MB_LEN, overlap=60):
@@ -335,12 +369,161 @@ def fix_limb_depth(rel, chains=LEG_CHAINS, q=0.9):
     return rel
 
 
+def knee_depth(rel, q=0.9, min_short=0.9):
+    """The lower leg's depth rebuilt from its length where the picture shows it shortened, bending the way a knee
+    bends. MotionBERT gives a lower leg swinging back from the knee about half its depth seen from the front (the
+    picture's lower leg shrinks to a third of the thigh's, the lift's knee bends 15°). Where the lower leg's
+    picture-plane part is shorter than `min_short` of its length (its `q`-quantile over the clip), its depth is
+    rebuilt from the length, and of the two depths the one that bends the knee backward (the hinge about the body's
+    left-right axis, the shin behind the thigh's line) is kept; the ankle moves, the thigh stays. In place; returns how
+    many lower legs were rebuilt."""
+    n = len(rel)
+    # the body's forward, one sign for the clip: the nose is ahead of the head's top
+    votes, frames_ax = 0.0, []
+    for f in rel:
+        down = ML.vnorm(ML.vsub(f[J["root"]], f[J["thorax"]]))
+        lat = ML.vsub(f[J["hip_l"]], f[J["hip_r"]])
+        lat = ML.vnorm(ML.vsub(lat, ML.vscale(down, ML.vdot(lat, down))))
+        fwd = ML.vnorm(_cross(down, lat))
+        votes += ML.vdot(ML.vsub(f[J["nose"]], f[J["head"]]), fwd)
+        frames_ax.append((down, fwd))
+    sgn = 1.0 if votes >= 0 else -1.0
+    done = 0
+    for side in "lr":
+        ih, ik, ia = J["hip_" + side], J["knee_" + side], J["ankle_" + side]
+        lens = sorted(ML.vlen(ML.vsub(f[ia], f[ik])) for f in rel)
+        L = lens[min(n - 1, int(q * n))]
+        for f, (down, fwd) in zip(rel, frames_ax):
+            d = ML.vsub(f[ia], f[ik])
+            xy2 = d[0] * d[0] + d[1] * d[1]
+            if xy2 >= (min_short * L) ** 2:
+                continue
+            dz = math.sqrt(L * L - xy2)
+            th = ML.vsub(f[ik], f[ih])
+            back = ML.vscale(fwd, -sgn)
+            hinge = _cross(down, back)              # a knee bending backward turns the shin about this, from the thigh
+            best = max(((d[0], d[1], z) for z in (dz, -dz)), key=lambda c: ML.vdot(_cross(th, c), hinge))
+            f[ia] = ML.vadd(f[ik], best)
+            done += 1
+    return done
+
+
+# a walk's legs (Perry & Burnfield, Gait Analysis): the knee bends to about 60–65° in swing, the hip flexes about 30°
+WALK_KNEE_MAX = 65.0
+WALK_HIP_FLEX_MAX = 35.0
+WALK_HIP_EXT_MAX = 25.0
+MP_LEG = {"l": (23, 25, 27, 29, 31), "r": (24, 26, 28, 30, 32)}   # hip, knee, ankle, heel, toe in MediaPipe's 33
+
+
+def _rotate_about(p, c, axis, ang):
+    """p rotated by `ang` radians about the line through c along unit `axis` (Rodrigues)."""
+    v = ML.vsub(p, c)
+    k = axis
+    cs, sn = math.cos(ang), math.sin(ang)
+    kv = ML.vdot(k, v)
+    cr = (k[1] * v[2] - k[2] * v[1], k[2] * v[0] - k[0] * v[2], k[0] * v[1] - k[1] * v[0])
+    return tuple(c[i] + v[i] * cs + cr[i] * sn + k[i] * kv * (1 - cs) for i in range(3))
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def hampel(xs, half=3, k=3.0):
+    """Single-frame spikes out: a value further than `k` scaled MADs from its window's median takes the median.
+    Returns the new list and how many were replaced."""
+    n, out, hit = len(xs), list(xs), 0
+    for i in range(n):
+        w = sorted(xs[max(0, i - half):i + half + 1])
+        med = w[len(w) // 2]
+        mad = sorted(abs(x - med) for x in w)[len(w) // 2] * 1.4826
+        if abs(xs[i] - med) > k * max(mad, 1e-6) and abs(xs[i] - med) > 0.02:
+            out[i] = med
+            hit += 1
+    return out, hit
+
+
+def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_max=WALK_HIP_EXT_MAX):
+    """The legs of a walk kept to what a walk does, on the 33 MediaPipe-style points (x right, y down, z away), in place,
+    before the clip is built: first each leg point's offset from the joint above is cleared of single-frame spikes
+    (Hampel, per coordinate), then the thigh's swing in the body's sagittal plane is held to `flex_max` forward and
+    `ext_max` back, and the knee's bend to `knee_max` (a lifted lower leg is folded back down about the knee, the foot
+    with it). Returns counts: spikes replaced, frames held at the hip, frames held at the knee."""
+    n = len(frames)
+    fr = [[tuple(p) for p in f] for f in frames]
+    spikes = 0
+    # spikes: each joint relative to its parent (knee to hip, ankle to knee, heel and toe to ankle)
+    for leg in MP_LEG.values():
+        hip, knee, ank, heel, toe = leg
+        for child, par in ((knee, hip), (ank, knee), (heel, ank), (toe, ank)):
+            rel = [ML.vsub(f[child], f[par]) for f in fr]
+            cols = []
+            for c in range(3):
+                col, h = hampel([r[c] for r in rel])
+                cols.append(col)
+                spikes += h
+            moved = [ML.vsub(tuple(cols[c][i] for c in range(3)), rel[i]) for i in range(n)]
+            below = {knee: (knee, ank, heel, toe), ank: (ank, heel, toe), heel: (heel,), toe: (toe,)}[child]
+            for i in range(n):
+                if ML.vlen(moved[i]) > 1e-9:
+                    for j in below:
+                        fr[i][j] = ML.vadd(fr[i][j], moved[i])
+    # the body's frame: forward is the side the toes point to (one sign for the whole clip)
+    sgn_votes = 0.0
+    axes = []
+    for f in fr:
+        mid_hip = ML.vscale(ML.vadd(f[23], f[24]), 0.5)
+        mid_sh = ML.vscale(ML.vadd(f[11], f[12]), 0.5)
+        down = ML.vnorm(ML.vsub(mid_hip, mid_sh))
+        lat = ML.vsub(f[23], f[24])
+        lat = ML.vnorm(ML.vsub(lat, ML.vscale(down, ML.vdot(lat, down))))
+        fwd = ML.vnorm(_cross(down, lat))
+        for t, hl in ((31, 29), (32, 30)):
+            sgn_votes += ML.vdot(ML.vsub(f[t], f[hl]), fwd)
+        axes.append((down, lat, fwd))
+    sgn = 1.0 if sgn_votes >= 0 else -1.0
+    held_hip = held_knee = 0
+    for i, f in enumerate(fr):
+        down, lat, fwd = axes[i]
+        fwd = ML.vscale(fwd, sgn)
+        side_axis = ML.vnorm(_cross(down, fwd))       # rotating about this turns down toward fwd (or away)
+        for leg in MP_LEG.values():
+            hip, knee, ank, heel, toe = leg
+            chain = (knee, ank, heel, toe)
+            th = ML.vsub(f[knee], f[hip])
+            a = math.degrees(math.atan2(ML.vdot(th, fwd), ML.vdot(th, down)))   # + flexion, − extension
+            lim = flex_max if a > 0 else -ext_max
+            if abs(a) > abs(lim):
+                ang = math.radians(lim - a)
+                # positive angle about side_axis turns down toward fwd: check the direction once, numerically
+                t1 = _rotate_about(ML.vadd(f[hip], down), f[hip], side_axis, 0.1)
+                if ML.vdot(ML.vsub(t1, f[hip]), fwd) < 0:
+                    ang = -ang
+                for j in chain:
+                    f[j] = _rotate_about(f[j], f[hip], side_axis, ang)
+                held_hip += 1
+            th = ML.vsub(f[knee], f[hip])
+            sh = ML.vsub(f[ank], f[knee])
+            bend = math.degrees(math.acos(max(-1.0, min(1.0, ML.vdot(ML.vnorm(th), ML.vnorm(sh))))))
+            if bend > knee_max:
+                ax = _cross(th, sh)
+                if ML.vlen(ax) > 1e-9:
+                    ax = ML.vnorm(ax)
+                    ang = -math.radians(bend - knee_max)      # back toward the thigh's line
+                    for j in (ank, heel, toe):
+                        f[j] = _rotate_about(f[j], f[knee], ax, ang)
+                    held_knee += 1
+    for i in range(n):
+        frames[i] = [list(p) for p in fr[i]]
+    return {"spikes": spikes, "hip_held": held_hip, "knee_held": held_knee}
+
+
 def _up_rot(up):
     """The rotation turning `up` (picture axes) to straight up, (0, -1, 0)."""
     return ML.qarc(ML.vnorm(up), (0.0, -1.0, 0.0))
 
 
-def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, depth_fix=None):
+def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, depth_fix=None, walk_filter=True, knee_fix=None):
     """MotionBERT's 3D joints (T × 17 × 3, its units), the 2D joints (T × 17 × [x, y, score], pixels) and the other
     parts (T × `parts2d`: feet, hands, ears) → {frames: T × 33 MediaPipe-style world points in metres about the hips
     (x right, y down, z away, turned so the person stands upright), root: T × [x, y, z] the hips' path in the same axes
@@ -364,6 +547,11 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, d
     for f in rel:
         up = ML.vadd(up, ML.vnorm(ML.vsub(f[J["root"]], _mid(f[J["ankle_l"]], f[J["ankle_r"]]))))
     q = _up_rot(up if ML.vlen(up) > 1e-6 else (0, -1, 0))
+    if knee_fix is None:
+        import os
+        knee_fix = os.environ.get("MUX_POSE3D_KNEE", "1") == "1"
+    if knee_fix:           # after "up", which the lift's own ankles give best (their errors cancel over a walk)
+        knee_depth(rel)
     relU = [[ML.qrot(q, p) for p in f] for f in rel]
     ank_h = {sd: [-f[J[f"ankle_{sd}"]][1] for f in relU] for sd in "lr"}
     phases = stance_phases(ank_h)
@@ -394,11 +582,12 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, d
     span = (phases[-1][1] + phases[-1][2]) / 2 - (phases[0][1] + phases[0][2]) / 2 if steps else 0
     speed = steps * STEP_OF_LEG * leg_m / (span / fps) if span > 0 else 0.0
     frames = [mp_points(relU[i], feet[i] if feet else None, k[i], q, leg_m) for i in range(n)]
+    legs_held = walk_legs(frames) if steps >= 2 and walk_filter else None   # a walk: its legs kept to a walk's range
     curl = {sd: curl_track([finger_curl_deg(feet[i].get(f"hand_{sd}")) if feet and feet[i] else None for i in range(n)]) for sd in "lr"}
     return {"frames": frames, "root": root, "curl": curl, "stance": phases, "focal": f_px, "focal_how": how,
             "focal_fit": round(f_fit, 1) if fit_how == "fit" else None, "steps": steps, "step_speed": round(speed, 3),
             "slide": round(slide / travel, 3) if travel > 1e-6 else None, "leg_px": sum(L * U for L in legs) / n,
-            "up_tilt_deg": round(ML.qangle(q), 1)}
+            "up_tilt_deg": round(ML.qangle(q), 1), "legs_held": legs_held}
 
 
 def _depth_pick(v, length, prefer):

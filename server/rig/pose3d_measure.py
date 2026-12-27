@@ -114,4 +114,9 @@ def measure(truth, learned):
 
 
 if __name__ == "__main__":
-    print(json.dumps(measure(json.load(open(sys.argv[1])), json.load(open(sys.argv[2])))))
+    truth = json.load(open(sys.argv[1]))
+    if "--skip" in sys.argv:     # the learner cut this many source frames at the start: compare from there
+        k = int(sys.argv[sys.argv.index("--skip") + 1])
+        if k:
+            truth = ML.cut(truth, k, truth["frames"])
+    print(json.dumps(measure(truth, json.load(open(sys.argv[2])))))

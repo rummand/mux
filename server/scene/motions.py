@@ -32,7 +32,7 @@ PYTHON = os.environ.get("MUX_MOTION_PYTHON", os.path.join(MOTION_HOME, "venv", "
 YTDLP = os.environ.get("MUX_MOTION_YTDLP", os.path.join(MOTION_HOME, "venv", "bin", "yt-dlp"))
 POSE_MODEL = os.environ.get("MUX_MOTION_POSE_MODEL", os.path.join(MOTION_HOME, "models", "pose_landmarker_heavy.task"))
 LEARN_SCRIPT = os.path.join(RIG, "learn_motion.py")
-# The "rtmw-motionbert" engine (deploy/motion.sh --setup-pose3d): its own venv (torch, onnxruntime, rtmlib) and models
+# The "rtmw-motionbert" engine (deploy/pose3d.sh --setup): its own venv (torch, onnxruntime, rtmlib) and models
 # copied in from the drive (det.onnx, rtmw.onnx, motionbert/ with its code and weights)
 POSE3D_PYTHON = os.environ.get("MUX_MOTION_POSE3D_PYTHON", os.path.join(MOTION_HOME, "pose3d-venv", "bin", "python"))
 POSE3D_MODELS = os.environ.get("MUX_MOTION_POSE3D_MODELS", os.path.join(MOTION_HOME, "pose3d"))
@@ -326,7 +326,7 @@ def pose3d_missing():
     need = [POSE3D_PYTHON] + [os.path.join(POSE3D_MODELS, f) for f in ("det.onnx", "rtmw.onnx", "motionbert/best_epoch.bin",
                                                                        "motionbert/lib/model/DSTformer.py")]
     gone = [p for p in need if not os.path.isfile(p)]
-    return f"the rtmw-motionbert engine is not installed ({gone[0]}): run deploy/motion.sh --setup-pose3d" if gone else None
+    return f"the rtmw-motionbert engine is not installed ({gone[0]}): run deploy/pose3d.sh --setup" if gone else None
 
 
 def default_engine():

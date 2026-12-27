@@ -692,7 +692,7 @@ class Motions(unittest.TestCase):
             self.assertIn(words, e["error"]["message"])
         st, e, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4, "engine": "rtmw-motionbert"})
         self.assertEqual((st, e["error"]["type"]), (503, "backend_missing"))
-        self.assertIn("--setup-pose3d", e["error"]["message"])
+        self.assertIn("deploy/pose3d.sh --setup", e["error"]["message"])
         mode("fail")
         st, j, _ = call("POST", "/v1/scenes/motions/learn", {"video_b64": MP4})
         done = wait(j["id"])

@@ -1,7 +1,7 @@
 """A video → the walker's 3D joints, per frame, by the "rtmw-motionbert" engine (docs/motion.md): RTMW whole-body 2D
 joints with a YOLOX person detector (both Apache-2.0, OpenMMLab, through rtmlib on onnxruntime), lifted to 3D by
 MotionBERT (Apache-2.0; its 3D-pose weights are trained on Human3.6M, see the licences in docs/motion.md). Runs in the
-pose3d venv (deploy/motion.sh --setup-pose3d), never inside the scene server's own Python.
+pose3d venv (deploy/pose3d.sh --setup), never inside the scene server's own Python.
 
   python video_pose3d.py <video> <out.json> <models dir> [--max-seconds 30] [--focal PX] [--keep-2d PATH]
 
@@ -115,6 +115,14 @@ def main(argv):
                   open(out, "w"))
         say("landmarks", found, "of", len(seq), "frames: too few with a person")
         return 4
+    # only what can be read: a far or unclear walker's frames are cut at the ends and filled inside
+    ok = P3.readable(seq, got["size"])
+    a, b = P3.keep_span(ok, got["fps"])
+    seq, feet, ok = seq[a:b], feet[a:b], ok[a:b]
+    seq = [f if k else None for f, k in zip(seq, ok)]
+    feet = [f if k else None for f, k in zip(feet, ok)]
+    found = sum(1 for f in seq if f is not None)
+    say("readable", found, "of", b - a, "frames kept (cut %d at the start, %d at the end)" % (a, len(got["seq"]) - b))
     full, _ = P3.fill_gaps(seq)
     ft, _ = P3.fill_gaps(feet)
     t1 = time.time()
@@ -126,10 +134,11 @@ def main(argv):
     res = {"fps": got["fps"], "size": got["size"], "frames": frames, "found": found, "engine": "rtmw-motionbert",
            "root": [[round(c, 4) for c in p] for p in L["root"]], "focal": round(L["focal"], 1), "focal_how": L["focal_how"],
            "slide": L["slide"], "stance": L["stance"], "steps": L["steps"], "step_speed": L["step_speed"],
-           "focal_fit": L["focal_fit"], "up_tilt_deg": L["up_tilt_deg"], "curl": L["curl"]}
+           "focal_fit": L["focal_fit"], "up_tilt_deg": L["up_tilt_deg"], "curl": L["curl"], "legs_held": L["legs_held"],
+           "cut": [a, len(got["seq"]) - b]}
     json.dump(res, open(out, "w"), separators=(",", ":"))
-    say("landmarks", found, "of", len(seq), "frames at %.2f fps; focal %s (%s; a standing foot's fit says %s), %d steps" %
-        (got["fps"], res["focal"], res["focal_how"], res["focal_fit"], res["steps"]))
+    say("landmarks", found, "of", len(seq), "frames at %.2f fps; focal %s (%s; a standing foot's fit says %s), %d steps; legs %s" %
+        (got["fps"], res["focal"], res["focal_how"], res["focal_fit"], res["steps"], json.dumps(res["legs_held"])))
     return 0
 
 
