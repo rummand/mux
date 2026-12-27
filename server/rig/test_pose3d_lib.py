@@ -137,6 +137,9 @@ class Root(unittest.TestCase):
         self.assertEqual(P3.choose_root(L), "perspective")
         zoomed = dict(L, root=[(0.0, 0.0, 0.0)] * len(L["root"]))       # a camera that kept her the same size
         self.assertEqual(P3.choose_root(zoomed), "steps")
+        n = len(L["root"])
+        back = dict(L, root=[(0.0, 0.0, 3.0 * math.sin(math.pi * i / (n - 1)) + 2.0 * i / (n - 1)) for i in range(n)])
+        self.assertEqual(P3.choose_root(back), "steps", "a path that doubles back is a zoom")
         self.assertLess(abs(L["up_tilt_deg"]), 3)
 
     def test_steps_from_the_picture_when_the_lift_keeps_both_feet_down(self):

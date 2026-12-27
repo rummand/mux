@@ -134,7 +134,7 @@ def main(argv):
     res = {"fps": got["fps"], "size": got["size"], "frames": frames, "found": found, "engine": "rtmw-motionbert",
            "root": [[round(c, 4) for c in p] for p in L["root"]], "focal": round(L["focal"], 1), "focal_how": L["focal_how"],
            "slide": L["slide"], "stance": L["stance"], "steps": L["steps"], "step_speed": L["step_speed"],
-           "focal_fit": L["focal_fit"], "up_tilt_deg": L["up_tilt_deg"], "curl": L["curl"], "legs_held": L["legs_held"],
+           "focal_fit": L["focal_fit"], "up_tilt_deg": L["up_tilt_deg"], "curl": L["curl"], "legs_held": L["legs_held"], "steps_how": L["steps_how"],
            "cut": [a, len(got["seq"]) - b]}
     json.dump(res, open(out, "w"), separators=(",", ":"))
     say("landmarks", found, "of", len(seq), "frames at %.2f fps; focal %s (%s; a standing foot's fit says %s), %d steps; legs %s" %

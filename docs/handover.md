@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · pose3d: the perspective path is kept only when it goes one way (a path that doubles back is a zoom or a cut: one runway take wandered 2 m back and forth), and the learn's stats say how many stances each reading found (`stances`). **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · pose3d: last fallback for counting steps, which foot is ahead in the lift (a camera at the feet's height levels them in the picture too). **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · pose3d: when the lift keeps both feet down (a catwalk's low swing: one runway take found no steps and walked in place), stances are read with a finer threshold, then from the picture (the lower foot stands). **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · learn_motion: a third format (any video) when the 480p one is refused, and a failed download no longer passes yt-dlp's message (it names the video) into the log; `--yt-learn` centres the walk on the room's middle line (a drifting walk went behind the curtains) and prints the hips' path. **On the Mac:** nothing new to run.

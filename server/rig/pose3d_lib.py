@@ -554,12 +554,13 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, d
         knee_depth(rel)
     relU = [[ML.qrot(q, p) for p in f] for f in rel]
     ank_h = {sd: [-f[J[f"ankle_{sd}"]][1] for f in relU] for sd in "lr"}
-    phases = stance_phases(ank_h)
+    tried = {}                # how many stances each reading found, the first with three or more is kept
+    phases = tried["lift"] = stance_phases(ank_h)
     if len(phases) < 3:      # the lift's swinging foot barely lifts (a catwalk's low swing): a finer threshold
-        phases = max(phases, stance_phases(ank_h, hyst=0.008), key=len)
+        phases = max(phases, tried.setdefault("lift_fine", stance_phases(ank_h, hyst=0.008)), key=len)
     if len(phases) < 3:      # else the picture: the foot lower in it is the nearer, standing one (heights in metres)
         ank_2d = {sd: [-kp2d[i][J[f"ankle_{sd}"]][1] / k[i] for i in range(n)] for sd in "lr"}
-        phases = max(phases, stance_phases(ank_2d), key=len)
+        phases = max(phases, tried.setdefault("picture", stance_phases(ank_2d)), key=len)
     if len(phases) < 3:      # else which foot is ahead (the lift keeps the sign of depth even where it is too shallow)
         ahead = []
         for f in relU:
@@ -568,9 +569,11 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, d
             ahead.append(ML.vdot(ML.vsub(f[J["ankle_l"]], f[J["ankle_r"]]), fwd))
         m = sum(ahead) / n
         sd = math.sqrt(sum((a - m) ** 2 for a in ahead) / n)
+        tried["ahead_sd_cm"] = round(100 * sd, 1)
         if sd > 0.02:        # metres: the feet do pass each other
             half = {"l": [(a - m) / 2 for a in ahead], "r": [-(a - m) / 2 for a in ahead]}
-            phases = max(phases, stance_phases(half, hyst=0.5 * sd), key=len)
+            phases = max(phases, tried.setdefault("ahead", stance_phases(half, hyst=0.5 * sd)), key=len)
+    steps_how = {k: (len(v) if isinstance(v, list) else v) for k, v in tried.items()}
     # the root's path by perspective: across the picture from where the hips are, along it from their distance
     root2 = running([kp2d[i][J["root"]][0] for i in range(n)], 1)
     root2y = running([kp2d[i][J["root"]][1] for i in range(n)], 1)
@@ -603,7 +606,7 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, d
     return {"frames": frames, "root": root, "curl": curl, "stance": phases, "focal": f_px, "focal_how": how,
             "focal_fit": round(f_fit, 1) if fit_how == "fit" else None, "steps": steps, "step_speed": round(speed, 3),
             "slide": round(slide / travel, 3) if travel > 1e-6 else None, "leg_px": sum(L * U for L in legs) / n,
-            "up_tilt_deg": round(ML.qangle(q), 1), "legs_held": legs_held}
+            "up_tilt_deg": round(ML.qangle(q), 1), "legs_held": legs_held, "steps_how": steps_how}
 
 
 def _depth_pick(v, length, prefer):
@@ -723,7 +726,7 @@ def apply_curl(clip, curl, src_fps):
 def choose_root(lift):
     """Which hips path a clip keeps:
     - "perspective": the hips' place and distance in the picture, when they travel at least half as far as the steps
-      say (a still camera);
+      say (a still camera) and go one way (a path that doubles back by half again is a zoom or a cut);
     - "steps": a straight walk the way the body faces at the steps' pace (len(stance) - 1 steps of STEP_OF_LEG legs),
       when the camera kept the walker the same size in the picture (zooming or following) so perspective can't see it;
     - "contacts": motion_lib walks the hips from the standing foot, when there are too few steps to count."""
@@ -733,6 +736,12 @@ def choose_root(lift):
     a = (st[0][1] + st[0][2]) // 2
     b = (st[-1][1] + st[-1][2]) // 2
     seen = math.hypot(root[b][0] - root[a][0], root[b][2] - root[a][2])
+    # the way there: a walk goes one way; a path that doubles back is a zoom or a cut read as distance
+    hop = max(1, (b - a) // 12)
+    pts = root[a:b + 1:hop] + [root[b]]
+    way = sum(math.hypot(q[0] - p[0], q[2] - p[2]) for p, q in zip(pts, pts[1:]))
+    if way > 1.5 * max(seen, 1e-6):
+        return "steps"
     return "perspective" if seen >= 0.5 * (len(st) - 1) * STEP_OF_LEG * 0.85 else "steps"
 
 
