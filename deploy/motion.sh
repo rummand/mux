@@ -208,7 +208,7 @@ PYEOF
   for j in 1 2 3 4; do echo "W$j-BEGIN"; base64 < "$ALL/$j/sheet.jpg" | fold -w 160; echo "W$j-END"; done
   exit 0 ;;
 --real)
-  # ./deploy/motion.sh --real [catwalk|haul] [samples=N] [seed=N] [seconds=N] [only=paper] [anyway=1] (owner, 2026-12-27: "how do we get the
+  # ./deploy/motion.sh --real [catwalk|haul] [samples=N] [seed=N] [seconds=N] [only=paper|wide] [anyway=1] (owner, 2026-12-27: "how do we get the
   # videos to be like the real world, and you to respect the interior of the house?", "we need to do 3d paper model,
   # make that look real", and of the first take: "respect the house... start from way back and go up, turn around and
   # go back again... the house is not infinity long"). Takes in Thread's own pavilion (server/rig/pavilion_scene.py:
@@ -255,7 +255,10 @@ j.update(out=w + "/frames/", seed=seed, size="1344x768", fps=24, hair=["bun", "p
          assets=sys.argv[10] if os.path.exists(sys.argv[10]) else None)
 if shot in ("wide", "medium"):   # back and forth in the room, in the dress
     keys, head, _ = FL.talk_face(secs, 24, seed + 3, speech=[], smile=0.4)
-    j.update(clip=al + "/walk.json", path={"turn": al + "/turn.json", "seconds": secs}, dress="worn", seconds=secs,
+    db = os.path.expanduser("~/.mux/motion/locomotion/db-feminine.json")   # locomotion.sh --build makes it
+    eng = "locomotion" if os.path.exists(db) else "provisional"
+    print("  path engine", eng, "" if os.path.exists(db) else "(no matching database: ./deploy/locomotion.sh --build)")
+    j.update(clip=al + "/walk.json", path={"turn": al + "/turn.json", "seconds": secs, "engine": eng}, dress="worn", seconds=secs,
              keys={str(k): v for k, v in keys.items()}, head={str(k): v for k, v in head.items()})
     if shot == "medium":         # camera A alone, framing her from the knees up while she is far enough from it
         j.update(cams=[{"name": "A", "pos": [5.3, 1.6, -1.0], "third": -1 / 6, "frame_m": 1.05}], frames=[30, 150])
@@ -284,7 +287,8 @@ PYEOF
     echo "SHEET-BEGIN"; base64 < "$ALL/sheet.jpg" | fold -w 160; echo "SHEET-END"
     echo "W1-BEGIN"; base64 < "$ALL/paper/frames/checks.json" | fold -w 160; echo "W1-END"
   elif [ "$WHAT" = catwalk ]; then
-    render paper paper wide; render shaded shaded wide; render medium shaded medium; render medium-paper paper medium
+    render paper paper wide; render shaded shaded wide
+    [ "$ONLY" = wide ] || { render medium shaded medium; render medium-paper paper medium; }   # only=wide: the two wide looks
     F="$ALL/shaded/frames"
     for P in mask shadow; do   # the passes' alpha as grey video (the frames stay on the Mac for ai_pass.py)
       ffmpeg -v error -y -framerate 24 -i "$F/${P}_%04d.png" -vf "alphaextract,format=gray" -c:v libx264 -crf 8 -pix_fmt yuv420p "$ALL/$P.mp4"
@@ -295,7 +299,7 @@ PYEOF
     echo "B64-BEGIN"; base64 < "$ALL/shaded/take.mp4" | fold -w 160; echo "B64-END"
     echo "SHEET-BEGIN"; base64 < "$ALL/sheet.jpg" | fold -w 160; echo "SHEET-END"
     i=0; for X in "$ALL/paper/take.mp4" "$ALL/mask.mp4" "$ALL/shadow.mp4" "$F/room.png" "$F/camera.json" "$ALL/medium/take.mp4" "$ALL/medium-paper/take.mp4" "$F/checks.json"; do
-      i=$((i + 1)); echo "W$i-BEGIN"; base64 < "$X" | fold -w 160; echo "W$i-END"; done
+      i=$((i + 1)); [ -s "$X" ] || continue; echo "W$i-BEGIN"; base64 < "$X" | fold -w 160; echo "W$i-END"; done
   else
     for LOOK in shaded paper; do
       LIST="$ALL/haul-$LOOK.txt"; : > "$LIST"

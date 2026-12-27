@@ -125,6 +125,20 @@ class Follow(unittest.TestCase):
                     x = walk["feet"][f"heel_{side}"][i][0] + walk["foot_shift"][side][i][0]
                     self.assertGreaterEqual(x * sg, -1e-6)
 
+    def test_ankles_kept_apart_without_moving_a_planted_foot(self):
+        walk = gait(n=120)
+        n = len(walk["hips"])
+        # the right heel swings right through the left one's spot while the left stands
+        walk["feet"]["heel_r"] = [list(p) for p in walk["feet"]["heel_l"]]
+        walk["contacts"] = {"heel_l": "1" * n, "toe_l": "1" * n, "heel_r": "0" * n, "toe_r": "0" * n}
+        worst = WP.ankles_apart(walk, gap=0.12)
+        self.assertAlmostEqual(worst, 12.0, delta=0.1)
+        for i in range(n):
+            self.assertEqual(walk["foot_shift"]["l"][i], (0.0, 0.0))
+            pl, pr = walk["feet"]["heel_l"][i], walk["feet"]["heel_r"][i]
+            sr = walk["foot_shift"]["r"][i]
+            self.assertGreaterEqual(math.hypot(pr[0] + sr[0] - pl[0], pr[1] + sr[1] - pl[1]), 0.12 - 1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

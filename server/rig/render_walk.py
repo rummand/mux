@@ -215,16 +215,18 @@ if CLIP:
         PLAN = WP.plan(json.load(open(PS.JSON)), clear=float(PATH.get("clear", 0.6)), glass_gap=float(PATH.get("glass_gap", 1.0)))
         scale_ = ML.Target(rest).leg / clip["leg_m"]
         secs_ = float(PATH.get("seconds", job.get("seconds", 16)))
-        if PATH.get("engine") == "locomotion":            # the motion-matching walk (locomotion.py) on the same waypoints
+        if PATH.get("engine", "locomotion") == "locomotion":   # the motion-matching walk (locomotion.py) on the waypoints
             import locomotion as LM
             clip = LM.walk_path([(x, -z) for x, z in PLAN["waypoints"]], seconds=secs_, fps=FPS, leg_m=ML.Target(rest).leg,
                                 db_path=PATH.get("db"), seed=int(job.get("seed", 0)))
             PNOTES = {"engine": "locomotion", "legs": [], "turn": clip["walk"].get("turns"), "crossing_removed_cm": 0,
                       "walk": {k: v for k, v in clip["walk"].items() if k != "planted"}}
-        else:                                              # the provisional one: a captured walk and one turn, stretched
+            if job.get("dress") == "worn":                 # a shirt's sleeve and side add 8 mm each under the arm
+                clip["arm_min_deg"] = max(float(clip.get("arm_min_deg", 7.0)), float(job.get("arm_min_deg", 13.0)))
+        else:                                              # engine "provisional": a captured walk and one turn, stretched
             clip, PNOTES = WP.follow(clip, turn_c, PLAN, secs_, scale=scale_, lateral=float(PATH.get("lateral", 0.08)))
             # MakeHuman's armpit cuts into the chest closer than 7° (locomotion.md); a shirt's sleeve and side add 8 mm each
-            clip["arm_min_deg"] = 7.0 if job.get("dress") != "worn" else float(job.get("arm_min_deg", 11.0))
+            clip["arm_min_deg"] = 7.0 if job.get("dress") != "worn" else float(job.get("arm_min_deg", 13.0))
             clip["plant_feet"] = True                      # soles on the floor, as walk_path's clips ask (motion_lib)
             clip["thigh_gap"] = 0.85                       # the leg in the air turns out where the thighs meet (the pivot)
         ML.check_clip(clip, "path clip")
@@ -255,7 +257,7 @@ if CLIP:
                                    human=job.get("humanize", True), seed=job.get("seed", 0),
                                    knee_gap=float(job.get("knee_gap", 0.13 if PATH else 0.0)),
                                    # a long skirt flares: the hands hang a little wider so they ride over it, not into it
-                                   hang=job.get("arm_hang_deg", 12.0 if PATH and job.get("dress") == "worn" else None),
+                                   hang=job.get("arm_hang_deg", 16.0 if PATH and job.get("dress") == "worn" else None),
                                    skirt=float(job.get("skirt_m", 0.05 if PATH and job.get("dress") == "worn" else 0.0)))
     if PATH: say("knees", "apart by up to (cm)", notes.get("knees_apart_cm"))
     HEAD = {int(f): v for f, v in (job.get("head") or {}).items()}
@@ -477,10 +479,13 @@ if job.get("dress"):                                       # the dress (haul_sce
         if PATH:                                           # a walk with turns: finer steps, so swinging hands meet the skirt
             cs_ = dress.modifiers["Cloth"]
             cs_.settings.quality = int(job.get("cloth_quality", 8))
+            cs_.settings.bending_stiffness = float(job.get("cloth_bending", 2.0))   # a heavier shirting: wide soft folds,
+            cs_.settings.mass = float(job.get("cloth_mass", 0.3))                   # not sharp ones that cross themselves
             cs_.collision_settings.collision_quality = int(job.get("cloth_collision_quality", 5))
             cs_.collision_settings.distance_min = float(job.get("cloth_distance", 0.008))
             cs_.collision_settings.use_self_collision = bool(job.get("cloth_self", True))   # a stride folds the long skirt
-            cs_.collision_settings.self_distance_min = 0.004
+            cs_.collision_settings.self_distance_min = float(job.get("cloth_self_distance", 0.006))
+            cs_.collision_settings.self_impulse_clamp = 0.05             # a fold pushed apart gently, not thrown
     else:
         dress, dinfo = HC.make_held(h, rig, dress_m, dark, "hand_l", 1, PRE + N, lie=job.get("dress_lie", True),
                                    long=bool(job.get("dress_long", PAV)))

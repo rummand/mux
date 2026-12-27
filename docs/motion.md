@@ -323,16 +323,24 @@ diagnosis; `checks_only: true` stops after the checks).
 | `feet` | `read_soles` on every frame | `check_feet`: planted soles within 1 cm of the floor, none through it |
 | `intersections` | `read_intersections` over the body, the dress and the belt, every second | `check_intersections`: nothing through anything by more than 1 cm past what overlaps at rest |
 
-**What still fails (local, 16 s, provisional engine, 2026-12-27).** Room, inside, waypoints, path, framing (62–67 %)
-and feet (soles −0.0 to +0.3 cm while planted) pass. `intersections` fails in three places, 1.4–3.2 cm deep: the shirt's
-sleeve against its own side under the arm (z 1.22–1.29: the sleeve and the bodice's side are each 8 mm off the skin,
-and the arm hangs 11° out); the long skirt folding through itself as she strides (z 0.36–0.57, with the cloth's self
-collision on); and the calves in the provisional turn (1.4 and 2.2 cm, the legs crossing in the pivot). The waist is
-fixed: the skirt's top and the belt now measure the waist skin of the spine too, and the bodice ends under the belt, so
-body, bodice, skirt and belt no longer cross there. `anyway=1` (`render_anyway`) renders past a failure for a look
-only, with `checks.json` beside it. The baseline of what cuts at rest is read before the cloth is solved
-(`scene_checks.read_rest_pairs`, passed as `base`): putting the skeleton at rest afterwards reset the cloth's cache and
-froze the dress where she started.
+**Where the checks stand (local, 16 s, 2026-12-27).** The path is the locomotion agent's `walk_path` (motion
+matching, its own turn-arounds) on the set's waypoints: hips 0.81–0.89 against the line at 0.85 (≤ 4 cm off), 0.30 m
+from the coffee table at the closest, two turns of 177° and 175°. With it room, inside, waypoints, path, framing and
+feet pass, and the body alone passes `intersections` (its armpit meets the chest by 0.8 cm at most). The calves no
+longer cross: the provisional turn's pivot did that, the matched turns don't. Fixed in the dress on the way:
+
+- **The waist.** The skirt's top rings and the belt now take the waist skin's own bone weights (the four nearest skin
+  vertices), so the waist's twist in a turn no longer carries the bodice out through the skirt and the belt. The belt
+  sits 12 mm outside the skirt. The bodice's lowest band lies 3 mm off the skin, inside the skirt's top.
+- **The skirt.** It is a heavier shirting (bending 2.0, mass 0.3) with self-collision on, so it makes wide soft folds,
+  not sharp ones that cross. A turn's stride had folded it through itself by 2–4 cm.
+- **The rest baseline.** It is read before the cloth is solved (`read_rest_pairs`).
+
+**Still failing: the shirt under the arm.** The sleeve's inside meets the bodice's side 1.0–1.6 cm deep, at chest
+height on most sampled frames. Neither the arm's angle (12°, 17°) nor the shirt's distance from the skin there (8 mm,
+then 1 mm) changed it. So it isn't the offset, and its cause is open. A frame at the start also has a calf through the
+hem (2.1 cm) while the skirt settles. A take renders past these only with `anyway=1` (`render_anyway`), with
+`checks.json` beside it.
 
 ### The path from the set
 

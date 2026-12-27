@@ -383,6 +383,49 @@ def cross_limit(c, margin=0.0, walking=0.45):
     return round(100 * worst, 1)
 
 
+def ankles_apart(c, gap=0.12, smooth=3):
+    """No shins through each other in a turn: wherever the heels (with foot_shift) come closer than `gap` across the
+    floor, the foot in the air is moved away from the planted one by the shortfall, eased in and out over `smooth`
+    frames; a planted foot is never moved, so nothing slides. Adds to foot_shift; returns the worst shortfall, cm."""
+    n = len(c["hips"])
+    shift = {s: list(v) for s, v in (c.get("foot_shift") or _zero_shift(n)).items()}
+    down = {s: [c["contacts"].get(f"heel_{s}", "0" * n)[i] == "1" or c["contacts"].get(f"toe_{s}", "0" * n)[i] == "1"
+                for i in range(n)] for s in "lr"}
+    want = {s: [(0.0, 0.0)] * n for s in "lr"}
+    worst = 0.0
+    for i in range(n):
+        pl = [c["feet"]["heel_l"][i][k] + shift["l"][i][k] for k in (0, 1)]
+        pr = [c["feet"]["heel_r"][i][k] + shift["r"][i][k] for k in (0, 1)]
+        dx, dy = pl[0] - pr[0], pl[1] - pr[1]
+        d = math.hypot(dx, dy)
+        need = gap - d
+        if need <= 0 or (down["l"][i] and down["r"][i]):
+            continue
+        worst = max(worst, need)
+        u = (dx / d, dy / d) if d > 1e-6 else (1.0, 0.0)
+        if not down["l"][i] and not down["r"][i]:       # both in the air: half each
+            want["l"][i] = (u[0] * need / 2, u[1] * need / 2)
+            want["r"][i] = (-u[0] * need / 2, -u[1] * need / 2)
+        elif not down["l"][i]:
+            want["l"][i] = (u[0] * need, u[1] * need)
+        else:
+            want["r"][i] = (-u[0] * need, -u[1] * need)
+    for s in "lr":
+        for i in range(n):
+            if down[s][i]:
+                continue
+            # the largest push near this frame, faded by distance, so the foot moves out and back smoothly
+            best = (0.0, 0.0)
+            for j in range(max(0, i - smooth), min(n, i + smooth + 1)):
+                w = 1.0 - abs(i - j) / (smooth + 1)
+                v = (want[s][j][0] * w, want[s][j][1] * w)
+                if math.hypot(*v) > math.hypot(*best):
+                    best = v
+            shift[s][i] = (shift[s][i][0] + best[0], shift[s][i][1] + best[1])
+    c["foot_shift"] = shift
+    return round(100 * worst, 1)
+
+
 def stretch(c, start, d, f):
     """From frame `start` on, every step along direction d lengthened by f (across kept): hips and feet each by their
     own steps, so a planted foot stays planted; the feet's extra goes to foot_shift for clean_feet's IK."""
@@ -477,6 +520,7 @@ def follow(walk, turn, pl, seconds, scale=1.0, lateral=0.08, blend=6):
     out = cut(out, 0, min(want, len(out["hips"])))
     out["contacts"] = M.contacts(out)
     notes["crossing_removed_cm"] = cross_limit(out)
+    notes["ankles_apart_cm"] = ankles_apart(out)
     out["frames"] = len(out["hips"])
     out["id"] = f"path:{walk.get('id', 'walk')}+{turn.get('id', 'turn')}"
     out["path"] = {"waypoints": pl["waypoints"], "line_z": pl["line_z"], "scale": scale}

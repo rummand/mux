@@ -127,7 +127,27 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
             pv = set(p.vertices)
             if pv & ss and not pv <= ss:
                 edge |= {i for i in pv & ss if co[i].z > waist_z + 0.08}   # cuffs and neckline; the waist stays under the belt
-        verts = [tuple(co[i] + nr[i] * (0.014 if i in edge else 0.008)) for i in sel]
+        # under the arm the torso's side faces the arm's inside: 8 mm out from each met in the middle when the arm hangs
+        # in a walk (sleeve through side 1.3-1.8 cm); there both stand 2 mm off the skin, which the dress hides anyway
+        arm_z = (AW @ rig.data.bones["upperarm_l"].head_local).z
+        pits = [AW @ rig.data.bones[f"upperarm_{sd}"].head_local for sd in "lr"]
+        def push(i):
+            if i in edge:
+                return 0.014
+            # the armpit is a fold tighter than 8 mm when the arm hangs: a surface pushed out further than a fold's radius
+            # crosses itself there (1-2 cm, arm at 12° or 17° alike; the skin itself meets there by 0.8 cm), so near it the shirt lies on the skin
+            dp = min((co[i] - p_).length for p_ in pits)
+            if dp < 0.2 and co[i].z < arm_z + 0.01:
+                return 0.001 + 0.007 * max(0.0, (dp - 0.15) / 0.05)
+            if co[i].z < waist_z + 0.05:      # the bodice's lowest band lies inside the skirt's top when her waist turns
+                return 0.003
+            sx = 1.0 if co[i].x >= 0 else -1.0
+            if dom[i] in SLEEVE and nr[i].x * sx < -0.3:
+                return 0.002
+            if dom[i] in TORSO and nr[i].x * sx > 0.55 and waist_z + 0.06 < co[i].z < arm_z + 0.02:
+                return 0.002
+            return 0.008
+        verts = [tuple(co[i] + nr[i] * push(i)) for i in sel]
     else:
         sel = [i for i, v in enumerate(h.data.vertices) if ing(v, "helper-tights") and dom[i] in TORSO and co[i].z >= waist_z - 0.035]
         idx = {i: k for k, i in enumerate(sel)}
@@ -151,6 +171,21 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
         return max((co[i].x * d[0] + (co[i].y - cy) * d[1] for i in pts), default=0.12)
     widest = max(rings, key=lambda zz: sum(r_body(zz, 2 * math.pi * s / 16) for s in range(16)) if zz > hip_z - 0.2 else -1)
     r_hip = [r_body(widest, 2 * math.pi * s / NS) for s in range(NS)]
+    allw = [{names[g.group]: g.weight for g in v.groups if names[g.group] in bones and g.weight > 0.01}
+            for v in h.data.vertices]
+
+    def skin_w(zz, th):
+        """The bone weights of the body's skin at height zz in direction th: the four nearest skin vertices, averaged."""
+        d = (math.sin(th), -math.cos(th))
+        near = sorted((i for i in torso_body + legs if abs(co[i].z - zz) < 0.03),
+                      key=lambda i: -(co[i].x * d[0] + (co[i].y - cy) * d[1]) / max(1e-6, math.hypot(co[i].x, co[i].y - cy))
+                      + 4 * abs(co[i].z - zz))[:4]
+        acc = {}
+        for i in near:
+            for b, x in allw[i].items():
+                acc[b] = acc.get(b, 0.0) + x
+        t = sum(acc.values()) or 1.0
+        return {b: x / t for b, x in acc.items()} if acc else {"pelvis": 0.65, "spine_01": 0.35}
     ring0 = None
     for k, zz in enumerate(rings):
         rs = []
@@ -166,7 +201,8 @@ def dress_parts(h, rig, hem_below_knee=0.08, long=False, flare=0.27, sleeves=Fal
         for s in range(NS):
             th = 2 * math.pi * s / NS
             verts.append((rs[s] * math.sin(th), cy - rs[s] * math.cos(th), zz))
-            w = {"pelvis": 0.65, "spine_01": 0.35} if k == 0 else {"pelvis": 1.0}
+            # above the hips the skirt moves with the waist's own skin (its twist in a turn), below them with the pelvis
+            w = skin_w(zz, th) if sleeves and zz >= widest else ({"pelvis": 0.65, "spine_01": 0.35} if k == 0 else {"pelvis": 1.0})
             weights.append(w)
             free = hip_z - 0.2
             pins.append(max(0.0, min(1.0, (zz - free) / (top - free))) ** 1.4 if k else 1.0)
@@ -241,13 +277,16 @@ def make_worn(h, rig, dress_m, belt_m, end, long=False):
     for k, dz in enumerate((-0.017, 0.017)):
         for s_ in range(NS):
             th = 2 * math.pi * s_ / NS
-            r0 = ring0[s_] + 0.006
+            r0 = ring0[s_] + 0.012      # loose enough that the waist's skin turning under it stays under it
             bv.append((r0 * math.sin(th), info["cy"] - r0 * math.cos(th), z0 + dz))
     for s_ in range(NS):
         bf.append([s_, (s_ + 1) % NS, NS + (s_ + 1) % NS, NS + s_])
     belt = _mesh("belt", bv, bf, belt_m)
-    for b, x in (("pelvis", 0.6), ("spine_01", 0.4)):
-        belt.vertex_groups.new(name=b).add(list(range(len(bv))), x, "REPLACE")
+    for row in range(2):          # each belt vertex moves as the skirt's top does below it (the waist skin's weights)
+        for s_ in range(NS):
+            for b, x in weights[info["bodice"] + s_].items():
+                g = belt.vertex_groups.get(b) or belt.vertex_groups.new(name=b)
+                g.add([row * NS + s_], x, "REPLACE")
     belt.modifiers.new("Armature", "ARMATURE").object = rig
     sb = belt.modifiers.new("Solidify", "SOLIDIFY"); sb.thickness = 0.005; sb.offset = 1.0
     return o, belt, info

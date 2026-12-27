@@ -484,8 +484,8 @@ def keep_inside(loc, look, lens, root, box=INSIDE):
 # the take cuts to the camera she is farthest from whenever the one in use would need a lens wider than `lens_min`:
 # in a 12 m room she can't fill two thirds of a 24 mm frame within 3 m of it. Positions are Thread's house frame.
 FOLLOW_DEFAULT = [
-    {"name": "A", "pos": [5.3, FLOOR + 1.3, -1.0], "third": -1 / 6, "fill": 0.65},     # the glass end, along the aisle
-    {"name": "B", "pos": [-3.3, FLOOR + 1.3, 0.55], "third": 1 / 6, "fill": 0.65},     # by the partition, across the room
+    {"name": "A", "pos": [5.3, FLOOR + 1.3, -1.0], "third": -1 / 6, "fill": 0.64},     # the glass end, along the aisle
+    {"name": "B", "pos": [-3.3, FLOOR + 1.3, 0.55], "third": 1 / 6, "fill": 0.64},     # by the partition, across the room
 ]
 
 
