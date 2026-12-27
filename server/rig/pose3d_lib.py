@@ -560,6 +560,17 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, d
     if len(phases) < 3:      # else the picture: the foot lower in it is the nearer, standing one (heights in metres)
         ank_2d = {sd: [-kp2d[i][J[f"ankle_{sd}"]][1] / k[i] for i in range(n)] for sd in "lr"}
         phases = max(phases, stance_phases(ank_2d), key=len)
+    if len(phases) < 3:      # else which foot is ahead (the lift keeps the sign of depth even where it is too shallow)
+        ahead = []
+        for f in relU:
+            lat = ML.vsub(f[J["hip_l"]], f[J["hip_r"]])
+            fwd = ML.vnorm((lat[2], 0.0, -lat[0]))              # level, across the hips (sign is irrelevant here)
+            ahead.append(ML.vdot(ML.vsub(f[J["ankle_l"]], f[J["ankle_r"]]), fwd))
+        m = sum(ahead) / n
+        sd = math.sqrt(sum((a - m) ** 2 for a in ahead) / n)
+        if sd > 0.02:        # metres: the feet do pass each other
+            half = {"l": [(a - m) / 2 for a in ahead], "r": [-(a - m) / 2 for a in ahead]}
+            phases = max(phases, stance_phases(half, hyst=0.5 * sd), key=len)
     # the root's path by perspective: across the picture from where the hips are, along it from their distance
     root2 = running([kp2d[i][J["root"]][0] for i in range(n)], 1)
     root2y = running([kp2d[i][J["root"]][1] for i in range(n)], 1)

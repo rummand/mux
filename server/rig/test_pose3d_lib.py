@@ -150,6 +150,12 @@ class Root(unittest.TestCase):
             flat.append(g)
         L = P3.landmarks_from_lift(flat, kp2d, feet, (W, H), 30, leg_m=0.9)
         self.assertGreaterEqual(L["steps"], 3)
+        level = [[list(p) for p in f] for f in kp2d]                    # a camera at the feet's height: level in 2D too
+        for g in level:
+            v = (g[P3.J["ankle_l"]][1] + g[P3.J["ankle_r"]][1]) / 2
+            g[P3.J["ankle_l"]][1] = g[P3.J["ankle_r"]][1] = v
+        L = P3.landmarks_from_lift(flat, level, feet, (W, H), 30, leg_m=0.9)
+        self.assertGreaterEqual(L["steps"], 3, "which foot is ahead still counts the steps")
 
     def test_across_the_picture_needs_no_focal(self):
         pose, feet = walker(toward=False, z0=6.0, x0=-2.5, n=120)
