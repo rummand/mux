@@ -141,7 +141,7 @@ export const defaultSettings = {
    * the same kind answer, last — inside the tenant's data border, within their quotas, and only from providers that do
    * not train on free-tier prompts unless freeRescueTraining allows those too.
    */
-  freeRescue: true,
+  freeRescue: false, // owner, 2026-12-27: no cloud fallbacks ("everything hosted on mux"); deploy/no-cloud.sh
   freeRescueTraining: false,
   /**
    * Intent routing on "auto" routes: the model that reads a conversation and picks the route for it (Arch-Router):
