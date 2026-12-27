@@ -29,6 +29,11 @@
 #                                       builds the references, has every engine say the English lines (several seeds),
 #                                       watermarks and checks each take, prints each as FLAC base64, deletes the clips.
 #                                       env BENCH_ONLY (config ids), BENCH_SEEDS, BENCH_PARAMS (see voicestudio_bench.py)
+#   ./deploy/voicestudio.sh --open      start VoiceStudio's own app for the owner on 127.0.0.1:8352 (Qwen3-TTS Base, the
+#                                       engines on the drive) under launchd (com.mux.voicestudio-ui, not kept alive, gone
+#                                       at logout) and open it in the Mac's browser, e.g. to accept a model licence in its
+#                                       Model Catalogue (owner, 2026-12-27: "Open voice studio on the Mac"). Stays up.
+#   ./deploy/voicestudio.sh --stop      stop it again (com.mux.voicestudio-ui)
 #   ./deploy/voicestudio.sh             --install and --test
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
@@ -52,9 +57,11 @@ BENCH_MODELS="VoxCPM2-bf16 mlx-community/VoxCPM2-bf16 a7fb80d9056983135a54ca3f71
 OmniVoice-bf16 mlx-community/OmniVoice-bf16 8fb0b754cad788aaefec690cd55c207e8a628f85
 chatterbox-multilingual-v3 mlx-community/chatterbox-multilingual-v3 03565773edd72e949572557597af8063bb49a18a"
 PORT=8352
-INSTALL= TEST= PUT= CLONE= BINST= BENCH=
+INSTALL= TEST= PUT= CLONE= BINST= BENCH= OPEN= STOPUI=
 case "${1:-}" in
   --put-ref) PUT=1 ;;
+  --open) OPEN=1 ;;
+  --stop) STOPUI=1 ;;
   --bench-install) BINST=1 ;;
   --bench) BENCH=1 ;;
   --clone) CLONE=1; [ $# -eq 1 ] || { echo "--clone takes no other flag"; exit 2; } ;;
@@ -75,6 +82,30 @@ stop_server() {
 }
 trap 'rc=$?; set +e; stop_server; [ -n "$OUT" ] && rm -rf "$OUT"; exit $rc' EXIT
 
+UI_LABEL=com.mux.voicestudio-ui
+if [ -n "$STOPUI" ]; then
+  launchctl remove "$UI_LABEL" 2>/dev/null && echo "✓ VoiceStudio stopped" || echo "  VoiceStudio was not running"
+  exit 0
+fi
+if [ -n "$OPEN" ]; then
+  if curl -sf -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "  VoiceStudio already answers on :$PORT"; else
+    [ -d "$BASE_WEIGHTS" ] || { echo "✗ $BASE_WEIGHTS is missing: run --clone or --bench-install once"; exit 1; }
+    mkdir -p "$MUX_HOME/logs/voicestudio" "$VS_HOME/data"; LOG="$MUX_HOME/logs/voicestudio/ui.log"
+    launchctl remove "$UI_LABEL" 2>/dev/null || true
+    launchctl submit -l "$UI_LABEL" -o "$LOG" -e "$LOG" -- /bin/sh -c "cd '$SRC/backend' && exec env -i HOME='$HOME' PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+      OMNIVOICE_BIND_HOST=127.0.0.1 OMNIVOICE_PORT=$PORT OMNIVOICE_DATA_DIR='$VS_HOME/data' OMNIVOICE_LOG_DIR='$MUX_HOME/logs/voicestudio' \
+      OMNIVOICE_CACHE_DIR='$VS_COLD/cache' HF_HOME='$VS_COLD/hf' TORCH_HOME='$VS_COLD/torch' XDG_CACHE_HOME='$VS_COLD/xdg' \
+      OMNIVOICE_ANALYTICS_DISABLED=1 OMNIVOICE_DIAGNOSTICS_DISABLED=1 SUPERMETRY_SITE_ID= OMNIVOICE_HF_ENDPOINT_MODE=manual \
+      HF_ENDPOINT=https://huggingface.co HF_HUB_DISABLE_TELEMETRY=1 DO_NOT_TRACK=1 ORT_DISABLE_TELEMETRY=1 LITELLM_TELEMETRY=False \
+      OMNIVOICE_TTS_BACKEND=mlx-audio OMNIVOICE_MLX_AUDIO_MODEL='$BASE_WEIGHTS' OMNIVOICE_ENGINES_DIR='$ENGINES' \
+      '$VENV/bin/python' main.py"
+    i=0; until curl -sf -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; do
+      i=$((i + 2)); [ $i -lt 300 ] || { echo "✗ /health not 200 within 300 s:"; tail -30 "$LOG"; launchctl remove "$UI_LABEL"; exit 1; }; sleep 2; done
+    echo "  VoiceStudio up on 127.0.0.1:$PORT after $i s (launchd $UI_LABEL)"
+  fi
+  open "http://127.0.0.1:$PORT/" && echo "✓ opened http://127.0.0.1:$PORT/ in the Mac's browser (stop it with --stop)"
+  exit 0
+fi
 if [ -n "$PUT" ]; then
   name="${2:-}" part="${3:-}" total="${4:-}"
   echo "$name" | grep -Eq '^[a-z0-9][a-z0-9-]{0,39}$' || { echo "✗ NAME: a-z 0-9 -, up to 40"; exit 2; }
