@@ -141,7 +141,22 @@ with it. The GLB's default scene carries, per morph, where each bone's **head** 
   the feet lower, and `Root`'s offset says by how much; re-ground with it if the body should stand on the floor.
 - Checked in Blender at export: with each length morph (and `dial:height`) at 1, MPFB's own rig fitting
   (`RigService.refit_existing_armature` on the shaped mesh) puts every bone head where the offsets say; the deploy
-  log prints the largest difference per morph (`joint check …`, results below).
+  log prints the largest difference per morph (`joint check …`). Measured on the Mac (2026-12-27, the default body and
+  Elin's): every bone head within **0.01 mm** for all five length morphs and `dial:height`, while the morphs move the
+  bones by up to 10.4 cm (`target:upperLegLength`: calves, feet and balls −103.7 mm in y and ±25.9 mm in x, `Root`
+  −93.3 mm), 4.9 cm (`target:upperArmLength`: the hands and fingers), 6.5 cm (`target:lowerArmLength`) and 3.0 cm
+  (`target:neckHeight`: the head only).
+- Re-exported 2026-12-27: default body 7,176,024 bytes (3.3 MB gzipped), Elin's 7,184,580 bytes; 48 morphs on each of
+  the 6 meshes; the joint table is 41 kB of JSON in the GLB's JSON chunk.
+
+### The weight dial's range
+
+Thread measured `dial:weight`'s largest single-vertex move at 2.1 cm. `check_body_model.py` checks a weight 1.0 body
+from the numpy model against MPFB's at weight 1.0 (and 0.0): the same target stack, vertices within 0.04 mm. MPFB's own
+largest move from the default body is **2.12 cm** at weight 1.0 (a belly vertex; mean 0.15 cm, 95th percentile 0.88
+cm) and 1.97 cm at 0.0, exactly what the numpy model gives. So 2.1 cm is MakeHuman's own range for the weight dial at a
+middle muscle: it changes the waist from 64.1 to 73.0 cm and the hips from 93.9 to 100.8 cm (62.2 and 87.7 at 0.0), not
+more. A heavier body needs the girth handles (`target:waist`, `target:hips`, …) or muscle with weight.
 
 A morph is the exact MakeHuman shape at its end; between, it is linear. MakeHuman's macros are piecewise linear with
 cross terms (the weight targets differ by sex and age), so moving two dials at once is a close approximation, and
@@ -160,7 +175,9 @@ the largest bust girth and the narrowest waist); hips and inseam agree within 1 
 On the scene server (`server/scene/scene_server.py`, jobs `bodyfit` and `body` in the same queue, memory gate and
 watchdog as renders), routed by the gateway on `scene-render` like performances: no new model or tenant grant; a
 tenant with `scene-render` may call them. Every call needs the tenant's mux key; a job id is the caller's own (another
-tenant gets 404). Not on Railway yet (the owner decides); on the Mac's mux after `deploy/body-routes.sh`.
+tenant gets 404). Not on Railway yet (the owner decides); on the Mac's mux after `deploy/body-routes.sh`, which has
+**not run yet** (2026-12-27: its restart of mux and the scene server was held back for the owner's go-ahead), so the
+routes are checked by the tests below and not yet on the Mac.
 
 ```
 POST /v1/scenes/bodies/fit
