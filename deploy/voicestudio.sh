@@ -259,6 +259,14 @@ if [ -n "$BINST" ]; then
     rm -rf "$d/.cache"; touch "$d/.mux-rev-$rev"
     echo "  ✓ $(du -sh "$d" | awk '{print $1}') in $d ($(( $(date +%s) - t0 )) s)"
   done
+  # Chatterbox loads its speech tokenizer from the Hugging Face cache by repo name (offline at generate time)
+  S3REV=e0c9886f0e1c35ae85b1f27277416fb19fc72bec
+  if [ ! -d "$VS_COLD/hf/hub/models--mlx-community--S3TokenizerV2/snapshots/$S3REV" ]; then
+    echo "→ mlx-community/S3TokenizerV2 (Chatterbox's speech tokenizer) to the drive's HF cache"
+    HF_HOME="$VS_COLD/hf" hf download mlx-community/S3TokenizerV2 >/dev/null
+    [ -d "$VS_COLD/hf/hub/models--mlx-community--S3TokenizerV2/snapshots/$S3REV" ] || { echo "✗ S3TokenizerV2 main is no longer $S3REV"; exit 1; }
+    echo "  ✓ S3TokenizerV2 @ $S3REV"
+  fi
   grep -q 'VoxCPM2' "$VS_COLD/NOTICE" 2>/dev/null || cat >> "$VS_COLD/NOTICE" <<'N'
 VoxCPM2 (OpenBMB, Apache-2.0), mlx-community's bf16 MLX conversion. OmniVoice (k2-fsa; code Apache-2.0, weights
 CC BY-NC; audio tokenizer under Boson Higgs Audio 2 and Meta Llama 3 terms), mlx-community's bf16 conversion.

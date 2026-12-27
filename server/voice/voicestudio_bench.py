@@ -102,12 +102,18 @@ CONFIGS = {
     "voxcpm-comb-short": ("mlx", "voxcpm2", "VoxCPM2-bf16", "combined", "short", {}),
     "voxcpm-ref-long": ("mlx", "voxcpm2", "VoxCPM2-bf16", "ref", "long", {}),
     "omni-short": ("mlx", "omnivoice", "OmniVoice-bf16", "icl", "short", {"ref_max_s": 15.0}),
+    "omni-mid": ("mlx", "omnivoice", "OmniVoice-bf16", "icl", "mid", {"ref_max_s": 26.0}),
+    "qwen-icl-mid": ("mlx", "qwen3-base", "Qwen3-TTS-12Hz-1.7B-Base-bf16", "icl", "mid", {}),
+    "voxcpm-ref-mid": ("mlx", "voxcpm2", "VoxCPM2-bf16", "ref", "mid", {}),
+    "voxcpm-comb-long": ("mlx", "voxcpm2", "VoxCPM2-bf16", "combined", "long", {"prompt_ref": "short"}),
+    "voxcpm-comb-mid": ("mlx", "voxcpm2", "VoxCPM2-bf16", "combined", "mid", {"prompt_ref": "short"}),
     "cbx-short": ("mlx", "chatterbox-mtl", "chatterbox-multilingual-v3", "ref", "short",
                   {"exaggeration": 0.5, "cfg_weight": 0.5}),
     "cbx-short-cfg3": ("mlx", "chatterbox-mtl", "chatterbox-multilingual-v3", "ref", "short",
                        {"exaggeration": 0.5, "cfg_weight": 0.3}),
     "cosy-zs-short": ("vs", "cosyvoice", None, "zs", "short", {}),
     "cosy-zs-long": ("vs", "cosyvoice", None, "zs", "long", {}),
+    "cosy-zs-mid": ("vs", "cosyvoice", None, "zs", "mid", {}),
     "cosy-cross-short": ("vs", "cosyvoice", None, "cross", "short", {}),
     "idx-short": ("vs", "indextts2", None, "zs", "short", {}),
 }
@@ -196,8 +202,9 @@ def mlx(work, plan_path, backend_dir):
                         kw["ref_text"] = ref["text"]
                 elif eng == "voxcpm2":
                     kw["ref_audio"] = ref["wav"]
-                    if mode == "combined":
-                        kw.update(prompt_audio=ref["wav"], prompt_text=ref["text"])
+                    if mode == "combined":  # the clip as reference, and a prompt clip (+ its words) to continue from
+                        pr = R[p.pop("prompt_ref", t["ref"])]
+                        kw.update(prompt_audio=pr["wav"], prompt_text=pr["text"])
                 elif eng == "omnivoice":
                     kw.update(ref_audio=ref["wav"], ref_text=ref["text"], language="en",
                               ref_audio_max_duration_s=p.pop("ref_max_s", 15.0))
