@@ -253,6 +253,18 @@ until the cut, then the dress; the change is the cut.
   sewn to the bodice by cloth sewing springs, and it drapes during a 36-frame pre-roll that is never shown.
 - **Outfit.** For shots 1–2 she wears MakeHuman's `female_casualsuit01` (a T-shirt and jeans) from the system assets
   pack (CC0, makehumancommunity.org; credit kept here). Everything renders as clay.
+- **Rendered on the Mac** (job 20261227-a33943, Eevee): 20.6 s, 494 frames, shots of 168, 110, 96 and 120 frames,
+  rendered in 137, 110, 117 and 78 s.
+  Judged against the motto:
+  - **Hands and gestures.** These read best. The open palm, the point and the hand to the chest look meant.
+  - **Sitting.** She sits on the seat and not in it.
+  - **The dress.** Worn, the skirt swings on the turn and on the walk, and it reads as a dress.
+  - **The talking face.** It moves in syllables. With no voice it reads as murmuring, not speech.
+  - **The held dress.** It hangs as a column, gathered at its seam, more a bag than a dress. It doesn't lie across
+    her lap, and the hand feeling the fabric touches it rather than lifting it.
+  - **Hand-keyed motion.** Standing up and turning are smooth but evenly timed, missing the small weight shifts a
+    capture has. The arms in the turn go out a little "ta-da".
+  - **The model.** She is a bald clay mannequin from the front.
 
 ## Video → motion: what was weighed
 
