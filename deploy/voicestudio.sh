@@ -174,7 +174,7 @@ if [ -n "$CLONE" ]; then
   drive_online || { echo "✗ the external drive ($DRIVE) is not connected"; exit 1; }
   ls "$INBOX"/*.opus >/dev/null 2>&1 || { echo "✗ no reference clip in the inbox: --put-ref first"; exit 1; }
   if curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "✗ something already answers on :$PORT"; exit 1; fi
-  ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' rubberband ' || { echo "✗ this ffmpeg has no rubberband filter"; exit 1; }
+  RB=1; ffmpeg -hide_banner -filters 2>/dev/null | grep -q ' rubberband ' || { RB=; echo "  this ffmpeg has no rubberband filter: raw clones only (the change is made where rubberband is)"; }
   if [ ! -f "$BASE_WEIGHTS/.mux-rev-$BASE_REV" ]; then
     echo "→ Qwen3-TTS 1.7B Base, bf16 MLX ($BASE_REPO @ $BASE_REV), to the external drive"
     mkdir -p "$BASE_WEIGHTS"; t0=$(date +%s)
@@ -192,7 +192,7 @@ if [ -n "$CLONE" ]; then
     name=$(basename "$f" .opus); var=$(echo "$name" | tr 'a-z-' 'A-Z_')
     ffmpeg -loglevel error -y -i "$f" -ar 24000 -ac 1 -c:a pcm_s16le "$OUT/ref-$name.wav"
     rm -f "$f"; n=$((n + 1))
-    eval "rt=\${REF_TEXT_$var:-}"; eval "md=\${MOD_$var:-0,1}"
+    eval "rt=\${REF_TEXT_$var:-}"; eval "md=\${MOD_$var:-0,1}"; [ -n "$RB" ] || md="0,1"
     [ -n "$rt" ] || { echo "✗ REF_TEXT_$var is not set"; exit 2; }
     printf '%s\t%s\t%s\t%s\n' "$name" "$OUT/ref-$name.wav" "$md" "$rt" >> "$OUT/list.tsv"
   done

@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · VoiceStudio `--clone`: the Mac's ffmpeg has no rubberband filter, so the clone job makes raw clones only when it is missing (the pitch/formant change is then made off the Mac and the take marked again with AudioSeal there). **On the Mac:** nothing by hand.
 - 2026-12-27 · (this commit) · Docs: the walk-aware legs measured (learn-test job 20261227-808144) and three runway picks judged on Elin (two walks, one not a walk). Nothing to run.
 - 2026-12-27 · (this commit) · Pavilion haul cameras: a camera key moved inside the room also widens 12 % for headroom. **On the Mac:** nothing.
 - 2026-12-27 · (this commit) · VoiceStudio `--put-ref`/`--clone`: Elin cloned from open speech corpora (no internet clips of real people): three anonymous female speakers from Språkbanken's CC0 sets (NST Swedish ASR, NB Tale Oslo and Rogaland), cloned into English with Qwen3-TTS 1.7B Base (Apache-2.0, bf16 MLX to the drive) and changed by a semitone or two and a few per cent of formant so each is a new voice; the changed take is watermarked again (AudioSeal). References come in as base64 in env over several jobs, are never logged and are deleted after. Also fixed: the end-of-test server stop no longer makes the job exit 1 (job 20261227-0c58b0). Sources, licences and method in docs/voicestudio.md. **On the Mac:** nothing by hand (the agent runs the jobs).

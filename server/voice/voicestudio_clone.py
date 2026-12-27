@@ -130,6 +130,10 @@ def main():
         out = {"voice": name, "seed": SEED, "ref_seconds": round(len(ra) / rsr, 1), "ref_f0_hz": check(ra, rsr, 1)["median_f0_hz"],
                "wall_s": round(secs, 1), "raw": check(a, sr, words), "raw_watermark": detect(base, raw)}
         mod = f"{work}/elin-clone-{name}.wav"
+        if float(v["semitones"]) == 0 and float(v["formant"]) == 1:
+            out["mod"] = "none asked (raw only)"
+            print("RESULT " + json.dumps(out), flush=True)
+            continue
         try:
             out["mod_chain"] = modify(raw, mod, float(v["semitones"]), float(v["formant"]))
             out["semitones"], out["formant"] = float(v["semitones"]), float(v["formant"])
