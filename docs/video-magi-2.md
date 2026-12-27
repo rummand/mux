@@ -25,7 +25,7 @@ for `thread` with `./deploy/video-magi2.sh --railway`.
   shift 7, video guidance 5, audio guidance 7 (30 steps "looked rough").
 - **The server:** `server/video/magi2_server.py`, a thin layer on `singularity_server.py` (one Shuttrr worker per job,
   the job API, GPU lock, label burn-in and soundtrack of every mux video route): it fixes the clip to 10 s, takes any
-  size Shuttrr's adapter accepts (default 896×512), steps 20–100 (default 50), the two guidances and a negative prompt,
+  size Shuttrr's adapter accepts (default 448×256), steps 20–100 (default 30, measured below), the two guidances and a negative prompt,
   and refuses pictures, control, camera and x2 (*"takes a prompt only"*).
 
 ## Training data: the Seedance claim
@@ -66,7 +66,7 @@ Seedance outputs would bind whoever made them, not mux's use of Apache-2.0 weigh
 
 ```
 POST /v1/videos/generations {model: "video-magi-2", prompt, seconds: 10, size? ("WxH", multiples of 16, 128–1088;
-     default 896x512), steps? (20–100, default 50), video_guidance? (5), audio_guidance? (7), negative_prompt?, seed?,
+     default 448x256), steps? (20–100, default 30), video_guidance? (5), audio_guidance? (7), negative_prompt?, seed?,
      audio? (default true), label?}
 ```
 
@@ -88,3 +88,10 @@ so the stream re-read layers from the internal SSD. The job also waited 12 min i
 Thread's estimate (`secondsPerSecond` in `app/shared/muxVideo.mjs`) should be 320 s per second of clip at 448×256, not the
 480 it guessed for 896×512; at 896×512 a clip is an overnight job. Read the clip back with `./deploy/video-magi2.sh
 --print-clip`.
+
+The 448×256 clip, judged by eye (four frames and the sound): one woman throughout, her face, hair and linen dress
+stable for the whole 10 s; the glass pavilion, its mullions and the long shadows on the floor are coherent, and the
+camera tracks beside her as asked. The grade runs very orange (golden hour pushed hard). The sound is there but quiet:
+mean −48 dB, peak −27 dB. The burned-in "AI-generated" label is on every frame (`label: {}`). At 30 steps it doesn't
+look rough, so the server's defaults are now 448×256 and 30 steps (they were 896×512 and 50, which would hit the
+3 h job limit). Clip: 1 083 336 bytes, sha256 d3c43733…f4b3a5.

@@ -11,7 +11,7 @@ wait, the swap guard, the soundtrack kept as AAC, stats) and video_server.py's (
 label in every frame and the metadata when the request asks for one with `label`).
 
   POST /v1/videos/generations {model: "video-magi-2", prompt (a sentence, or Sand AI's structured JSON caption),
-       size? ("WxH", multiples of 16 from 128 to 1088; default 896x512), steps? (20–100, default 50), seed?,
+       size? ("WxH", multiples of 16 from 128 to 1088; default 448x256), steps? (20–100, default 30), seed?,
        negative_prompt?, video_guidance? (0–30, 5), audio_guidance? (0–30, 7), seconds? (10 only), audio? (true),
        label?}                                         → 202 {id, status: "queued", model}
   GET  /v1/videos/{id}, /content, POST /cancel        → as video_server.py, plus stats {seconds, peak_gb}
@@ -26,13 +26,13 @@ os.environ.setdefault("MUX_SINGULARITY_ROUTE", "video-magi-2")
 os.environ.setdefault("MUX_SINGULARITY_DIR", "~/.mux/models/magi-2-preview-mlx-lowmem")
 os.environ.setdefault("MUX_SINGULARITY_HOME", "~/.mux/shuttrr-magi2-home")
 os.environ.setdefault("MUX_SINGULARITY_SHUTTER_MODEL", "magi2-preview")
-os.environ.setdefault("MUX_SINGULARITY_STEPS", "50")
+os.environ.setdefault("MUX_SINGULARITY_STEPS", "30")  # measured: 448x256 at 30 steps took 53 min; 896x512 at 50 ~7 h
 os.environ.setdefault("MUX_SINGULARITY_WHAT", "MAGI-2 preview")
 os.environ.setdefault("MUX_SINGULARITY_DEPLOY", "deploy/video-magi2.sh")
 os.environ.setdefault("MUX_SINGULARITY_LABEL", "com.mux.video-magi-2")
 os.environ.setdefault("MUX_SINGULARITY_TIMEOUT_S", "10800")
 os.environ["MUX_SINGULARITY_X2"] = "off"
-os.environ["MUX_SINGULARITY_SIZES"] = os.environ.get("MUX_MAGI2_DEFAULT_SIZE", "896x512")
+os.environ["MUX_SINGULARITY_SIZES"] = os.environ.get("MUX_MAGI2_DEFAULT_SIZE", "448x256")
 os.environ["MUX_SINGULARITY_DEFAULT_SIZE"] = os.environ["MUX_SINGULARITY_SIZES"]
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -93,7 +93,7 @@ def validate(b):
     ss.SIZES[size] = (w, h)   # the same dict as video_server's SIZES (the label's frame size)
     steps = b.get("steps", ss.STEPS)
     if isinstance(steps, bool) or not isinstance(steps, int) or not 20 <= steps <= 100:
-        raise vs.BadInput("steps must be a whole number from 20 to 100 (50 recommended; under 50 looked rough)")
+        raise vs.BadInput("steps must be a whole number from 20 to 100 (30 by default: on this Mac 448x256 at 30 steps takes ~53 min, and 896x512 at 50 runs past the 3 h job limit)")
     seed = b.get("seed")
     if seed is None:
         seed = vs.secrets.randbelow(2**31)

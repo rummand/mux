@@ -84,13 +84,13 @@ assert s == 200 and j["data"][0]["id"] == "magi-2-preview", j
 BASE = {"model": "video-magi-2", "prompt": "A woman walks through a glass pavilion at golden hour", "seed": 3}
 
 d, r, probe = clip(BASE)
-assert (r["model"], r["width"], r["height"], r["frames"], r["fps"], r["steps"], r["seed"]) == ("magi2-preview", 896, 512, 125, 12.5, 50, 3), r
+assert (r["model"], r["width"], r["height"], r["frames"], r["fps"], r["steps"], r["seed"]) == ("magi2-preview", 448, 256, 125, 12.5, 30, 3), r
 assert r["params"] == {"video_guidance": 5.0, "audio_guidance": 7.0, "residency": "stream"} and r["inputs"] == {}, r
 v = [x for x in probe["streams"] if x["codec_type"] == "video"][0]
 a = [x for x in probe["streams"] if x["codec_type"] == "audio"]
-assert (v["width"], v["height"]) == (896, 512) and a and abs(float(probe["format"]["duration"]) - 10) < 0.2, probe
+assert (v["width"], v["height"]) == (448, 256) and a and abs(float(probe["format"]["duration"]) - 10) < 0.2, probe
 assert d["seconds"] == 10 and d["fps"] == 12.5 and d["stats"]["peak_gb"] >= 9 and not d.get("label_burned"), d
-ok("default: 896x512, 50 steps, guidance 5/7, streamed, 10 s at 12.5 fps with sound, no mark unless asked")
+ok("default: 448x256, 30 steps, guidance 5/7, streamed, 10 s at 12.5 fps with sound, no mark unless asked")
 
 d, r, probe = clip({**BASE, "size": "448x768", "steps": 30, "video_guidance": 4, "label": {}, "negative_prompt": "blurry"})
 v = [x for x in probe["streams"] if x["codec_type"] == "video"][0]

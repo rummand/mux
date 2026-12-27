@@ -17,7 +17,7 @@
 #   ./deploy/video-magi2.sh --no-test        without the test clip
 #   ./deploy/video-magi2.sh --railway        also on Railway: route video-magi-2, for the tenants in H3_TENANTS
 #                                            (default thread)
-#   TEST_SIZE=896x512 TEST_STEPS=50          the test clip's size and steps (default 896x512, 50)
+#   TEST_SIZE=448x256 TEST_STEPS=30          the test clip's size and steps (default 448x256, 30; 896x512 at 50 takes ~7 h)
 #   ./deploy/video-magi2.sh --print-clip   print the last test clip (~/.mux/logs/video-magi-2-test.mp4) as base64 between
 #                                            CLIP-BEGIN / CLIP-END, to read it back through the job's log; nothing else
 # mux-lane: gpu; --download-only=download; --print-clip=light
@@ -111,13 +111,13 @@ fi
 
 [ -n "$TEST" ] || { echo "✓ video-magi-2: $MODEL_ID on :$PORT (no test clip)"; exit 0; }
 h3_in "$MODEL_ID" "$WEIGHTS"
-SIZE=${TEST_SIZE:-896x512}
-echo "→ one 10 s test clip at $SIZE, ${TEST_STEPS:-50} steps, through the server (tens of minutes)"
+SIZE=${TEST_SIZE:-448x256}
+echo "→ one 10 s test clip at $SIZE, ${TEST_STEPS:-30} steps, through the server (tens of minutes)"
 magi2_clip() {
   out="$MUX_HOME/logs/video-magi-2-test.mp4"; rm -f "$out"
   body=$(node -e 'console.log(JSON.stringify({model:"video-magi-2",prompt:process.argv[1],size:process.argv[2],steps:Number(process.argv[3]),seed:7,label:{}}))' \
     "A fictional adult woman in her thirties with shoulder-length dark hair, in a cream linen dress, walks slowly through a modern glass pavilion at golden hour. Low warm sunlight comes through the tall glass walls and throws long shadows across the polished concrete floor; the camera tracks beside her at walking pace. Soft ambient sound: her footsteps on concrete, a light breeze outside the glass, distant birds." \
-    "$SIZE" "${TEST_STEPS:-50}")
+    "$SIZE" "${TEST_STEPS:-30}")
   id=$(curl -sf -H "content-type: application/json" -d "$body" "http://127.0.0.1:$PORT/v1/videos/generations" | js 'console.log(j.id)')
   t0=$(date +%s)
   while :; do

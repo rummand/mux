@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · MAGI-2's server defaults are the measured ones: 448x256 and 30 steps (were 896x512 and 50, which would run ~7 h, past the 3 h job limit); the clip judged in `docs/video-magi-2.md`. **On the Mac:** `./deploy/video-magi2.sh --no-test` (restarts :8348 with the new defaults; Thread already sends size and steps).
 - 2026-12-27 · (this commit) · MAGI-2 measured on the Mac: a 10 s 448x256 clip with 44.1 kHz stereo sound at 30 steps in 3182 s (53 min), peak 9.3 GB (896x512 at 50 steps ran ~1 %/5 min, ~7 h, and was cancelled). `video-magi2.sh` and `video-h3-tiny.sh` take `--print-clip` (light lane): the last test clip as base64 in the job's log, to read it back. **On the Mac:** nothing; MAGI-2 is installed (:8348) and on Railway for thread.
 - 2026-12-27 · (this commit) · consistency.py: `--face-fix` (a face under 160 px made again close up with the LoRA and laid back under a feathered ellipse; 0.07 → 0.44 on a plate test with her face crop), `sheet` (old lookbook beside the new pictures, scores, AI labels), pick `--min-age 24`. Elin's training set: 64 made, 32 picked (≥ 0.45, mean 0.504); it stays off the repo. **On the Mac:** nothing.
 - 2026-12-27 · (this commit) · lora-training.sh: `--elin` returns once the training is queued, `--train` and `--follow` (status and samples), `--prove` with `LORA=none` (image-edit alone) and `PROVE_FACE_REF=1`; consistency.py `--detach`, `--once`, `--face-ref`, `--out`. **On the Mac:** nothing.
