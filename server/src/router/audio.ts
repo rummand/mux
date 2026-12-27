@@ -145,7 +145,7 @@ export function byVoice<T extends Pick<Model, "caps">>(candidates: T[], voice: u
  * A request an upstream answers as it came — audio or images — on the route's models in turn: the body goes on with
  * the upstream's own model name in it (a JSON field, or the multipart form's `model`), and the answer comes back as is.
  */
-async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, requested: string | undefined, body: Buffer, contentType: string, signal: AbortSignal): Promise<Response> {
+export async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, requested: string | undefined, body: Buffer, contentType: string, signal: AbortSignal): Promise<Response> {
   const d = decide(ctx.tenant, requested, kind, null);
   ctx.experiment = d.experiment ?? null;
   ctx.route = d.route?.name ?? null;

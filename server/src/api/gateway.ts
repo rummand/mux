@@ -14,6 +14,7 @@ import { cancelVideo, createInterpolate, createUpscale, createVideo, videoConten
 import { cancelImageJob, createImageJob, IMAGE_JOB_BODY_LIMIT, imageJobContent, imageJobStatus } from "../router/image-jobs.js";
 import { cancelReconstruction, createReconstruction, measureName, reconstructionStatus } from "../router/measure.js";
 import { CONVERT_BODY_LIMIT, runConvert } from "../router/convert.js";
+import { FACES_BODY_LIMIT, runFaces, type FacesOp } from "../router/faces.js";
 import { BACKDROP_FILES, backdropFile, backdropStatus, cancelBackdrop, createBackdrop, type BackdropFile } from "../router/backdrop.js";
 import { createLab, LAB_BODY_LIMIT, LAB_FILES, LAB_WHATS, labCancel, labFile, labInfo, labStatus, type LabWhat } from "../router/lab.js";
 import { BODY_BUILD_LIMIT, BODY_FIT_LIMIT, bodyFile, bodyStatus, cancelBody, createBody, createBodyFit, cancelMotionLearn, cancelPerformance, cancelScene, createMotionLearn, createPerformance, createScene, MOTION_BODY_LIMIT, motionLearnStatus, motionLibrary, PERFORMANCE_BODY_LIMIT, performanceStatus, performanceVideo, SCENE_BODY_LIMIT, SCENE_PASSES, sceneFile, sceneStatus, type ScenePass } from "../router/scene.js";
@@ -392,6 +393,26 @@ async function convertDoc(req: FastifyRequest, reply: FastifyReply) {
   }
 }
 
+/** POST /v1/faces/compare and /v1/faces/analyze (router/faces.ts): the pictures are never logged, the answer holds no embedding. */
+async function faces(req: FastifyRequest, reply: FastifyReply, op: FacesOp) {
+  const ctx = begin(req, reply, `faces.${op}`, "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const out = await runFaces(ctx, op, req.body, ac.signal);
+    finish(ctx, 200);
+    reply.headers(muxHeaders(ctx));
+    return reply.send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
 /** POST /v1/reconstruct: a job starts where the route's model runs; 202 with mux's id for it. */
 async function reconstructCreate(req: FastifyRequest, reply: FastifyReply) {
   const ctx = begin(req, reply, "measure.reconstruct", "openai", false);
@@ -690,6 +711,9 @@ export function registerGateway(app: FastifyInstance) {
   app.post("/v1/reconstruct/:id/cancel", (req, reply) => reconstructJob(req, reply, "cancel"));
   // Documents to PDF (bloom for business's Desk): the file as base64, up to 25 MB of it
   app.post("/v1/convert", { bodyLimit: CONVERT_BODY_LIMIT }, convertDoc);
+  // Faces (Thread's Train a LoRA Pick): reference vs candidates, ages; opt-in, nothing kept (docs/faces.md)
+  app.post("/v1/faces/compare", { bodyLimit: FACES_BODY_LIMIT }, (req, reply) => faces(req, reply, "compare"));
+  app.post("/v1/faces/analyze", { bodyLimit: FACES_BODY_LIMIT }, (req, reply) => faces(req, reply, "analyze"));
   // Backdrops (Thread's Sets): a panorama, its depth and a dome, as an async job; the files fetched one by one
   app.post("/v1/backdrops", { bodyLimit: 50 * 1024 * 1024 }, backdropCreate);
   app.get("/v1/backdrops/:id", (req, reply) => backdropJob(req, reply, "status"));

@@ -22,7 +22,7 @@ same path, so nothing that reads it changes: not a llama-server's `-m`, not a la
 
 - **Models mux runs itself** (llama.cpp, MLX): their folder is found from their `path`. Symlinked imports
   (`~/.mux/models/imported/*` pointing into `~/.nexus`) are not under the models folder and never move.
-- **Launchd model servers** (images, video, video-hq, singularity, measure, ideogram, chroma, face, whisper): only
+- **Launchd model servers** (images, video, video-hq, singularity, measure, ideogram, chroma, face, faces, whisper): only
   their plist knows their folders, so `deploy/cold-storage.sh` tells mux (`PUT /api/admin/storage/folders`). A
   folder two models share (`wan2.1-vace-1.3b-diffusers`: the VACE model and the camera model's text encoder) goes out
   only when neither is wanted, and comes in for either.

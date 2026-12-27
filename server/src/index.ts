@@ -62,6 +62,7 @@ function seed() {
       ["convert", "Documents to PDF: a Word, PowerPoint, Excel or OpenDocument file in, its pages as a PDF out (LibreOffice headless on the Mac, its network denied by the OS): POST /v1/convert", "document", "priority"],
       ["realtime", "Duplex voice engines behind WebSocket /v1/realtime (Haru-4B, MiniCPM-o 4.5: trials); the cascade itself uses transcribe, a chat route and speak", "realtime", "priority"],
       ["face", "Bloom's talking face for /v1/realtime sessions that ask for it (session.start face: true): MuseTalk 1.5 on MLX, Bloom's speech in, pictures out (docs/face.md)", "face", "priority"],
+      ["faces", "Faces in pictures compared with a reference face (ArcFace cosine) and their apparent age, for Thread's Train a LoRA Pick: POST /v1/faces/compare, /v1/faces/analyze. Opt-in (+faces); only the pictures sent are compared, nothing is identified or kept (docs/faces.md)", "faces", "priority"],
       ["backdrop", "A 360° panorama, its depth and a dome mesh from text or an image (Thread's Sets backdrops), as an async job: POST /v1/backdrops, then poll /v1/backdrops/{id}", "backdrop", "priority"],
       ["lab-polylayout", "Thread Lab: rooms from 3–30 photos of one home (MapAnything for the metric cameras, then PolyLayout for Manhattan room polygons), as an async job: POST /v1/lab/polylayout (docs/lab.md)", "lab", "priority"],
       ["lab-portrait", "Thread Lab: a portrait animated by a driving face video or a Performer take (PersonaLive), the AI label burned in, consent and age checked: POST /v1/lab/portrait (docs/lab.md)", "lab", "priority"],
@@ -107,7 +108,7 @@ await app.register(cors, { origin: true, exposedHeaders: ["x-mux-request-id", "x
 // `features`: what this build understands that a deploy script must not assume of an older one (deploy/chroma.sh
 // checks Railway's for "opt-in" before it writes "+image-adult" into a tenant's allowed list: an older mux would read
 // that entry as "only image-adult").
-app.get("/health", async () => ({ ok: true, models: listModels().length, loaded: (await status()).filter((i) => i.state === "ready").map((i) => i.id), features: ["opt-in", "image-jobs", "loras", "video-upscale", "video-wan", "video-hunyuan", "adult-loras", "video-interpolate", "scenes-motion-body", "lora-training"] }));
+app.get("/health", async () => ({ ok: true, models: listModels().length, loaded: (await status()).filter((i) => i.state === "ready").map((i) => i.id), features: ["opt-in", "image-jobs", "loras", "video-upscale", "video-wan", "video-hunyuan", "adult-loras", "video-interpolate", "scenes-motion-body", "lora-training", "faces"] }));
 if (config.role === "gateway") {
   // OpenCode serves its assets and API from the root of its own origin.
   for (const path of ["/opencode", "/opencode/"]) {
