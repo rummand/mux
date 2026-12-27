@@ -5,6 +5,9 @@
   python3 motion_tool.py clip   <in.bvh> <out.json> [--id ID] [--fps 24] [--seconds 5] [--walk] [--start S --end S]
                                 [--rate R]  (R > 1 plays the capture faster)
         a mux.motion/1 clip from a BVH; --walk keeps the straightest walking stretch, turned to walk toward -y
+  python3 motion_tool.py styled <library dir> <ID> <out.json> [--fps 24] [--seconds 5] [--walk] [--rate R]
+        a styled walk (motion_lib.STYLED: Bandai Namco, 100STYLE) from the library's copy of its BVH
+  python3 motion_tool.py styled-files <source>                                 the files a source's walks need
   python3 motion_tool.py learn  <landmarks.json> <out.json> [--id ID] [--fps 24] [--source S]
         a clip from video_pose.py's landmarks; a clip that travels is turned to walk toward -y
   python3 motion_tool.py info   <clip.json>                                    frames, speed, steps, contacts
@@ -74,6 +77,24 @@ def main(argv):
             c = M.cut(c, 0, int(seconds * fps))
         json.dump(M.pack(c), open(args[1], "w"), separators=(",", ":"))
         print(json.dumps(info(c)))
+    elif cmd == "styled":
+        root, sid, out = args[0], args[1], args[2]
+        fps = opt(args, "--fps", 24, int)
+        seconds = opt(args, "--seconds", 5.0, float)
+        rate = opt(args, "--rate", 1.0, float)
+        walk = flag(args, "--walk")
+        e = M.STYLED_BY_ID[sid]
+        c = M.styled_clip(e, os.path.join(root, M.SOURCES[e["source"]]["root"], e["file"]), fps=fps, rate=rate)
+        c["source"]["rate"] = rate
+        if walk:
+            c, (a, z) = M.facing_walk(c, seconds)
+            c["source"]["window_s"] = [round(a * rate / fps, 2), round(z * rate / fps, 2)]
+        elif seconds and c["frames"] > seconds * fps:
+            c = M.cut(c, 0, int(seconds * fps))
+        json.dump(M.pack(c), open(out, "w"), separators=(",", ":"))
+        print(json.dumps(info(c)))
+    elif cmd == "styled-files":
+        print("\n".join(sorted({e["file"] for e in M.STYLED if e["source"] == args[0]})))
     elif cmd == "learn":
         cid = opt(args, "--id")
         fps = opt(args, "--fps", 24, int)

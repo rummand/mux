@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · Walks from professional capture: the BVH importer reads Bandai Namco Research's dataset (CC BY-NC 4.0; its zero pose isn't a rest, so the rest is the take's mean pose) and 100STYLE's (CC BY 4.0). `motion_lib.STYLED` lists the walks (feminine, proud, strutting, cross-over…). New: `./deploy/motion.sh --fetch-styles` (downloads to the drive, copies into ~/.mux/motion/library) and `--walks ID[@rate]…` (a comparison render). The room loses its grey boxes near the camera; a sofa and table stay far behind her. On the Mac: `./deploy/motion.sh --fetch-styles` once.
+
 - 2026-12-27 · body GLBs re-exported · default and Elin's bodies exported on the Mac with 48 morphs on every mesh and `mux.joint_deltas` (MPFB's rig fitting agrees to 0.01 mm for the five lengths and the height dial); the weight dial's 2.1 cm is MakeHuman's own range (MPFB 2.12 cm = numpy). Waiting: `./deploy/body-routes.sh` on the Mac (it restarts mux and the scene server when idle, then checks the routes with one photo); not run yet.
 - 2026-12-27 · (this commit) · Acting takes: the face framing centres lower (on the nose, not the brows). Measured: `./deploy/motion.sh --act` with Elin's fitted body took 41 s of Blender for 5 s at 1344x768 (peak 2.4 GB). No step for the owner.
 

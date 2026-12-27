@@ -87,8 +87,9 @@ for y in [Y0 + i * 1.6 for i in range(int((Y1 - Y0) / 1.6) + 1)]:   # her left: 
     box("mullion", 1.8, y, 1.35, 0.06, 0.06, 2.7, dark)
 box("sill", 1.8, (Y0 + Y1) / 2, 0.02, 0.08, Y1 - Y0, 0.04, dark)
 for y in (4.5, 3.6, -3.0, -6.5): box("curtain", 1.45, y, 1.33, 0.12, 0.7, 2.62)
-box("sofa", -1.15, 1.2, 0.36, 0.9, 2.3, 0.72); box("table", -0.45, 1.0, 0.2, 0.8, 0.8, 0.4); box("sideboard", -1.55, 3.4, 0.4, 0.4, 1.8, 0.8)
-box("sofa2", -1.15, -4.5, 0.36, 0.9, 2.0, 0.72)
+# only a sofa and a low table, far behind her start (the owner, 2026-12-27: grey boxes near the camera become stone
+# blocks once LTX paints the room)
+box("sofa", -1.15, 5.6, 0.36, 0.9, 2.3, 0.72); box("table", -0.55, 5.0, 0.2, 0.8, 0.8, 0.4)
 
 cam_d, cam_z = float(job.get("camera_distance", 3.1)), float(job.get("camera_height", 0.95))
 cd = bpy.data.cameras.new("cam"); cd.lens = float(job.get("lens", 35)); cam = bpy.data.objects.new("cam", cd)

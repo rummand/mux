@@ -281,7 +281,9 @@ def bvh_fk(b, frame):
             else:
                 q = qmul(q, qaxis(_AX[c[0]], v))
         p = b.parent[j]
-        off = tuple(t) if t is not None and p < 0 else b.offset[j]
+        # a joint's own translation channels place it (the root's always; Bandai Namco's Hips carries the root motion
+        # under a still joint_Root); without them the hierarchy's offset does
+        off = tuple(t) if t is not None else b.offset[j]
         if p < 0:
             pos[j], rot[j] = off, q
         else:
@@ -327,6 +329,31 @@ CMU_MAP = {
 # The CMU skeleton's length unit: the ASF files say `length 0.45` in inches, so one unit is 1/0.45 inch
 CMU_UNIT_M = 0.0254 / 0.45
 
+# Bandai Namco Research Motion Dataset 1 and 2 (three professional actors, 30 fps, centimetres). Two spine joints:
+# Chest turns spine_02 and spine_03 alike. Its end sites have no length, so a hand points along its own joint's axis
+# (the forearm's direction at rest). Its zero pose is not a rest (rest="mean").
+BANDAI_MAP = {
+    "pelvis": ("Hips", None, None),
+    "spine_01": ("Spine", "Spine", "Chest"), "spine_02": ("Chest", "Chest", "Neck"), "spine_03": ("Chest", "Chest", "Neck"),
+    "neck_01": ("Neck", "Neck", "Head"), "head": ("Head", None, None),
+    **{f"{c}_{s}": (j + "_" + S, f and f + "_" + S, t and t + "_" + S) for s, S in (("l", "L"), ("r", "R")) for c, j, f, t in (
+        ("clavicle", "Shoulder", "Shoulder", "UpperArm"), ("upperarm", "UpperArm", "UpperArm", "LowerArm"),
+        ("lowerarm", "LowerArm", "LowerArm", "Hand"), ("hand", "Hand", "LowerArm", "Hand"),
+        ("thigh", "UpperLeg", "UpperLeg", "LowerLeg"), ("calf", "LowerLeg", "LowerLeg", "Foot"),
+        ("foot", "Foot", "Foot", "Toes"), ("ball", "Toes", None, None))},
+}
+# 100STYLE (Mason, Starke, Komura 2022: one performer, 100 styles, 60 fps, centimetres, a T-pose at zero facing +z)
+STYLE100_MAP = {
+    "pelvis": ("Hips", None, None),
+    "spine_01": ("Chest2", None, None), "spine_02": ("Chest3", None, None), "spine_03": ("Chest4", None, None),
+    "neck_01": ("Neck", None, None), "head": ("Head", None, None),
+    **{f"{c}_{s}": (S + j, f and S + f, f and ((S + t) if t else S + f + "*end")) for s, S in (("l", "Left"), ("r", "Right")) for c, j, f, t in (
+        ("clavicle", "Collar", "Collar", "Shoulder"), ("upperarm", "Shoulder", "Shoulder", "Elbow"),
+        ("lowerarm", "Elbow", "Elbow", "Wrist"), ("hand", "Wrist", "Wrist", None),
+        ("thigh", "Hip", "Hip", "Knee"), ("calf", "Knee", "Knee", "Ankle"),
+        ("foot", "Ankle", "Ankle", "Toe"), ("ball", "Toe", None, None))},
+}
+
 
 def _pt(b, pos, rot, name):
     if name.endswith("*end"):
@@ -335,28 +362,77 @@ def _pt(b, pos, rot, name):
     return pos[b.index(name)]
 
 
-def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_s=None, skip_first=True, meta=None, rate=1.0):
+def _local_rots(b, frame):
+    """Each joint's own rotation at one frame (its channels in order), no parents."""
+    out, k = [], 0
+    for chans in b.channels:
+        q = (1.0, 0.0, 0.0, 0.0)
+        for c in chans:
+            if not c.endswith("position"):
+                q = qmul(q, qaxis(_AX[c[0]], frame[k]))
+            k += 1
+        out.append(q)
+    return out
+
+
+def mean_rest(b, step=2):
+    """A rest pose for a skeleton whose zero pose isn't one (Bandai Namco's bones all lie along +x at zero): each
+    joint's local rotation averaged over the capture (a walk's mean is standing upright, arms down, legs straight),
+    built up through the hierarchy with the offsets. → (positions, world rotations), like bvh_fk."""
+    acc = [None] * len(b.names)
+    for f in b.frames[::step]:
+        for j, q in enumerate(_local_rots(b, f)):
+            if acc[j] is None:
+                acc[j] = list(q)
+            else:
+                sgn = 1.0 if sum(x * y for x, y in zip(acc[j], q)) >= 0 else -1.0
+                acc[j] = [a + sgn * x for a, x in zip(acc[j], q)]
+    loc = [qnorm(tuple(a)) for a in acc]
+    pos, rot = [None] * len(b.names), [None] * len(b.names)
+    for j in range(len(b.names)):
+        p = b.parent[j]
+        if p < 0:
+            pos[j], rot[j] = b.offset[j], loc[j]
+        else:
+            pos[j] = vadd(pos[p], qrot(rot[p], b.offset[j]))
+            rot[j] = qmul(rot[p], loc[j])
+    return pos, rot
+
+
+def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_s=None, skip_first=True, meta=None, rate=1.0,
+                  rest="zero"):
     """A motion clip from a BVH: its frames resampled to `fps` (from `start_s` to `end_s`, seconds of the source), each
     canonical bone's world rotation from the skeleton's own rest (every channel zero: the CMU skeleton as the ASF built
     it, standing upright) carried onto the canonical T-pose. `skip_first` drops the T-pose Bruce Hahne added as frame 0
     (its neck and head are tilted 16° forward on purpose, a rest that would leave every head looking up). `rate` plays
-    the capture faster (> 1) or slower; the clip's frames are still `fps` a second."""
+    the capture faster (> 1) or slower; the clip's frames are still `fps` a second. `rest` "mean" takes the rest from
+    the capture's mean pose (mean_rest) and turns the source about the vertical so that rest faces -y; the hips, the
+    legs and the feet are read from the joints the mapping gives thigh, calf, foot and ball."""
     mapping = mapping or CMU_MAP
     missing = sorted({j for v in mapping.values() for j in v if j and j.split("*")[0] not in b.names})
     if missing:
         raise BadInput("BVH: joints the mapping needs are missing: " + ", ".join(missing))
     src_fps = 1.0 / b.frame_time if b.frame_time > 0 else 120.0
     # the T-pose: each bone's correction from canonical to the source's own rest direction
-    zero = [0.0] * sum(len(c) for c in b.channels)
-    p0, r0 = bvh_fk(b, zero)
+    if rest == "mean":
+        p0, r0 = mean_rest(b)
+    else:
+        p0, r0 = bvh_fk(b, [0.0] * sum(len(c) for c in b.channels))
+    QS = Q_BVH
+    J = {k: mapping[k][0] for k in ("thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r")}
+    if rest == "mean":   # turn the source so that its rest faces -y (its left +x)
+        left = qrot(QS, vsub(p0[b.index(J["thigh_l"])], p0[b.index(J["thigh_r"])]))
+        fwd = vcross(left, (0.0, 0.0, 1.0))
+        QS = qmul(qaxis((0, 0, 1), math.degrees(math.atan2(fwd[0], -fwd[1]))), QS)
+    canon = lambda v: qrot(QS, v)  # noqa: E731
     corr, rest_inv = {}, {}
     for bone, (rj, fr, to) in mapping.items():
         j = b.index(rj)
-        rest_inv[bone] = qconj(qmul(Q_BVH, r0[j]))
+        rest_inv[bone] = qconj(qmul(QS, r0[j]))
         if CANON_DIR[bone] is None:
             corr[bone] = (1.0, 0.0, 0.0, 0.0)
         else:
-            d = to_canon(vsub(_pt(b, p0, r0, to), _pt(b, p0, r0, fr)))
+            d = canon(vsub(_pt(b, p0, r0, to), _pt(b, p0, r0, fr)))
             corr[bone] = qarc(CANON_DIR[bone], d)
     first = 1 if skip_first and len(b.frames) > 1 else 0  # the added T-pose is not part of the motion
     total = (len(b.frames) - first) / src_fps
@@ -367,7 +443,7 @@ def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_
     if not 0.5 <= rate <= 2.0:
         raise BadInput("rate must be from 0.5 to 2")
     n = int(math.floor((s1 - s0) * fps / rate + 1e-3))
-    lu, ll, lf = (b.index(x) for x in ("LeftUpLeg", "LeftLeg", "LeftFoot"))
+    ll, lf = b.index(J["calf_l"]), b.index(J["foot_l"])
     leg = (vlen(b.offset[ll]) + vlen(b.offset[lf])) * unit_m
     hips, rots = [], {k: [] for k in mapping}
     heel = {"l": [], "r": []}
@@ -388,14 +464,14 @@ def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_
         (pa, ra), (pb, rb), u = frame_at(s0 + f * rate / fps)
         for bone, (rj, _, _) in mapping.items():
             j = b.index(rj)
-            qa, qb = qmul(Q_BVH, ra[j]), qmul(Q_BVH, rb[j])
+            qa, qb = qmul(QS, ra[j]), qmul(QS, rb[j])
             q = qslerp(qa, qb, u)
             rots[bone].append(qnorm(qmul(qmul(q, rest_inv[bone]), corr[bone])))
-        mid = lambda P, R: vscale(vadd(to_canon(_pt(b, P, R, "LeftUpLeg")), to_canon(_pt(b, P, R, "RightUpLeg"))), 0.5 * unit_m)  # noqa: E731
+        mid = lambda P, R: vscale(vadd(canon(_pt(b, P, R, J["thigh_l"])), canon(_pt(b, P, R, J["thigh_r"]))), 0.5 * unit_m)  # noqa: E731
         hips.append(vlerp(mid(pa, ra), mid(pb, rb), u))
-        for s, side in (("l", "Left"), ("r", "Right")):
-            hp = lambda P, R: vscale(to_canon(_pt(b, P, R, side + "Foot")), unit_m)  # noqa: E731
-            tp = lambda P, R: vscale(to_canon(_pt(b, P, R, side + "ToeBase")), unit_m)  # noqa: E731
+        for s in ("l", "r"):
+            hp = lambda P, R: vscale(canon(_pt(b, P, R, J["foot_" + s])), unit_m)  # noqa: E731
+            tp = lambda P, R: vscale(canon(_pt(b, P, R, J["ball_" + s])), unit_m)  # noqa: E731
             heel[s].append(vlerp(hp(pa, ra), hp(pb, rb), u))
             toe[s].append(vlerp(tp(pa, ra), tp(pb, rb), u))
         if len(cache) > 8:
@@ -1236,6 +1312,63 @@ def search(entries, q, limit=20):
             scored.append((score, -e.get("subject", 0), e))
     scored.sort(key=lambda x: (-x[0], x[1]))
     return [dict(e, score=round(sc, 2)) for sc, _, e in scored[:limit]]
+
+
+# ── Styled walks from professional captures (deploy/motion.sh --fetch-styles brings them to the drive and the library)
+BANDAI_CREDIT = ("Bandai Namco Research Motion Dataset (Bandai Namco Research Inc., 2022), CC BY-NC 4.0: "
+                 "github.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset; Kobayashi et al., "
+                 "\"Motion Capture Dataset for Practical Use of AI-based Motion Editing and Stylization\", 2023")
+STYLE100_CREDIT = ("100STYLE (Ian Mason, Sebastian Starke, Taku Komura, \"Real-Time Style Modelling of Human Locomotion via "
+                   "Feature-Wise Transformations and Local Motion Phases\", 2022), CC BY 4.0: zenodo.org/records/8127870")
+SOURCES = {
+    "bandai": {"map": BANDAI_MAP, "unit_m": 0.01, "rest": "mean", "skip_first": False, "credit": BANDAI_CREDIT,
+               "licence": "CC BY-NC 4.0", "root": "bandai-namco"},
+    "100style": {"map": STYLE100_MAP, "unit_m": 0.01, "rest": "zero", "skip_first": False, "credit": STYLE100_CREDIT,
+                 "licence": "CC BY 4.0", "root": "100style"},
+}
+
+
+def _bn(ds, style, n, title, about):
+    return {"id": f"bandai-{ds}-walk-{style}-{n:03d}", "source": "bandai", "title": title, "description": title, "about": about,
+            "file": f"Bandai-Namco-Research-Motiondataset-{ds}/data/dataset-{ds}_walk_{style}_{n:03d}.bvh"}
+
+
+def _st(style, title, about, start, stop):
+    return {"id": f"100style-{style.lower()}", "source": "100style", "title": title, "description": title, "about": about,
+            "file": f"100STYLE/{style}/{style}_FW.bvh", "window": [start, stop], "src_fps": 60}
+
+
+# Each 100STYLE window is its forward-walking stretch (Frame_Cuts.csv, FW_START..FW_STOP, 60 fps frames).
+STYLED = [
+    _bn(2, "feminine", 3, "Feminine walk, professional actor A (Bandai Namco)", "studio motion capture, professional actor"),
+    _bn(2, "feminine", 10, "Feminine walk, professional actor B (Bandai Namco)", "studio motion capture, professional actor"),
+    _bn(2, "feminine", 19, "Feminine walk, professional actor C (Bandai Namco)", "studio motion capture, professional actor"),
+    _bn(1, "feminine", 2, "Feminine walk (Bandai Namco dataset 1)", "studio motion capture, professional actor"),
+    _bn(1, "proud", 1, "Proud walk (Bandai Namco dataset 1)", "studio motion capture, professional actor"),
+    _bn(2, "normal", 10, "Normal walk (Bandai Namco)", "studio motion capture, professional actor"),
+    _bn(2, "youthful", 5, "Youthful walk (Bandai Namco)", "studio motion capture, professional actor"),
+    _st("Strutting", "Strutting walk: swagger, leant slightly back, arms swinging freely (100STYLE)", "one performer, 100 styles",
+        508, 8453),
+    _st("Proud", "Proud walk: straight back, arms swinging a little as if marching (100STYLE)", "one performer, 100 styles",
+        497, 6181),
+    _st("CrossOver", "Cross-over walk: each foot steps in front of the other leg (100STYLE)", "one performer, 100 styles",
+        402, 9772),
+    _st("Neutral", "Neutral walk (100STYLE)", "one performer, 100 styles", 327, 7445),
+]
+STYLED_BY_ID = {e["id"]: e for e in STYLED}
+
+
+def styled_clip(entry, path, fps=24, rate=1.0, start_s=None, end_s=None):
+    """A styled walk (STYLED) from its BVH → a clip (its whole take, or its forward-walking window, from start_s)."""
+    src = SOURCES[entry["source"]]
+    b = parse_bvh(open(path).read())
+    if "window" in entry:
+        a, z = (w / entry["src_fps"] for w in entry["window"])
+        start_s, end_s = a + (start_s or 0.0), min(z, end_s + a if end_s is not None else z)
+    meta = {"id": entry["id"], "source": {"kind": entry["source"], "title": entry["title"], "credit": src["credit"],
+                                         "licence": src["licence"]}}
+    return clip_from_bvh(b, mapping=src["map"], unit_m=src["unit_m"], fps=fps, start_s=start_s, end_s=end_s,
+                         skip_first=src["skip_first"], meta=meta, rate=rate, rest=src["rest"])
 
 
 def cmu_path(entry_id):

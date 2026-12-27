@@ -6,6 +6,10 @@
 #                                        (the una-dinosauria/cmu-mocap mirror) to the external drive: its index and
 #                                        READMEFIRST, and the clips the library's tags name; `all` clones every clip
 #                                        (about 1 GB, shallow); prints the licence lines and the index's size
+#   ./deploy/motion.sh --fetch-styles     professional walks to the drive and the library: Bandai Namco Research's
+#                                        (CC BY-NC 4.0) and 100STYLE's (CC BY 4.0), the files motion_lib.STYLED names
+#   ./deploy/motion.sh --walks ID[@rate]…  each walk 5 s full-body on the Performer (ACT_BODY_SHAPE shapes her), every
+#                                        mp4 back as W<n>-BEGIN/END and one comparison sheet (a row a walk)
 #   ./deploy/motion.sh --search WORDS    the library's best matches for a few words (e.g. catwalk)
 #   ./deploy/motion.sh --walk [ID] [k=v…]  a CMU clip (default cmu-142_18) retargeted onto the Performer's MakeHuman
 #                                        body (walk_elin.json's macros) walking toward the dolly camera through the
@@ -84,6 +88,65 @@ case "${1:-}" in
     fetch_one "$id"
   done
   echo "  $(find "$CMU/data" -name '*.bvh' 2>/dev/null | wc -l | tr -d ' ') clips on the drive ($(du -sh "$CMU" | cut -f1)); $(find "$LIB" -name '*.bvh' 2>/dev/null | wc -l | tr -d ' ') in the library ($(du -sh "$LIB" | cut -f1))"
+  exit 0 ;;
+--fetch-styles)
+  # professional walks: Bandai Namco's (file by file from GitHub) and 100STYLE's (its zip, once) to the drive, then
+  # the files motion_lib.STYLED names copied into the library ($WORKS/library) for the scene server
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+  BN="$COLD/motion/bandai-namco"; ST="$COLD/motion/100style"; mkdir -p "$BN" "$ST"
+  BNRAW="https://raw.githubusercontent.com/BandaiNamcoResearchInc/Bandai-Namco-Research-Motiondataset/master"
+  echo "→ Bandai Namco Research Motion Dataset (CC BY-NC 4.0) to the drive"
+  for f in README.md dataset/Bandai-Namco-Research-Motiondataset-1/LICENSE dataset/Bandai-Namco-Research-Motiondataset-2/LICENSE $("$PY" -I "$TOOL" styled-files bandai | sed 's|^|dataset/|'); do
+    out="$BN/${f#dataset/}"; mkdir -p "$(dirname "$out")"
+    [ -s "$out" ] || curl -sfL -o "$out" "$BNRAW/$f" || { echo "✗ could not fetch $f"; exit 1; }
+  done
+  head -1 "$BN/Bandai-Namco-Research-Motiondataset-1/LICENSE" | sed 's/^/  licence: /'
+  echo "→ 100STYLE (CC BY 4.0, zenodo.org/records/8127870) to the drive: the zip once (1.4 GB)"
+  if [ ! -s "$ST/100STYLE.zip" ]; then
+    curl -sfL -o "$ST/100STYLE.zip.part" "https://zenodo.org/api/records/8127870/files/100STYLE.zip/content" && mv "$ST/100STYLE.zip.part" "$ST/100STYLE.zip" || { echo "✗ could not fetch 100STYLE"; exit 1; }
+  fi
+  ( cd "$ST" && unzip -q -o 100STYLE.zip "100STYLE/Dataset_List.csv" "100STYLE/Frame_Cuts.csv" $("$PY" -I "$TOOL" styled-files 100style) )
+  echo "  $(du -sh "$ST/100STYLE.zip" | cut -f1) zip; $(find "$ST/100STYLE" -name '*.bvh' | wc -l | tr -d ' ') walks unpacked"
+  echo "→ copied into the library ($WORKS/library)"
+  mkdir -p "$WORKS/library/bandai-namco" "$WORKS/library/100style"
+  cp -R "$BN/." "$WORKS/library/bandai-namco/"; cp -R "$ST/100STYLE" "$WORKS/library/100style/"
+  echo "  $(find "$WORKS/library" -name '*.bvh' | wc -l | tr -d ' ') styled walks in the library"
+  exit 0 ;;
+--walks)
+  # ./deploy/motion.sh --walks ID[@rate] …: each walk on the Performer (shaped by ACT_BODY_SHAPE, JSON {macros, targets},
+  # never printed), 5 s full-body in the room; every mp4 back as W<n>-BEGIN/END and one sheet (a row a walk) as SHEET
+  shift
+  [ -x "$BLENDER" ] || { echo "✗ no Blender at $BLENDER"; exit 1; }
+  ALL="$WORKS/walks-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$ALL"; i=0; ROWS=
+  for arg in "$@"; do
+    i=$((i + 1)); ID=${arg%@*}; RATE=1.0; case "$arg" in *@*) RATE=${arg#*@} ;; esac
+    WORK="$ALL/$i"; mkdir -p "$WORK/frames"
+    echo "→ $i: $ID at rate $RATE"
+    case "$ID" in
+      cmu-*) fetch_one "$ID" >/dev/null; rel=$("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import motion_lib as M;print(M.cmu_path('$ID'))")
+             "$PY" -I "$TOOL" clip "$CMU/$rel" "$WORK/clip.json" --id "$ID" --walk --seconds 5 --rate "$RATE" | sed 's/^/  /' ;;
+      *) "$PY" -I "$TOOL" styled "$WORKS/library" "$ID" "$WORK/clip.json" --walk --seconds 5 --rate "$RATE" | sed 's/^/  /' ;;
+    esac
+    "$PY" -I - "$ROOT/server/rig/walk_elin.json" "$WORK" <<'EOF'
+import json, os, sys
+j = json.load(open(sys.argv[1])); w = sys.argv[2]
+j.update(out=w + "/frames/", clip=w + "/clip.json")
+shape = os.environ.get("ACT_BODY_SHAPE")
+if shape:
+    sh = json.loads(shape); j["macros"] = sh.get("macros", j["macros"]); j["targets"] = sh.get("targets", {})
+json.dump(j, open(w + "/job.json", "w"))
+EOF
+    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX clip|Error|Traceback' | sed 's/^MUX /  /' | head -8
+    n=$(ls "$WORK/frames" | wc -l | tr -d ' '); [ "$n" -gt 0 ] || { echo "✗ no frames for $ID"; continue; }
+    ffmpeg -v error -y -framerate 24 -i "$WORK/frames/f_%04d.png" -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart "$WORK/walk.mp4"
+    ffmpeg -v error -y -i "$WORK/walk.mp4" -vf "select='not(mod(n\,15))',crop=iw/3:ih:iw/3:0,scale=-2:300,tile=8x1" -frames:v 1 "$WORK/row.png"
+    rm -rf "$WORK/frames"; ROWS="$ROWS -i $WORK/row.png"
+  done
+  k=$(echo "$ROWS" | grep -o -- '-i' | wc -l | tr -d ' ')
+  if [ "$k" -gt 1 ]; then ffmpeg -v error -y $ROWS -filter_complex "vstack=inputs=$k" -q:v 3 "$ALL/sheet.jpg"; else cp "$ALL"/*/row.png "$ALL/sheet.jpg"; fi
+  j=0; for arg in "$@"; do j=$((j + 1)); [ -s "$ALL/$j/walk.mp4" ] || continue
+    echo "W$j-BEGIN"; base64 < "$ALL/$j/walk.mp4" | fold -w 160; echo "W$j-END"; done
+  echo "SHEET-BEGIN"; base64 < "$ALL/sheet.jpg" | fold -w 160; echo "SHEET-END"
   exit 0 ;;
 --search)
   shift
@@ -231,5 +294,5 @@ EOF
   "$WORKS/venv/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch8:$*" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('entries') or [])) + ' results')"
   exit 0 ;;
 *)
-  sed -n '2,33p' "$0"; exit 2 ;;
+  sed -n '2,37p' "$0"; exit 2 ;;
 esac
