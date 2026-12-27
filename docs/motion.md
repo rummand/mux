@@ -32,10 +32,15 @@ passed through by mux's gateway (`server/src/router/scene.ts`).
 | `server/rig/motion_tool.py` | CLI: `index`, `search`, `clip` (a CMU BVH → clip; `--walk`, `--rate`), `learn` (landmarks → clip), `info`. |
 | `server/rig/render_walk.py` | Blender: the Performer in the grey pavilion room. `job.clip` replaces the procedural walk, and a dolly camera follows the hips. `view: side` gives a check view. |
 | `server/rig/video_pose.py` | Video → MediaPipe world landmarks per frame. Runs in the motion venv. |
+| `server/rig/video_pose3d.py` | Video → the walker's 3D joints by the `rtmw-motionbert` engine (RTMW whole-body 2D with YOLOX, lifted by MotionBERT), the hips' path, the hands. Runs in the pose3d venv. |
+| `server/rig/pose3d_lib.py` | Standard library only: COCO-WholeBody → Human3.6M, person tracking, MotionBERT's windows, metric scale from the leg, the root path from perspective, the lens from the steps, hands, ears, feet, finger curl, and putting the path and curl on a clip. |
+| `server/rig/pose3d_measure.py` | A learned clip against the truth it was learned from: travel, stride, knee range, per-joint and per-limb angle errors. |
+| `server/rig/pose3d_scan.py` | Where in a video one whole person walks toward the camera (for `--yt-pick`). |
 | `server/rig/learn_motion.py` | Video or YouTube segment → clip, in the motion venv. Downloads, reads landmarks, deletes the video, builds the clip. |
 | `server/scene/motions.py` | The library (CMU index plus learned clips), request checks, YouTube search. |
 | `deploy/motion.sh` | `--fetch [all]`, `--search`, `--walk [ID] [k=v…]`, `--setup [--railway]`, `--youtube WORDS`. |
-| tests | `server/rig/test_motion_lib.py` (43, no Blender), `server/scene/test_scene_server.py` (the Motions class), `server/test/scene.test.ts` (gateway → node → scene server). |
+| `deploy/pose3d.sh` | `--setup` (the engine), `--learn-test` (both engines on our own renders, measured), `--yt-pick WORDS`, `--yt-learn [ENGINE]`. |
+| tests | `server/rig/test_pose3d_lib.py` (11, no models: mapping, windows, tracking, the root path on synthetic walks toward and across the camera, scale, hands), `server/rig/test_motion_lib.py` (43, no Blender), `server/scene/test_scene_server.py` (the Motions class), `server/test/scene.test.ts` (gateway → node → scene server). |
 
 ## The contract
 
@@ -47,10 +52,12 @@ GET  /v1/scenes/motions?q=catwalk&limit=20
        learned clips: {id: "learned-<16 hex>", title, source: {kind: "video"|"youtube", method: "landmarks", found, of}, created_at}
 GET  /v1/scenes/motions/{id}?walk=1&seconds=5&fps=24&rate=1.2      (or start=&end= seconds into the capture)
      → a mux.motion/1 clip (below). walk=1 picks the straightest walking stretch and turns it to walk toward −y.
-POST /v1/scenes/motions/learn {video_b64} | {youtube_url, start, end}   (+ name?, fps? 12–60)
+POST /v1/scenes/motions/learn {video_b64} | {youtube_url, start, end}   (+ name?, fps? 12–60, engine?)
      video: mp4/mov/webm, ≤ 48 MB, only its first 30 s are read; youtube: watch, youtu.be or shorts addresses only,
      end − start from 1 to 30 s → 202 {id: "motion_<24 hex>", object: "scene.motion_learn", status: "queued"}
-GET  /v1/scenes/motions/learn/{id} → {id, status, progress, error?, stats?: {motion_id, frames, fps, found, of, metres, seconds, peak_gb}}
+     engine: "rtmw-motionbert" (the default once deploy/pose3d.sh --setup has run) or "mediapipe"
+GET  /v1/scenes/motions/learn/{id} → {id, status, progress, engine, error?, stats?: {motion_id, engine, frames, fps, found, of,
+     metres, seconds, peak_gb, root?: "perspective" | "steps" | "contacts", focal?: "steps" | "default", steps?}}
 POST /v1/scenes/motions/learn/{id}/cancel → {id, status}
 POST /v1/scenes/motions/youtube-search {q, limit? 1–20 (default 8)}
      → {object: "list", data: [{id, title, channel, duration, url, thumbnail}]}
@@ -96,6 +103,9 @@ Any skeleton can be driven from this format; `motion_lib.retarget` drives the Ma
 | Bandai Namco Research Motion Dataset 1 and 2 (Bandai Namco Research Inc., 2022; three professional actors in Bandai Namco's capture studio, 30 fps BVH) | CC BY-NC 4.0 (the LICENSE in each dataset folder): share and adapt with credit, non-commercial only. Allowed by the owner's rule (research, not commercial). | Drive: `mux-cold/motion/bandai-namco/` with both LICENSE files and the README; credit in every clip's `source.credit` and in `motion_lib.BANDAI_CREDIT`, citing Kobayashi et al. 2023, "Motion Capture Dataset for Practical Use of AI-based Motion Editing and Stylization". If a tenant charges for output from it, raise it with the owner first. |
 | 100STYLE (Ian Mason, Sebastian Starke, Taku Komura, 2022; one performer, 100 locomotion styles, 60 fps BVH) | CC BY 4.0 (Zenodo record 8127870): any use with credit | Drive: `mux-cold/motion/100style/100STYLE.zip` (the whole release) plus the unpacked walks; credit in `motion_lib.STYLE100_CREDIT` and every clip's `source.credit`. |
 | MediaPipe (Pose Landmarker heavy, float16) | Apache-2.0 (code and model card) | `~/.mux/motion/venv`; the model is on the drive at `mux-cold/motion/models/` |
+| MotionBERT (Zhu et al., ICCV 2023; `walterzhu/MotionBERT` on Hugging Face, the authors' own upload, pinned at 370a919): the code (`lib/model/DSTformer.py`, `drop.py`) and the 3D-pose checkpoint `FT_MB_lite_MB_ft_h36m_global_lite` (61 MB, SHA-256 9811155…) | Apache-2.0 for the repository; the weights carry no separate licence (the Hugging Face card names none and the repository's LICENSE covers its files). **Training data**: pretrained on Human3.6M, AMASS, PoseTrack and InstaVariety, finetuned on Human3.6M. Human3.6M's licence is academic, non-commercial research only (a registration at vision.imar.ro); AMASS is non-commercial research. Weights trained on them are allowed under the owner's rule (research, not commercial); no account was needed here, because the weights themselves are published openly. If a tenant charges for output from it, raise it with the owner first. | Drive: `mux-cold/motion/pose3d/motionbert/` with LICENSE and README; copied to `~/.mux/motion/pose3d`. Cite: W. Zhu, X. Ma, Z. Liu, L. Liu, W. Wu, Y. Wang, "MotionBERT: A Unified Perspective on Learning Human Motion Representations", ICCV 2023. |
+| RTMW-x whole-body 384×288 (`rtmw-dw-x-l_simcc-cocktail14`) and YOLOX-m person detector (`yolox_m_8xb8-300e_humanart`), ONNX from OpenMMLab | Apache-2.0 (MMPose / MMDetection). RTMW was trained on 14 public datasets (COCO-WholeBody, Halpe, UBody, …), some research-only; YOLOX-m on Human-Art. Allowed under the owner's rule. | The body fit's copies on the drive (`mux-cold/body-fit/torch`), copied to `mux-cold/motion/pose3d/` and `~/.mux/motion/pose3d` (SHA-256 checked in `deploy/pose3d.sh`). |
+| rtmlib (Tau-J/rtmlib), onnxruntime, PyTorch | Apache-2.0; MIT; BSD-3-Clause | `~/.mux/motion/pose3d-venv` |
 | yt-dlp | Unlicense (public domain) | venv |
 | OpenCV (through MediaPipe) | Apache-2.0 | venv |
 | MakeHuman system assets, MPFB | CC0 assets; MPFB is GPL-3.0 | Already on the Mac (face-rig.sh) |
@@ -211,9 +221,89 @@ Search for "catwalk", "runway" or "model walk" now lists the top four first, the
 SMPL and SMPL-X are non-commercial research licences from MPI-IS, which the owner's rule allows. Their files are
 behind a registration and login at smpl.is.tue.mpg.de / smpl-x.is.tue.mpg.de, so only the owner can fetch them.
 
+| **RTMW + MotionBERT** (`rtmw-motionbert`, shipped 2026-12-27, the default) | Apache-2.0 code and weights; weights trained on research-only datasets (Sources and licences) | none (Human3.6M's 17 joints plus RTMW's 133 whole-body points) | No account, no login, no gate. 120 frames in about 20 s on the Mac's CPU (2D 19 s, lifting under 1 s). Below. |
+| SAM 3D Body (Meta, 2025) | SAM License; checkpoints on Hugging Face are **gated** (an access request with Meta) | its own MHR body model | Not tried: the weights need the owner's request and approval. |
+
 Plan: ship the MediaPipe baseline now, and do GVHMR next once the owner has registered and downloaded SMPL-X.
 GVHMR's output (SMPL joint rotations plus a world root) maps onto `mux.motion/1` the same way CMU does, through a
 bone map, with no new format.
+
+## Video → motion, the rtmw-motionbert engine (2026-12-27)
+
+The owner, 2026-12-27: learn walks from YouTube by *"mapping points onto the body"*, and *"we want to read the full
+body"* (the arms looked wrong). The MediaPipe draft flattened a walk toward the camera (0.2 m of 3 m). This engine needs
+no account and no licence gate; GVHMR and WHAM still wait on the owner's SMPL-X registration.
+
+**Method** (`video_pose3d.py`, the arithmetic in `pose3d_lib.py`):
+
+1. **2D, the whole body.** YOLOX finds people each frame and RTMW reads 133 points on the walker (body 17, feet 6,
+   face 68, hands 21 each). One walker is followed by box overlap (IoU ≥ 0.2, else the nearest box within half its
+   height); a walker gone for a second is picked afresh (the biggest box, weighted to the centre).
+2. **Lifting.** COCO → Human3.6M's 17 joints (root = the hips' middle, thorax = the shoulders', the head's top above
+   the ears) in MotionBERT's "pixel" units (half the picture's short side), RTMW's scores as confidence. MotionBERT
+   reads 243-frame windows that overlap by 60 and cross-fade, each averaged with its mirror.
+3. **Scale.** A leg's length doesn't change, so its size in the picture says how far away the walker is: metres per
+   unit from the leg (hip → knee → ankle, median then mean over about a second). Lengths come out in a 0.85 m leg; the
+   retarget rescales to the Performer's leg anyway.
+4. **Upright.** "Up" for the body is the mean from the ankles' middle to the hips over the clip (a walk's feet are as
+   far ahead as behind). MotionBERT leans a far, level-seen body back by 10–20°; this takes it out.
+5. **The hips' path, by perspective.** Across the picture, the hips' place ÷ the pixels per metre (no lens needed);
+   along the camera's axis, the lens's focal length ÷ the pixels per metre. The lens comes from the walk itself: the
+   standing phases are counted (the lower ankle, 2 cm hysteresis, whole stances only, their middle half), and between
+   the first and the last the walker took that many steps of 0.70 legs each (CMU's normal walk 35_01 and stylized
+   142_18 both step 0.70 legs). A standing foot's own depth would give the lens too, and on synthetic walks it does
+   (within 10 %), but MotionBERT gives a leg swinging toward the camera about half its depth, so that fit comes out
+   about half: it is logged as `focal_fit` and not used. Seen from the side the lens isn't needed; the default is a
+   50° lens.
+6. **Which path.** `perspective` when the hips travel at least half as far as the steps say; `steps` (a straight walk
+   the way the pelvis faces, at the steps' pace) when the camera kept the walker the same size (a zoom that follows);
+   `contacts` (motion_lib walks the hips from the standing foot) with fewer than three stances.
+7. **Hands, head, feet: the full body.** The index and little-finger knuckles come from RTMW's hand points (their
+   depth from a 8.5 cm hand, on the side nearer the forearm; a wrist bent back past 100° is taken as a misread), so the
+   wrist bends as seen. Each finger joint's bend comes from how short each finger's tip-to-knuckle chord is against its
+   length (the four fingers' mean, smoothed, 12° where the hand is unclear) and goes into the clip as `curl`. The ears
+   come from RTMW's ears when both are clear (depth from a 15 cm head, keeping the nose in front), so the head's turn is
+   read from the face; heels and toes from RTMW's heel and big toe, their depth from the foot's length, pointing the way
+   the body faces.
+8. **The clip.** The 33 MediaPipe-style points go through `motion_lib.clip_from_landmarks` like MediaPipe's, then the
+   chosen path and the curl are put on, then the same retarget (with the walks agent's relax_arms and humanize; a clip
+   with its own curl keeps it instead of humanize's fingers).
+
+**`curl` in `mux.motion/1`** (optional, backward compatible): `{l: [deg…], r: [deg…]}`, each hand's finger-joint bend per
+frame (0–90). `check_clip` checks it, `cut` and the scene server's `retime` carry it, and `retarget` bends the fingers by
+it. Clips without it play as before.
+
+**Measured** (`./deploy/pose3d.sh --learn-test`, job 20261227-1fb205 on the Mac: cmu-142_18 rendered with Eevee on Elin,
+5 s, 1344x768, a still camera 3.8 m past the walk's end (front) or 6.8 m to her left (side), learned back by each engine
+and compared with the capture's clip; lengths in the capture's scale; truth: 2.98 m, stride 1.13 m, knee range 74°):
+
+| View | Engine | Travel | Stride | Knee range | Mean joint error | Upper arm / forearm / hand direction | Shoulder / elbow / wrist (local) | Thigh / shin direction |
+|-|-|-|-|-|-|-|-|-|
+| front | MediaPipe | 0.11 m (4 %) | 0.10 m | 27° | 29.8° | 14.5° / 23.6° / 53.8° | 33.0° / 23.5° / 61.0° | 20.3° / 11.6° |
+| front | rtmw-motionbert | **2.64 m (89 %)** | 1.08 m | 53° | 25.0° | 14.9° / 15.4° / 28.9° | 41.1° / 28.1° / 28.4° | 16.6° / 13.7° |
+| side | MediaPipe | 1.48 m (50 %; a person in 73 of 120 frames) | 0.90 m | 43° | 32.2° | 18.6° / 33.2° / 68.6° | 40.7° / 50.5° / 51.0° | 15.3° / 21.1° |
+| side | rtmw-motionbert | **2.74 m (92 %)** | 1.06 m | 62° | 21.9° | 22.8° / 17.7° / 18.4° | 40.3° / 23.2° / 16.2° | 8.3° / 10.0° |
+
+- Toward the camera the travel is within 11 % of the truth (the goal was 20 %; MediaPipe got 4 %), from the side within
+  8 %. The lens from the steps came out 1,668 px against the true 1,307 px; four steps were counted where the capture
+  took about five, and the two errors partly cancel. A walk with steps much shorter or longer than 0.70 legs (a
+  shuffle, a lunge) travels as far off as its steps are.
+- Hands and wrists: the hand's direction error halves (front 54° → 29°, side 69° → 18°) with RTMW's hand points.
+- Knees: 53–62° of the true 74°. MotionBERT's depth for a leg swinging toward the camera is about half the truth;
+  rebuilding the legs' depth from bone length (`MUX_POSE3D_DEPTH_FIX=1`) did not help on the front render (knee 48°,
+  travel 83 %), so it is off.
+- The shoulder's local error (about 40° for both engines) is mostly the clavicle: a learned clavicle runs straight
+  from the shoulders' middle to the shoulder, CMU's angles up. The upper arm's direction in the world is within 15–23°.
+- **A real runway video** (job 20261227-81d2cb): `--yt-pick "runway walk front view model"` scanned 8 results and found
+  one 5 s stretch where one whole model walks toward the camera (from 36 % to 94 % of the picture's height); the
+  video was deleted after the scan and again after learning, and only counts were logged. Learned in 23.6 s, a walker
+  in 120 of 120 frames, 1.52 m travelled by perspective, 4 steps. On Elin (her fitted shape): the catwalk's crossing
+  steps and the arms hanging by the sides with relaxed hands come through and read human in most frames. Not yet good
+  enough: the first frames collapse into a crouch (the model is small and far in the picture there), and once a back
+  foot kicks up to the knee's height. Next: drop the stretch's frames where the walker is under about half the
+  picture's height or the lift is unsure, and hold a knee's bend to what a walk does.
+- The sheet (truth, then each learned walk on Elin): the front-learned walk reads as a walk with the arms swinging by
+  the sides; the head now and then rolls to one side for a few frames; the side-learned walk leans and twists more.
 
 ## Method
 

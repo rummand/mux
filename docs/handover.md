@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · Docs: the rtmw-motionbert engine in docs/motion.md — method, licences (MotionBERT Apache-2.0 trained on Human3.6M/AMASS, research; RTMW/YOLOX Apache-2.0; SAM 3D Body gated, not tried; GVHMR/WHAM wait on SMPL-X), the learn-test measured on the Mac (toward the camera 2.64 m of 2.98, MediaPipe 0.11; side 2.74 m) and the first runway video learned and judged. Nothing to run.
 - 2026-12-27 · (this commit) · pose3d `--yt-pick`: 8 results, 5 s stretches, a stretch passes with 85 % of its samples whole, alone and facing the camera (all of them found none in 5 runway videos). **On the Mac:** `./deploy/pose3d.sh --yt-pick runway walk front view model`.
 - 2026-12-27 · (this commit) · pose3d: `pose3d_scan.py` printed numpy floats and failed, so `--yt-pick` found nothing; fixed. **On the Mac:** `./deploy/pose3d.sh --yt-pick runway walk front view model`.
 - 2026-12-27 · (this commit) · pose3d: `pose3d_measure.py` finds motion_lib when run from anywhere (the first `--learn-test` printed empty MEASURE lines); `--learn-test` sends the learned clips back; `MUX_POSE3D_DEPTH_FIX=1` tries rebuilding the legs' depth from bone length (off: no better on the front render). **On the Mac:** `./deploy/pose3d.sh --learn-test`.
