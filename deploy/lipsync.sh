@@ -16,7 +16,9 @@
 #                                     (her body shape from env ACT_BODY_SHAPE, never printed; a talking capture on the
 #                                     spot) through the scene server, the audio muxed in, the rendered mouth measured;
 #                                     then LatentSync 1.6 over the face clip with the line (env LS_STEPS, LS_FP16=1,
-#                                     LS_DEEPCACHE=0), measured before and after; a sheet. Files come back base64
+#                                     LS_DEEPCACHE=0) — or, while it is not on the drive (or with WITH_MT=1), MuseTalk 1.5
+#                                     on MLX (Bloom's face, already installed) frame by frame — measured before and
+#                                     after; a sheet. Files come back base64
 #                                     (<NAME>-BEGIN/END). env ENGINES (default "a2f visemes lam"), SKIP_LS=1, ONLY_LS=1, KEEP_INPUTS=1
 # Nothing loaded is unloaded and nothing is restarted. Inputs are deleted when --run ends; nothing of them is logged.
 # mux-lane: gpu; --put=light, --setup=download, --setup-ls=download
@@ -194,8 +196,28 @@ if [ -z "${ONLY_LS:-}" ]; then
   done
 fi
 
+MT_PY="$MUX_HOME/face-venv/bin/python"; MT_W="$MUX_HOME/models/musetalk-1.5-mlx-q8"
 if [ -z "${SKIP_LS:-}" ] && [ -f "$INBOX/clip.mp4" ] && [ ! -f "$LSW/latentsync_unet.pt" ]; then
-  echo "→ LatentSync 1.6 is not on the drive (./deploy/lipsync.sh --setup-ls): skipped"
+  echo "→ LatentSync 1.6 is not on the drive (./deploy/lipsync.sh --setup-ls): MuseTalk 1.5 (MLX, Bloom's face) instead"
+fi
+if [ -z "${SKIP_LS:-}" ] && [ -f "$INBOX/clip.mp4" ] && { [ ! -f "$LSW/latentsync_unet.pt" ] || [ -n "${WITH_MT:-}" ]; }; then
+  if [ -x "$MT_PY" ] && [ -d "$MT_W" ]; then
+    echo "→ MuseTalk 1.5 (MLX q8) over the face clip with the line"
+    cp "$INBOX/clip.mp4" "$OUT/clip.mp4"
+    [ -f "$OUT/m-clip.json" ] || "$PY" "$L/video_mouth.py" --video "$OUT/clip.mp4" --audio "$OUT/line.wav" --models "$IFACE" --json "$OUT/m-clip.json" | sed 's/^/  before (the clip as made, against the line): /'
+    if /usr/bin/time -l "$MT_PY" -I "$L/musetalk_video.py" --weights "$MT_W" --video "$OUT/clip.mp4" --audio "$OUT/line.wav" \
+        --out "$OUT/mt-raw.mp4" > "$OUT/mt.log" 2> "$OUT/mt.time"; then
+      grep '^MT ' "$OUT/mt.log" | sed 's/^/  /'
+      echo "  peak memory (RSS): $(peak "$OUT/mt.time")"
+      ffmpeg -v error -y -i "$OUT/mt-raw.mp4" -i "$OUT/line48.wav" -map 0:v -map 1:a -c:v copy -c:a aac -b:a 160k -shortest \
+        -metadata comment="AI-generated: synthetic person, voice and lip-sync (mux lip-sync test)" "$OUT/mt-elin.mp4"
+      "$PY" "$L/video_mouth.py" --video "$OUT/mt-elin.mp4" --audio "$OUT/line.wav" --models "$IFACE" --json "$OUT/m-mt.json" | sed 's/^/  after: /'
+    else
+      echo "  ✗ MuseTalk failed:"; tail -25 "$OUT/mt.log" "$OUT/mt.time" | sed 's/^/    /'
+    fi
+  else
+    echo "  ✗ MuseTalk is not installed (deploy/face.sh)"
+  fi
 fi
 if [ -z "${SKIP_LS:-}" ] && [ -f "$INBOX/clip.mp4" ] && [ -f "$LSW/latentsync_unet.pt" ]; then
   echo "→ LatentSync 1.6 over the face clip with the line"
@@ -222,6 +244,7 @@ ROWS=""
 for e in $ENGINES; do [ -f "$OUT/rig-$e.mp4" ] && ROWS="$ROWS --row rig-$e=$OUT/rig-$e.mp4=$OUT/m-rig-$e.json"; done
 [ -f "$OUT/clip.mp4" ] && ROWS="$ROWS --row clip-before=$OUT/clip.mp4=$OUT/m-clip.json"
 [ -f "$OUT/ls-elin.mp4" ] && ROWS="$ROWS --row latentsync-1.6=$OUT/ls-elin.mp4=$OUT/m-ls.json"
+[ -f "$OUT/mt-elin.mp4" ] && ROWS="$ROWS --row musetalk-1.5=$OUT/mt-elin.mp4=$OUT/m-mt.json"
 [ -n "$ROWS" ] && "$PY" "$L/lipsync_test.py" sheet --out "$OUT/sheet.jpg" $ROWS | sed 's/^/  /'
 
 echo "→ files back"
@@ -230,6 +253,7 @@ for e in $ENGINES; do
   [ -f "$OUT/$e.json" ] && { gzip -c "$OUT/$e.json" > "$OUT/$e.json.gz"; b64 "TRACKS-$(echo "$e" | tr a-z A-Z)" "$OUT/$e.json.gz"; }
 done
 [ -f "$OUT/ls-elin.mp4" ] && b64 LS "$OUT/ls-elin.mp4"
+[ -f "$OUT/mt-elin.mp4" ] && b64 MT "$OUT/mt-elin.mp4"
 [ -f "$OUT/sheet.jpg" ] && b64 SHEET "$OUT/sheet.jpg"
 for f in "$OUT"/m-*.json; do [ -f "$f" ] && b64 "M-$(basename "$f" .json | tr a-z A-Z)" "$f"; done
 rm -f "$OUT/clip.mp4" "$OUT/line.wav" "$OUT/line48.wav"
