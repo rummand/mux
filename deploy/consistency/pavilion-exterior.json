@@ -1,0 +1,19 @@
+{
+ "about": "Thread's pavilion from outside: the real set (Thread's modernHouse({length: 12}) and the pavilion bible, exported by Thread's journey as set-empty.glb), four fixed exterior cameras, golden hour as the bible's JOURNEY_SKY. World frame: the house at (0, 0, -0.09), x along it, the long glass on -z from x -1.70 to 5.82, the glass end at x +6, the floor at y 0.30.",
+ "glb": "/tmp/claude-0/s/316294843983/scratchpad/consistency/set/set-empty.glb",
+ "size": "1344x768",
+ "quality": "final",
+ "sky": {"preset": "golden", "sunAzimuth": 40, "sunElevation": 10},
+ "dress": {"ground": "grass", "vegetation": {"amount": 0.5, "flowers": 0.4, "seed": 7}, "interiorLight": 4},
+ "plate_prompt": "A real exterior architecture photograph of exactly the building in image 1, taken from exactly the same camera outside in the meadow: the same {focal} mm view, the same framing, the same perspective and every line in the same place; it must overlay image 1 exactly; do not zoom out, do not move the camera, do not add or remove anything. {words} The corten is weathered rust-brown steel plate with its patina, seams and blotches, even and matte, not mirror-like; the window frames and the flue are slim black steel; the glass is clear floor-to-ceiling glass that faintly reflects the warm sky and shows the light oak room inside. Warm low golden-hour sunlight, soft natural shadows, a wild meadow of grass and a few wildflowers, a clear evening sky. Natural colour, real materials, fine film grain. No people. No text.",
+ "cameras": [
+  {"id": "ext-34", "title": "front three-quarter: the glass end and the long glass", "pos": [12.5, 1.6, -11.5], "at": [1.5, 1.5, -0.1], "focalMm": 35, "seed": 70,
+   "words": "A long low flat-roofed pavilion seen from the front three-quarter: on the right the glass end, one tall pane in a black steel frame; along the left the long side, a long floor-to-ceiling glass wall in two panes with one black mullion, and at its far left end a solid corten wall; a corten steel fascia round the flat roof; a slim black steel flue standing up from the roof; a dark concrete foundation edge just above the grass."},
+  {"id": "ext-long", "title": "the long side", "pos": [1.8, 1.25, -12.5], "at": [1.8, 1.6, -0.1], "focalMm": 35, "seed": 80,
+   "words": "The long side of a low flat-roofed pavilion seen straight on: a long floor-to-ceiling glass wall in two panes with one black mullion in slim black steel frames, and to its left a solid wall of corten steel plate; a corten steel fascia along the flat roof; a slim black steel flue on the roof; a dark concrete foundation edge just above the grass; through the glass the light oak room, a cream sofa and a round travertine table."},
+  {"id": "ext-end", "title": "the glass end", "pos": [13.0, 1.5, -2.5], "at": [5.9, 1.55, -0.3], "focalMm": 50, "seed": 90,
+   "words": "The glass end of a low flat-roofed pavilion: one tall floor-to-ceiling pane in a black steel frame between corten corner plates, the corten fascia above, the start of the long glass wall on the left; through the glass the light oak room, an olive tree in a terracotta pot and sheer cream linen curtains."},
+  {"id": "ext-wide", "title": "wide, with the meadow", "pos": [-8.0, 1.1, -20.0], "at": [1.5, 1.6, -0.1], "focalMm": 35, "seed": 100,
+   "words": "A low flat-roofed pavilion small in a wide wild meadow: the solid corten end and the long floor-to-ceiling glass wall in black steel frames, the corten fascia round the roof, a slim black steel flue; trees on the horizon."}
+ ]
+}

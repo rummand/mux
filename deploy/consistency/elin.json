@@ -12,12 +12,22 @@
     460
    ],
    "scale": 1.6
+  },
+  {
+   "src": "/tmp/claude-0/s/316294843983/scratchpad/consistency/elin/candidates/winter-241.jpg",
+   "crop": [
+    150,
+    60,
+    700,
+    700
+   ],
+   "about": "the owner's pick of her face beside the canonical still (#15 of the first sheet, winter seed 241)"
   }
  ],
  "score_refs": [
   "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp"
  ],
- "identity": "A real photograph of the same young woman as in the picture, keep her identity exactly: her face shape, ice-blue eyes, straight light brows, nose, full lips, defined jaw, clear fair skin and ash-blonde hair; she is 24. New photograph:",
+ "identity": "A real photograph of the same young woman as in the first two pictures, keep her identity exactly: her face shape, ice-blue eyes, straight light brows, nose, full lips, defined jaw, fair skin with light freckles across her nose and cheeks, and ash-blonde hair; she is 24. New photograph:",
  "edit_model": "image-edit",
  "edit_steps": 8,
  "shots": [
@@ -244,6 +254,126 @@
    "prompt": "a close-up portrait wearing thin round tortoiseshell glasses, reading, a soft knit, warm lamp light, a bookshelf blurred behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
    "caption": "close-up, round glasses, reading, warm lamp light, bookshelf",
    "seed": 317
+  },
+  {
+   "id": "fb-walk-street-coat",
+   "size": "832x1216",
+   "prompt": "a full-length photograph walking towards the camera on a quiet cobbled street, a long camel wool coat over a white shirt and dark jeans, ankle boots, morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, walking towards the camera, camel coat, dark jeans, cobbled street, morning light",
+   "seed": 400,
+   "body": true
+  },
+  {
+   "id": "fb-walk-side-dress",
+   "size": "832x1216",
+   "prompt": "a full-length side view walking left to right along a white wall, a long rust midi dress and flat sandals, hard afternoon sun, her face in profile. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, side view, walking, rust midi dress, white wall, afternoon sun",
+   "seed": 407,
+   "body": true
+  },
+  {
+   "id": "fb-back-three-quarter",
+   "size": "832x1216",
+   "prompt": "a full-length photograph from behind three-quarters, looking back over her shoulder at the camera, a cream knit dress, standing on a wooden jetty by a lake at dusk. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, back three-quarter view, looking over her shoulder, cream knit dress, lake jetty, dusk",
+   "seed": 414,
+   "body": true
+  },
+  {
+   "id": "fb-stand-pavilion-oak",
+   "size": "832x1216",
+   "prompt": "a full-length photograph standing in a calm room of light oak boards with floor-to-ceiling glass in black steel frames and a meadow outside, a black shirt dress with a cognac belt, golden hour. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, standing in an oak room with floor-to-ceiling glass, black shirt dress, cognac belt, golden hour",
+   "seed": 421,
+   "body": true
+  },
+  {
+   "id": "fb-sit-floor-pavilion",
+   "size": "1216x832",
+   "prompt": "sitting on a light oak floor by floor-to-ceiling glass, legs folded to one side, a soft oatmeal knit set, a meadow outside, warm evening light, full figure in frame. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full figure, sitting on an oak floor by tall glass, oatmeal knit set, evening light",
+   "seed": 428,
+   "body": true
+  },
+  {
+   "id": "fb-sit-chair-side",
+   "size": "832x1216",
+   "prompt": "a full-length photograph seated sideways on a light oak lounge chair with cream cushions, legs crossed, a navy silk shirt and wide cream trousers, soft daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, seated sideways on a lounge chair, navy silk shirt, cream trousers, soft daylight",
+   "seed": 435,
+   "body": true
+  },
+  {
+   "id": "fb-walk-meadow-back",
+   "size": "832x1216",
+   "prompt": "a full-length photograph walking away through tall golden meadow grass, turning her head to look back at the camera, a white linen dress, low sun. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, walking away in a meadow, looking back, white linen dress, low sun",
+   "seed": 442,
+   "body": true
+  },
+  {
+   "id": "fb-stand-studio-suit",
+   "size": "832x1216",
+   "prompt": "a full-length photograph standing, hands in pockets, a charcoal trouser suit and white trainers, plain warm grey studio backdrop, soft light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, standing, charcoal trouser suit, white trainers, grey studio",
+   "seed": 449,
+   "body": true
+  },
+  {
+   "id": "fb-catwalk",
+   "size": "832x1216",
+   "prompt": "a full-length photograph walking straight towards the camera down a long pale runway, a black sleeveless column dress, even fashion-show lighting, a blurred dark audience. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, walking towards the camera on a runway, black column dress, show lighting",
+   "seed": 456,
+   "body": true
+  },
+  {
+   "id": "tq-lean-wall",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph leaning against a weathered rust-brown corten steel wall, arms folded, a cream cable knit and black trousers, low warm sun. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, leaning on a corten wall, arms folded, cream knit, black trousers, low sun",
+   "seed": 463,
+   "body": true
+  },
+  {
+   "id": "tq-kitchen-counter",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph leaning on a light oak kitchen counter, a grey t-shirt and jeans, smiling, bright morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, leaning on a kitchen counter, grey t-shirt, jeans, smiling, morning light",
+   "seed": 470,
+   "body": true
+  },
+  {
+   "id": "tq-side-window",
+   "size": "832x1216",
+   "prompt": "a three-quarter length side view standing at a tall window, a sheer cream linen curtain beside her, a soft white blouse and a long beige skirt, back light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, side view at a tall window, white blouse, beige skirt, back light",
+   "seed": 477,
+   "body": true
+  },
+  {
+   "id": "fb-stairs",
+   "size": "832x1216",
+   "prompt": "a full-length photograph sitting on concrete outdoor steps, elbows on her knees, a denim shirt and white trousers, city evening light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, sitting on outdoor steps, denim shirt, white trousers, evening light",
+   "seed": 484,
+   "body": true
+  },
+  {
+   "id": "fb-bicycle",
+   "size": "832x1216",
+   "prompt": "a full-length photograph standing beside a vintage bicycle on a tree-lined path, a striped breton top and a navy skirt, dappled sunlight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, standing by a bicycle, breton top, navy skirt, tree-lined path",
+   "seed": 491,
+   "body": true
+  },
+  {
+   "id": "fb-beach-walk-side",
+   "size": "1216x832",
+   "prompt": "a full-length side view walking along the water's edge on a pale beach, trousers rolled up, a loose white shirt, soft morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, side view, walking on a beach, white shirt, rolled trousers, morning light",
+   "seed": 498,
+   "body": true
   }
  ],
  "training": {
@@ -329,5 +459,10 @@
   }
  ],
  "gen_model": "image",
- "proof_steps": null
+ "proof_steps": null,
+ "body_ref": {
+  "src": "/tmp/claude-0/s/316294843983/scratchpad/consistency/elin/candidates/pavilion-glass-269.jpg",
+  "about": "the owner's pick of her build (2026-12-27, 'Elins body'): #7 of the first training sheet, pavilion-glass seed 269 (face 0.52); made here, kept private on the machine that made the set",
+  "words": "Pictures 1 and 2 are her face; picture 3 is her whole figure: keep exactly her body and proportions from picture 3, slim, tall, long legs, narrow shoulders and waist, but a new pose, new clothes and a new place as described."
+ }
 }

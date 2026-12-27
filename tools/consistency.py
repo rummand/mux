@@ -156,6 +156,8 @@ def ensure_ref(recipe: dict, work: Path) -> list[str]:
 
 def cmd_gen(a, mux: Mux, recipe: dict, work: Path):
     ims = [png(im) for im in refs(recipe)]
+    # a body reference (the owner's pick of her build): image 2 for the shots that say "body"
+    body = png(fetch(recipe["body_ref"]["src"])) if recipe.get("body_ref") else None
     cand = work / "candidates"
     cand.mkdir(parents=True, exist_ok=True)
     head = recipe["identity"]
@@ -169,7 +171,11 @@ def cmd_gen(a, mux: Mux, recipe: dict, work: Path):
             if path.exists():
                 continue
             t = time.time()
-            data, model = mux.edit(ims, f"{head} {s['prompt']}", s.get("size", "832x1216"), seed, recipe.get("edit_model", "image-edit"), steps=recipe.get("edit_steps"))
+            if s.get("body") and body:
+                prompt = f"{recipe['body_ref']['words']} {head} {s['prompt']}"
+                data, model = mux.edit(ims + [body], prompt, s.get("size", "832x1216"), seed, recipe.get("edit_model", "image-edit"), steps=recipe.get("edit_steps"))
+            else:
+                data, model = mux.edit(ims, f"{head} {s['prompt']}", s.get("size", "832x1216"), seed, recipe.get("edit_model", "image-edit"), steps=recipe.get("edit_steps"))
             save_jpg(data, path)
             print(f"gen {s['id']} seed {seed}: {time.time() - t:.0f} s ({model})", flush=True)
 
@@ -184,22 +190,70 @@ def cmd_score(a, recipe: dict, work: Path, folder: str = "candidates"):
     return rows
 
 
+def _thumb(path: Path):
+    import numpy as np
+    im = ImageOps.exif_transpose(Image.open(path)).convert("L").resize((24, 36))
+    v = np.asarray(im, dtype=np.float32).ravel()
+    v = v - v.mean()
+    return v / (float((v ** 2).sum()) ** 0.5 + 1e-6)
+
+
 def cmd_pick(a, recipe: dict, work: Path):
+    """One picture per shot (two seeds of one shot are near-duplicates), the freshest generation (the last seed: the
+    recipe's newest identity words) when it passes the bar, else the shot's best; then any two whole pictures more alike
+    than --dup (a coarse grey thumbnail's cosine) keep only the higher score."""
+    import numpy as np
     rows = json.loads((work / "scores-candidates.json").read_text())
-    caps = {s["id"]: s["caption"] for s in recipe["shots"]}
+    shots = {s["id"]: s for s in recipe["shots"]}
     ok = [r for r in rows if r["score"] is not None and r["score"] >= a.bar and (r["age"] or 99) >= a.min_age]
-    ok.sort(key=lambda r: -r["score"])
-    # one picture per shot first (variety), then the next best
-    seen, first, rest = set(), [], []
+    per = {}
     for r in ok:
-        sid = r["file"].rsplit("-", 1)[0]
-        (rest if sid in seen else first).append(r); seen.add(sid)
-    picked = (first + rest)[: a.max]
-    items = [{"file": r["file"], "score": r["score"], "caption": f"{recipe['trigger']}, {caps[r['file'].rsplit('-', 1)[0]]}"} for r in picked]
+        sid, seed = r["file"].rsplit("-", 1)[0], int(r["file"].rsplit("-", 1)[1].split(".")[0])
+        r["k"] = seed - shots[sid].get("seed", 100)
+        per.setdefault(sid, []).append(r)
+    chosen = []
+    for sid, rs in per.items():
+        fresh = [r for r in rs if r["k"] == max(x["k"] for x in rs)] if a.prefer_last else []
+        chosen.append(max(fresh or rs, key=lambda r: r["score"]))
+    chosen.sort(key=lambda r: -r["score"])
+    kept, vecs = [], []
+    for r in chosen:
+        v = _thumb(work / "candidates" / r["file"])
+        sim = max((float(np.dot(v, w)) for w in vecs), default=0)
+        if sim > a.dup:
+            print(f"  near-duplicate left out: {r['file']} ({sim:.2f})", flush=True)
+            continue
+        kept.append(r); vecs.append(v)
+    picked = kept[: a.max]
+    freckles = set((work / "freckles.txt").read_text().split()) if (work / "freckles.txt").exists() else set()
+    items = [{"file": r["file"], "score": r["score"], "age": r["age"],
+              "caption": f"{recipe['trigger']}, {shots[r['file'].rsplit('-', 1)[0]]['caption']}" + (", light freckles" if r["file"] in freckles else "")} for r in picked]
     (work / "dataset.json").write_text(json.dumps(items, indent=1))
     sc = [r["score"] for r in picked]
-    print(f"picked {len(picked)} of {len(rows)} (bar {a.bar}); score mean {sum(sc) / max(1, len(sc)):.3f}, min {min(sc) if sc else None}", flush=True)
+    print(f"picked {len(picked)} of {len(rows)} (bar {a.bar}, {len(per)} shots pass); score mean {sum(sc) / max(1, len(sc)):.3f}, min {min(sc) if sc else None}", flush=True)
 
+
+def cmd_fix(a, mux: Mux, recipe: dict, work: Path):
+    """Candidates whose face is under 160 px: the face made again close up from her face crop and laid back
+    (face_fix); kept only when it scores higher."""
+    sc = scorer(a.models, ensure_ref(recipe, work))
+    face = png(refs(recipe)[0])
+    rows = json.loads((work / "scores-candidates.json").read_text())
+    for r in rows:
+        p = work / "candidates" / r["file"]
+        raw = p.with_name(p.stem + ".raw.jpeg")
+        if not r.get("box") or (r["box"][2] - r["box"][0]) >= 160 or raw.exists() or r["score"] is None:
+            continue
+        Image.open(p).save(raw, quality=95)
+        face_fix(mux, recipe, p, r["box"], None, 11, face)
+        n = sc(p)
+        if (n["score"] or -1) <= r["score"]:
+            Image.open(raw).save(p, quality=93)
+            print(f"fix {r['file']}: {r['score']} → {n['score']}, kept as it was", flush=True)
+        else:
+            print(f"fix {r['file']}: {r['score']} → {n['score']}", flush=True)
+            r.update(score=n["score"], age=n["age"], box=n["box"], fixed=True)
+        (work / "scores-candidates.json").write_text(json.dumps(rows, indent=1))
 
 def cmd_train(a, mux: Mux, recipe: dict, work: Path):
     items = json.loads((work / "dataset.json").read_text())
@@ -394,7 +448,7 @@ def cmd_sheet(a, recipe: dict, work: Path):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["gen", "score", "pick", "train", "prove", "sheet"])
+    ap.add_argument("command", choices=["gen", "score", "fix", "pick", "train", "prove", "sheet"])
     ap.add_argument("--recipe", required=True)
     ap.add_argument("--work", required=True)
     ap.add_argument("--api", default="http://127.0.0.1:7070")
@@ -404,7 +458,9 @@ def main():
     ap.add_argument("--seeds", type=int, default=1)
     ap.add_argument("--only")
     ap.add_argument("--bar", type=float, default=0.45)
-    ap.add_argument("--max", type=int, default=32)
+    ap.add_argument("--max", type=int, default=45)
+    ap.add_argument("--dup", type=float, default=0.9, help="pick: two pictures more alike than this keep one")
+    ap.add_argument("--prefer-last", action="store_true", help="pick: a shot's last seed when it passes (the newest identity words)")
     ap.add_argument("--min-age", type=float, default=24, help="pick: leave out a picture whose estimated age is under this (the trainer refuses under 21; a margin)")
     ap.add_argument("--steps", type=int)
     ap.add_argument("--existing")
@@ -424,7 +480,7 @@ def main():
     work = Path(a.work); work.mkdir(parents=True, exist_ok=True)
     mux = Mux(a.api, a.auth, a.as_tenant)
     {"gen": lambda: cmd_gen(a, mux, recipe, work), "score": lambda: cmd_score(a, recipe, work, a.folder), "pick": lambda: cmd_pick(a, recipe, work),
-     "train": lambda: cmd_train(a, mux, recipe, work), "prove": lambda: cmd_prove(a, mux, recipe, work), "sheet": lambda: cmd_sheet(a, recipe, work)}[a.command]()
+     "train": lambda: cmd_train(a, mux, recipe, work), "prove": lambda: cmd_prove(a, mux, recipe, work), "sheet": lambda: cmd_sheet(a, recipe, work), "fix": lambda: cmd_fix(a, mux, recipe, work)}[a.command]()
 
 
 if __name__ == "__main__":
