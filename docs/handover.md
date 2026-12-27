@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · pose3d walk_legs: the thigh's swing out to the side held to 12° (across, 15°: a catwalk crosses): a runway take flung a leg out sideways in one frame (two crossed legs read apart). **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · pose3d walk_legs: an ankle more than 0.2 legs above the standing one is let down (the knee straightened, then the hip): the first runway take still lifted a foot to the other knee in three frames. **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · pose3d: the perspective path is kept only when it goes one way (a path that doubles back is a zoom or a cut: one runway take wandered 2 m back and forth), and the learn's stats say how many stances each reading found (`stances`). **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · pose3d: last fallback for counting steps, which foot is ahead in the lift (a camera at the feet's height levels them in the picture too). **On the Mac:** nothing new to run.

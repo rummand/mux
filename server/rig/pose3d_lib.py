@@ -443,15 +443,18 @@ def hampel(xs, half=3, k=3.0):
     return out, hit
 
 
+WALK_ABD_MAX = 12.0   # a walking thigh swings out at most this far from the body's plane (degrees)
+WALK_ADD_MAX = 15.0   # and across it this far (a catwalk crosses one foot in front of the other)
 WALK_LIFT_MAX = 0.2   # legs: a walking ankle rises about 15–18 cm above the standing one, early in the swing
 
 
-def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_max=WALK_HIP_EXT_MAX, lift_max=WALK_LIFT_MAX):
+def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_max=WALK_HIP_EXT_MAX, lift_max=WALK_LIFT_MAX,
+              abd_max=WALK_ABD_MAX, add_max=WALK_ADD_MAX):
     """The legs of a walk kept to what a walk does, on the 33 MediaPipe-style points (x right, y down, z away), in place,
     before the clip is built: first each leg point's offset from the joint above is cleared of single-frame spikes
     (Hampel, per coordinate), then the thigh's swing in the body's sagittal plane is held to `flex_max` forward and
     `ext_max` back, and the knee's bend to `knee_max` (a lifted lower leg is folded back down about the knee, the foot
-    with it), and an ankle more than `lift_max` legs above the other is let down (the knee straightened, then the
+    with it), the thigh's swing out to the side to `abd_max` and across to `add_max`, and an ankle more than `lift_max` legs above the other is let down (the knee straightened, then the
     hip). Returns counts: spikes replaced, frames held at the hip, at the knee, and feet let down."""
     n = len(frames)
     fr = [[tuple(p) for p in f] for f in frames]
@@ -486,7 +489,7 @@ def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_ma
             sgn_votes += ML.vdot(ML.vsub(f[t], f[hl]), fwd)
         axes.append((down, lat, fwd))
     sgn = 1.0 if sgn_votes >= 0 else -1.0
-    held_hip = held_knee = 0
+    held_hip = held_knee = held_side = 0
     for i, f in enumerate(fr):
         down, lat, fwd = axes[i]
         fwd = ML.vscale(fwd, sgn)
@@ -506,6 +509,21 @@ def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_ma
                 for j in chain:
                     f[j] = _rotate_about(f[j], f[hip], side_axis, ang)
                 held_hip += 1
+            # out to the side: a walk's thigh stays near the body's plane (out `abd_max`, across `add_max`, a catwalk's
+            # crossing step); a leg flung out is most often the two legs read crossed
+            out = lat if hip == 23 else ML.vscale(lat, -1.0)
+            th = ML.vsub(f[knee], f[hip])
+            b_ = math.degrees(math.atan2(ML.vdot(th, out), ML.vdot(th, down)))
+            lim = abd_max if b_ > 0 else -add_max
+            if abs(b_) > abs(lim):
+                ax = fwd
+                ang = math.radians(lim - b_)
+                t1 = _rotate_about(ML.vadd(f[hip], down), f[hip], ax, 0.1)
+                if ML.vdot(ML.vsub(t1, f[hip]), out) < 0:
+                    ang = -ang
+                for j in chain:
+                    f[j] = _rotate_about(f[j], f[hip], ax, ang)
+                held_side += 1
             th = ML.vsub(f[knee], f[hip])
             sh = ML.vsub(f[ank], f[knee])
             bend = math.degrees(math.acos(max(-1.0, min(1.0, ML.vdot(ML.vnorm(th), ML.vnorm(sh))))))
@@ -554,7 +572,7 @@ def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_ma
                     f[j] = _rotate_about(f[j], f[hip], side_axis, ang)
     for i in range(n):
         frames[i] = [list(p) for p in fr[i]]
-    return {"spikes": spikes, "hip_held": held_hip, "knee_held": held_knee, "lift_held": held_lift}
+    return {"spikes": spikes, "hip_held": held_hip, "knee_held": held_knee, "side_held": held_side, "lift_held": held_lift}
 
 
 def _up_rot(up):
