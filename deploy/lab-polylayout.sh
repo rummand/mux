@@ -100,7 +100,7 @@ fi
 
 if [ "$MODE" = --test ]; then
   OUT="$MUX_HOME/logs/lab-polylayout-test"; mkdir -p "$OUT"
-  h3_in "$MODEL_ID" "$CKPT"
+  h3_in "$MODEL_ID" "$W"          # h3_in waits for a folder, not a file
   [ -f "$CKPT" ] || { echo "✗ no checkpoint at $CKPT"; exit 1; }
   n=0; until [ -d "$MA" ]; do n=$((n + 1)); [ $n -lt 360 ] || { echo "✗ MapAnything did not come in"; exit 1; }; sleep 10; done
   V="$OUT/views"
