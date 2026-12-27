@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · MAGI-2 measured on the Mac: a 10 s 448x256 clip with 44.1 kHz stereo sound at 30 steps in 3182 s (53 min), peak 9.3 GB (896x512 at 50 steps ran ~1 %/5 min, ~7 h, and was cancelled). `video-magi2.sh` and `video-h3-tiny.sh` take `--print-clip` (light lane): the last test clip as base64 in the job's log, to read it back. **On the Mac:** nothing; MAGI-2 is installed (:8348) and on Railway for thread.
 - 2026-12-27 · (this commit) · lora-training.sh: `--elin` returns once the training is queued, `--train` and `--follow` (status and samples), `--prove` with `LORA=none` (image-edit alone) and `PROVE_FACE_REF=1`; consistency.py `--detach`, `--once`, `--face-ref`, `--out`. **On the Mac:** nothing.
 - 2026-12-27 · (this commit) · train_lora.py: a training with no sample prompts previews the trigger alone (mflux's monitoring needs one). LoRA training's setup ran on the Mac (job 20261227-e782cb: mflux 0.24.0, insightface 0.7.3, buffalo_l reused from lipsync). **On the Mac:** nothing.
 - 2026-12-27 · (this commit) · lora-training.sh --setup reuses lipsync's buffalo_l on the drive when it is there (the drive has ~2 GB free). **On the Mac:** nothing new.

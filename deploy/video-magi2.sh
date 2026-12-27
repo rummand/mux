@@ -18,7 +18,9 @@
 #   ./deploy/video-magi2.sh --railway        also on Railway: route video-magi-2, for the tenants in H3_TENANTS
 #                                            (default thread)
 #   TEST_SIZE=896x512 TEST_STEPS=50          the test clip's size and steps (default 896x512, 50)
-# mux-lane: gpu; --download-only=download
+#   ./deploy/video-magi2.sh --print-clip   print the last test clip (~/.mux/logs/video-magi-2-test.mp4) as base64 between
+#                                            CLIP-BEGIN / CLIP-END, to read it back through the job's log; nothing else
+# mux-lane: gpu; --download-only=download; --print-clip=light
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
@@ -36,11 +38,18 @@ WEIGHTS_REPO=SarthakRawool/MAGI-2-preview-MLX-LowMem
 WEIGHTS_REV=30ac98b02cedeb971a6e5e7bc942f6d9e5efee06
 WEIGHTS="$M/magi-2-preview-mlx-lowmem"
 NEED_GB=125
-TEST=1 RAILWAY= DL_ONLY=
+PRINT_CLIP= TEST=1 RAILWAY= DL_ONLY=
 while [ $# -gt 0 ]; do
-  case "$1" in --no-test) TEST= ;; --railway) RAILWAY=1 ;; --download-only) DL_ONLY=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
+  case "$1" in --print-clip) PRINT_CLIP=1 ;; --no-test) TEST= ;; --railway) RAILWAY=1 ;; --download-only) DL_ONLY=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
   shift
 done
+if [ -n "$PRINT_CLIP" ]; then
+  clip="$MUX_HOME/logs/video-magi-2-test.mp4"
+  [ -s "$clip" ] || { echo "✗ no test clip at $clip"; exit 1; }
+  echo "  $clip: $(wc -c < "$clip" | tr -d ' ') bytes, sha256 $(shasum -a 256 "$clip" | cut -c1-64)"
+  echo "CLIP-BEGIN video-magi-2-test.mp4"; base64 -i "$clip" | fold -w 120; echo "CLIP-END"
+  exit 0
+fi
 PY=/opt/homebrew/bin/python3.11
 [ -x "$PY" ] || { echo "Python 3.11 is needed (brew install python@3.11)"; exit 1; }
 

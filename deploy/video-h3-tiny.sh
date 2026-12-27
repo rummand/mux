@@ -20,6 +20,9 @@
 #   ./deploy/video-h3-tiny.sh --no-test   without the smoke and the clip
 #   ./deploy/video-h3-tiny.sh --railway   also on Railway: route video-h3-tiny, for the tenants in H3_TENANTS (thread)
 #   TEST_SIZE=864x480                     the test clip's size (default 1344x768)
+#   ./deploy/video-h3-tiny.sh --print-clip  print the last test clip (~/.mux/logs/video-h3-tiny-test.mp4) as base64
+#                                         between CLIP-BEGIN / CLIP-END, to read it back through the job's log; nothing else
+# mux-lane: gpu; --print-clip=light
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
@@ -37,11 +40,18 @@ BASE_FILES="text_encoder.safetensors tokenizer.json tokenizer_config.json video_
 PKG="$M/minimax-h3-tiny-17b-fewstep-mlx-8bit"
 PKG_GB=55     # text encoder 28.2 + VAEs 5.8 + the converted transformer ~18 + table
 SRC_NAME=h3-tiny-17b-fewstep-source   # the bf16 source, on the drive while it is converted, then deleted
-TEST=1 RAILWAY=
+PRINT_CLIP= TEST=1 RAILWAY=
 while [ $# -gt 0 ]; do
-  case "$1" in --no-test) TEST= ;; --railway) RAILWAY=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
+  case "$1" in --print-clip) PRINT_CLIP=1 ;; --no-test) TEST= ;; --railway) RAILWAY=1 ;; *) echo "unknown flag $1"; exit 2 ;; esac
   shift
 done
+if [ -n "$PRINT_CLIP" ]; then
+  clip="$MUX_HOME/logs/video-h3-tiny-test.mp4"
+  [ -s "$clip" ] || { echo "✗ no test clip at $clip"; exit 1; }
+  echo "  $clip: $(wc -c < "$clip" | tr -d ' ') bytes, sha256 $(shasum -a 256 "$clip" | cut -c1-64)"
+  echo "CLIP-BEGIN video-h3-tiny-test.mp4"; base64 -i "$clip" | fold -w 120; echo "CLIP-END"
+  exit 0
+fi
 command -v uv >/dev/null || { echo "uv is needed for the converter (brew install uv)"; exit 1; }
 
 READY=

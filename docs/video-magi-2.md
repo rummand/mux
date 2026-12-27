@@ -72,5 +72,19 @@ POST /v1/videos/generations {model: "video-magi-2", prompt, seconds: 10, size? (
 
 ## Measured
 
-Upstream (M5 Max 64 GB): 256×448, 30 steps: 12.4 min, peak 7.4 GB (stream residency). On this Mac: filled in after the
-first `./deploy/video-magi2.sh` (load time, seconds per clip, peak memory, the clip judged).
+Upstream (M5 Max 64 GB): 256×448, 30 steps: 12.4 min, peak 7.4 GB (stream residency).
+
+On this Mac (M3 Ultra, 2026-12-27, job 20261227-60cf28, Shuttrr @22a8b6c, weights brought in from the drive with `h3_in`):
+
+| clip | steps | seconds (server's `stats.seconds`) | peak | out |
+|---|---|---|---|---|
+| 10 s, 448×256, 12.5 fps, seed 7, the glass-pavilion prompt | 30 | **3182 s (53 min)**, load included | **9.3 GB** | h264 448×256 + AAC 44.1 kHz stereo |
+| 10 s, 896×512, seed 7 | 50 | cancelled at 11 % after 1442 s (~1 % per 5 min, ~7 h whole) | — | — |
+
+There is no separate load time: Shuttrr streams one transformer layer at a time from the SSD on every step, so loading is
+spread over the run (the first 8 % in the first minute is the text encoder and setup). This Mac is ~4× slower than the
+upstream M5 Max figure at the same size and steps: it shared its memory with the everyday LLMs (9–10 GB free while it ran),
+so the stream re-read layers from the internal SSD. The job also waited 12 min in the GPU queue behind another model.
+Thread's estimate (`secondsPerSecond` in `app/shared/muxVideo.mjs`) should be 320 s per second of clip at 448×256, not the
+480 it guessed for 896×512; at 896×512 a clip is an overnight job. Read the clip back with `./deploy/video-magi2.sh
+--print-clip`.
