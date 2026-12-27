@@ -243,6 +243,37 @@ PYEOF
   fi
   "$PY" -I "$TOOL" styled "$WORKS/library" bandai-2-walk-feminine-003 "$ALL/walk.json" --walk --seconds 5 --rate 0.9 | sed 's/^/  /'
   "$PY" -I "$TOOL" styled "$WORKS/library" bandai-2-turn-right-feminine-001 "$ALL/turn.json" --seconds 9 --rate 0.9 | sed 's/^/  /'
+  # the path's walk: locomotion.py's motion matching over Bandai Namco's feminine walks and turns (CC BY-NC 4.0) and
+  # CMU subject 69 (free for any use, credited), its database built once here from the drive's copies (the same files
+  # and places deploy/locomotion.sh --fetch uses; a few MB). Without it the provisional turn runs, and says so.
+  LDB="$MUX_HOME/motion/locomotion/db-feminine.json"
+  if [ ! -s "$LDB" ]; then
+    LDB="$WORKS/locomotion/db-feminine.json"; LSRC="$WORKS/locomotion/src"
+    if [ ! -s "$LDB" ] && drive_online; then
+      D2="Bandai-Namco-Research-Motiondataset-2"; LDRV="$COLD/motion/locomotion"
+      CMURAW="https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/069"
+      mkdir -p "$LSRC/bandai-2" "$LSRC/cmu" "$BN/$D2/data" "$LDRV/cmu"
+      for rel in $("$PY" -I -c "import sys;sys.path.insert(0,'$ROOT/server/rig');import locomotion as L;s=L.STYLES['feminine'];print(' '.join(sorted({s['rest']}|set(s['walk'])|set(s['turn']))))"); do
+        f=${rel#bandai-2/}
+        [ -s "$BN/$D2/data/$f" ] || curl -sfL -m 120 -o "$BN/$D2/data/$f" "$BNRAW/dataset/$D2/data/$f" || { echo "  ✗ could not fetch $f"; rm -f "$BN/$D2/data/$f"; }
+        [ -s "$BN/$D2/data/$f" ] && ln -sfn "$BN/$D2/data/$f" "$LSRC/bandai-2/$f"
+      done
+      for t in 06 07 08 09 10 11 12 13 14 15; do
+        [ -s "$LDRV/cmu/69_$t.bvh" ] || curl -sfL -m 120 -o "$LDRV/cmu/69_$t.bvh" "$CMURAW/69_$t.bvh" || rm -f "$LDRV/cmu/69_$t.bvh"
+        [ -s "$LDRV/cmu/69_$t.bvh" ] && ln -sfn "$LDRV/cmu/69_$t.bvh" "$LSRC/cmu/69_$t.bvh"
+      done
+      echo "  locomotion sources: $(ls "$LSRC/bandai-2" | grep -c bvh) Bandai Namco + $(ls "$LSRC/cmu" | grep -c bvh) CMU takes"
+      "$PY" -I - "$ROOT/server/rig" "$LSRC" "$LDB" <<'EOF2'
+import sys
+sys.path.insert(0, sys.argv[1])
+import locomotion as LM
+db = LM.build_db(sys.argv[2], "feminine")
+LM.save_db(db, sys.argv[3])
+print("  locomotion database: %d frames from %d takes" % (len(db["frames"]), len(db["takes"])))
+EOF2
+    fi
+  fi
+  export REAL_LDB="$LDB"
   render() {  # render NAME LOOK SHOT|wide|medium : one take into $ALL/NAME/frames, its mp4 at $ALL/NAME/take.mp4
     NAME=$1; LOOK=$2; SHOT=$3; WORK="$ALL/$NAME"; mkdir -p "$WORK/frames"
     "$PY" -I - "$ROOT/server/rig/walk_elin.json" "$WORK" "$LOOK" "$SHOT" "$SEED" "$ALL" "$ROOT/server/rig" "$SAMPLES" "$SECS" "$ASSETS/index.json" <<'PYEOF'
@@ -255,10 +286,11 @@ j.update(out=w + "/frames/", seed=seed, size="1344x768", fps=24, hair=["bun", "p
          assets=sys.argv[10] if os.path.exists(sys.argv[10]) else None)
 if shot in ("wide", "medium"):   # back and forth in the room, in the dress
     keys, head, _ = FL.talk_face(secs, 24, seed + 3, speech=[], smile=0.4)
-    db = os.path.expanduser("~/.mux/motion/locomotion/db-feminine.json")   # locomotion.sh --build makes it
-    eng = "locomotion" if os.path.exists(db) else "provisional"
-    print("  path engine", eng, "" if os.path.exists(db) else "(no matching database: ./deploy/locomotion.sh --build)")
-    j.update(clip=al + "/walk.json", path={"turn": al + "/turn.json", "seconds": secs, "engine": eng}, dress="worn", seconds=secs,
+    db = os.environ.get("REAL_LDB", "")                  # the matching database (above)
+    eng = "locomotion" if db and os.path.exists(db) else "provisional"
+    print("  path engine", eng, db if eng == "locomotion" else "(no matching database)")
+    j.update(clip=al + "/walk.json", path={"turn": al + "/turn.json", "seconds": secs, "engine": eng, "db": db or None},
+             dress="worn", seconds=secs,
              keys={str(k): v for k, v in keys.items()}, head={str(k): v for k, v in head.items()})
     if shot == "medium":         # camera A alone, framing her from the knees up while she is far enough from it
         j.update(cams=[{"name": "A", "pos": [5.3, 1.6, -1.0], "third": -1 / 6, "frame_m": 1.05}], frames=[30, 150])
