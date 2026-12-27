@@ -7,12 +7,14 @@
 #                                           UNet + CLIP image encoder, sd-vae-ft-mse, YuNet), the age check's key (tenant
 #                                           lab-checks: route vision only, no bodies logged), the tests, the agent, mux's
 #                                           Lab routes (builds and restarts mux when it has none) and the opt-in model
+#   ./deploy/lab-personalive.sh --download  the weights alone, to the drive (runs in ops' download lane beside a gpu job)
 #   ./deploy/lab-personalive.sh --measure   brings the weights in, a fictional portrait (FLUX.2 klein) and a Performer take
 #                                           (ARKit tracks, the scene server) as the driving face; the model alone (fps,
 #                                           first frame, memory), then a whole job through the server (checks, age, label);
 #                                           both clips back as base64 between MP4-…-BEGIN/END
 #   ./deploy/lab-personalive.sh --railway   Railway's lab-portrait → mac-studio/personalive, +lab-portrait for thread
 #                                           (needs Railway's mux deployed with the Lab: the owner's go)
+# mux-lane: gpu; --download=download, --railway=light
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
@@ -50,6 +52,22 @@ agent() {
     MUX_PORTRAIT_VISION_KEY_FILE="$KEYFILE" MUX_PORTRAIT_MUX="http://127.0.0.1:${MUX_PORT:-7070}/v1" PYTORCH_ENABLE_MPS_FALLBACK=1
 }
 
+fetch() {
+  h3_fetch "$W_REPO" "$W_REV" "$W" --include "pretrained_weights/personalive/*.pth" "README.md"
+  h3_fetch "$BASE_REPO" "$BASE_REV" "$BASE" --include "model_index.json" "unet/config.json" "unet/diffusion_pytorch_model.bin" \
+    "image_encoder/config.json" "image_encoder/pytorch_model.bin"
+  h3_fetch "$VAE_REPO" "$VAE_REV" "$VAE" --include "config.json" "diffusion_pytorch_model.safetensors" "README.md"
+  lab_url_fetch "$YUNET_URL" "$YUNET_SHA" "$YUNET" face_detection_yunet_2023mar.onnx
+  for d in "$W" "$BASE" "$VAE"; do [ -d "$d" ] && where="$d" || where="$COLD/$(basename "$d")"; printf '  %s: %s\n' "$(basename "$d")" "$(du -sh "$where" | awk '{print $1}')"; done
+}
+
+if [ "$MODE" = --download ]; then
+  echo "→ the weights to the external drive (about 15.5 GB; the download lane)"
+  fetch
+  echo "✓ downloaded. Next: ./deploy/lab-personalive.sh"
+  exit 0
+fi
+
 if [ "$MODE" = --setup ]; then
   echo "→ PersonaLive's code at ${CODE_REV%"${CODE_REV#???????}"} ($CODE)"
   mkdir -p "$(dirname "$CODE")"
@@ -67,12 +85,7 @@ if [ "$MODE" = --setup ]; then
   "$VENV/bin/python" -c 'import torch, diffusers, transformers, cv2; assert torch.backends.mps.is_available(), "no MPS"; print("  torch", torch.__version__, "diffusers", diffusers.__version__, "transformers", transformers.__version__, "MPS ok")'
 
   echo "→ weights to the external drive"
-  h3_fetch "$W_REPO" "$W_REV" "$W" --include "pretrained_weights/personalive/*.pth" "README.md"
-  h3_fetch "$BASE_REPO" "$BASE_REV" "$BASE" --include "model_index.json" "unet/config.json" "unet/diffusion_pytorch_model.bin" \
-    "image_encoder/config.json" "image_encoder/pytorch_model.bin"
-  h3_fetch "$VAE_REPO" "$VAE_REV" "$VAE" --include "config.json" "diffusion_pytorch_model.safetensors" "README.md"
-  lab_url_fetch "$YUNET_URL" "$YUNET_SHA" "$YUNET" face_detection_yunet_2023mar.onnx
-  for d in "$W" "$BASE" "$VAE"; do [ -d "$d" ] && where="$d" || where="$COLD/$(basename "$d")"; printf '  %s: %s\n' "$(basename "$d")" "$(du -sh "$where" | awk '{print $1}')"; done
+  fetch
   [ -d "$W" ] && WD="$W" || WD="$COLD/personalive"
   cp "$CODE/LICENSE" "$WD/LICENSE-code" 2>/dev/null || true
   printf '%s\n' "PersonaLive weights by Zhiyuan Li, Chi-Man Pun, Chen Fang, Jue Wang, Xiaodong Cun (arXiv:2512.11253), https://huggingface.co/$W_REPO @ $W_REV." \

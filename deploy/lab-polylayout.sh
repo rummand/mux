@@ -14,6 +14,7 @@
 #                                          as base64 between JPG-…-BEGIN/END
 #   ./deploy/lab-polylayout.sh --railway   Railway's lab-polylayout → mac-studio/polylayout, +lab-polylayout for thread
 #                                          (needs Railway's mux deployed with the Lab: the owner's go)
+# mux-lane: gpu; --railway=light
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
