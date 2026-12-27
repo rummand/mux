@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-27 · `deploy/remove-fasth3-omni.sh` (download lane): deletes FastH3 Omni 8-step (~61 GB) for room for H3-Tiny (owner: "Delete fasth3-omni-8step (61 GB"): stops com.mux.video-h3, deletes route video-h3 and the model, deletes its weights on both disks. Runs through ops; then `video-h3-tiny.sh --railway`.
 - 2026-12-27 · `deploy/remove-singularity-v2.sh` (download lane): deletes MiniMax H3 Singularity V2 (~50 GB) for room for H3-Tiny (owner: "Delete minimax-h3-singularity-v2 (50 GB)"): stops com.mux.video-singularity, deletes route video-singularity and the model, deletes its weights on both disks; the shared venv and Shuttrr home stay. Owner runs nothing: it goes through ops. training-film.sh still names V2 and fails until it names another H3 model.
 
 - 2026-12-27 · (this commit) · Docs: `docs/rea-video.md`, rea-video's method, pin, network findings (no telemetry or update check; model downloads SHA-checked; Gemini, capsule-cinema and agent CLIs off), licences (Apache-2.0; BandIt v2 weights CC BY-SA 4.0), commands, lanes, and what the first three try-on hauls taught (audio 403 → video only, vision timeouts when busy, ignore the AI verdict). Work, frames and picks deleted on the Mac (`--clean`). Nothing for the owner.
