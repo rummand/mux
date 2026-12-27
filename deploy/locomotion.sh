@@ -21,6 +21,7 @@
 #   ./deploy/locomotion.sh --all [12|34|both] [k=v…]  --fetch, --build, --test and --prove in one job
 # Downloads go to the external drive (owner's rule); sources, databases and renders under ~/.mux/motion/locomotion.
 # Nothing here unloads or restarts a model or the gateway.
+# mux-lane: gpu; --fetch=download
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"

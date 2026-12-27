@@ -38,6 +38,7 @@
 #   ./deploy/motion.sh --youtube WORDS   YouTube's search for a few words through the venv's yt-dlp (no download)
 # Downloads go to the external drive (owner's rule); converted clips and renders under ~/.mux/motion. Nothing about a
 # clip or a video is logged beyond counts. --walk, --fetch and --search never unload or restart anything.
+# mux-lane: gpu; --fetch=download, --fetch-styles=download, --search=light
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"

@@ -11,6 +11,7 @@
 #                                      Each GLB is printed gzipped as base64 between GLB-BEGIN <name> / GLB-END.
 #   ./deploy/body-routes.sh --no-test  the same without the route check
 # No Railway: the gateway there gets these routes when the owner decides. Keys and tokens are never printed.
+# mux-lane: gpu (it restarts mux and reloads the scene server, so never beside a render)
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"

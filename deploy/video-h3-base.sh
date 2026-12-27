@@ -18,6 +18,7 @@
 #                                         tenants in H3_TENANTS (default: thread)
 #   ./deploy/video-h3-base.sh --original  also download MiniMax's official BF16 Ref2VA (MiniMaxAI/MiniMax-H3, Ref2VA/
 #                                         only, ~144 GB) straight onto the cold-storage drive, as an archive; not run
+# mux-lane: gpu; --download-only=download
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup

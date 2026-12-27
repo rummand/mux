@@ -18,6 +18,7 @@
 #   ./deploy/video-magi2.sh --railway        also on Railway: route video-magi-2, for the tenants in H3_TENANTS
 #                                            (default thread)
 #   TEST_SIZE=896x512 TEST_STEPS=50          the test clip's size and steps (default 896x512, 50)
+# mux-lane: gpu; --download-only=download
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup

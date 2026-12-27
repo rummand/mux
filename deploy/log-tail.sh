@@ -2,6 +2,7 @@
 # deploy/log-tail.sh <name> [lines]: the last lines of ~/.mux/logs/<name>.log (default 60), plus what runs that the log
 # belongs to (e.g. a build's swift/clang processes). Read only; the operations MCP masks secrets in what it prints.
 # Example: ./deploy/log-tail.sh mere-run-build 80
+# mux-lane: light
 set -euo pipefail
 MUX_HOME="${MUX_HOME:-$HOME/.mux}"
 NAME="${1:?usage: log-tail.sh <name> [lines]: a log in $MUX_HOME/logs, without .log}"

@@ -3,6 +3,7 @@
 # from GitHub), then waits until its /health lists $FEATURE (default scenes-motion-body: Thread's motion library,
 # performances, body fit and bodies). Run on the Mac through run_deploy. Owner approved the gateway deploy 2026-12-27.
 #   ./deploy/gateway.sh [FEATURE]
+# mux-lane: light
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"

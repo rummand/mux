@@ -10,6 +10,7 @@
 # on, macOS waits for the password before anything starts). Otherwise it stops and says why: a restart then would leave
 # mux down until the owner logs in at the Mac. It also waits for no model job to be running. The restart is the normal
 # one (System Events), so an app with unsaved work can still stop it, as it would for a person.
+# mux-lane: exclusive; --check=light
 set -eu
 CHECK=; [ "${1:-}" = "--check" ] && CHECK=1
 MUX_HOME="${MUX_HOME:-$HOME/.mux}"

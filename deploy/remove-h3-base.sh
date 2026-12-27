@@ -4,6 +4,7 @@
 # video-h3-base.sh --download-only and never installed: no agent, model or route uses them. Singularity V3 (on hold)
 # names this folder as its base, so video-h3-v3.sh would download it again. Its add-ons (H3 Turbo, the prompt
 # rewriter, Turbo fusion) are kept. Run it again at any time: what is gone stays gone.
+# mux-lane: download
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup

@@ -6,6 +6,7 @@
 #   ./deploy/cold-storage.sh             all of it
 #   ./deploy/cold-storage.sh --no-auto   the same, with the automatic moves off (moves only through the admin API)
 # Run it from a tree on main (git pull --ff-only first). Keys and tokens are never printed.
+# mux-lane: gpu (it restarts mux)
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"

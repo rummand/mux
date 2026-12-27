@@ -13,20 +13,21 @@ import { opsKey, type OpsKey } from "../ops.js";
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const TOOLS = [
-  { name: "mac_status", description: "The Mac Studio before a deploy: where main is on it (behind/ahead of origin), free disk (internal, cold-storage drive), memory, the models loaded, and the job running if any.",
+  { name: "mac_status", description: "The Mac Studio before a deploy: where main is on it (behind/ahead of origin), free disk (internal, cold-storage drive), memory (available: what the gpu floor reads), the models loaded, the job running (job: the newest) and each lane with its job (lanes).",
     inputSchema: { type: "object", properties: {} } },
-  { name: "list_deploy_scripts", description: "The scripts in deploy/ on main that run_deploy can run, each with its header comment (what it does, its flags and environment variables).",
+  { name: "list_deploy_scripts", description: "The scripts in deploy/ on main that run_deploy can run, each with its header comment (what it does, its flags and environment variables) and its lane (lane, lane_modes: flags that run in another lane).",
     inputSchema: { type: "object", properties: {} } },
-  { name: "run_deploy", description: "Run deploy/<script> on the Mac Studio: first `git pull --ff-only origin main` there (push your commit to main before), then the script with your args and env, in the background. One job at a time. Returns the job; follow it with job_status (minutes to hours for model downloads). Secrets in its output are masked.",
+  { name: "run_deploy", description: "Run deploy/<script> on the Mac Studio: the script as it is on origin/main (push your commit to main before) with your args and env, in the background. Lanes run side by side, one job each: download (fetches to the drive), gpu (installs, renders, tests, restarts; the default; needs the free-memory floor), light (quick jobs that leave the Mac's tree and servers alone), exclusive (alone). The script's header says its lane (`# mux-lane: download`, per flag `# mux-lane: gpu; --download-only=download`). gpu and exclusive run in the Mac's own tree after `git pull --ff-only`; download and light in a fresh worktree of origin/main. Returns the job (with its lane); follow it with job_status (minutes to hours for model downloads). Secrets in its output are masked.",
     inputSchema: { type: "object", required: ["script"], properties: {
       script: { type: "string", description: "File name in deploy/, e.g. video-h3.sh" },
       args: { type: "array", items: { type: "string" }, description: "Arguments, e.g. [\"--railway\"]" },
-      env: { type: "object", additionalProperties: { type: "string" }, description: "Environment variables for the script, e.g. {\"H3_TENANTS\": \"thread\"}. Not PATH, HOME, MUX_*, GIT_*, DYLD_*." } } } },
+      env: { type: "object", additionalProperties: { type: "string" }, description: "Environment variables for the script, e.g. {\"H3_TENANTS\": \"thread\"}. Not PATH, HOME, MUX_*, GIT_*, DYLD_*." },
+      min_free_gb: { type: "number", description: "gpu lane only: GB of free memory needed to start, instead of the floor (default 16, or the script's `# mux-min-free-gb`); 0 skips the check, for a script that frees memory itself" } } } },
   { name: "job_status", description: "A job's state (running, succeeded, failed, cancelled, lost), exit code, and the last lines of its log. Without id: the latest job.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, lines: { type: "number", description: "Last lines of the log (default 60, at most 400)" } } } },
   { name: "job_log", description: "A job's log from a byte offset, up to 64 kB at a time; returns the next offset. For reading a whole log in order.",
     inputSchema: { type: "object", required: ["id"], properties: { id: { type: "string" }, offset: { type: "number", description: "Byte offset (default 0)" } } } },
-  { name: "list_jobs", description: "Recent jobs, newest first.", inputSchema: { type: "object", properties: { limit: { type: "number" } } } },
+  { name: "list_jobs", description: "Recent jobs, newest first, each with its lane (download, gpu, light, exclusive) and tree (main or worktree).", inputSchema: { type: "object", properties: { limit: { type: "number" } } } },
   { name: "storage_status", description: "Cold storage on the Mac: free GB on the internal disk and the external drive, every model folder mux knows (where it is, its size, last use), moves under way (progress, ETA), and what the automatic policy would send to the drive next.",
     inputSchema: { type: "object", properties: {} } },
   { name: "make_room", description: "Make room on the internal disk before a big install: idle model folders go to the external drive, least recently used first, until free_gb would be free (above the disk reserve). Never models kept internal, in use, or used within min_idle_h. Copies are checked before the internal copy is deleted, and a model on the drive comes back by itself when a request asks for it. Returns what was queued; follow it with storage_status (about 400 MB/s). dry_run: only say what would go.",
@@ -40,7 +41,7 @@ const TOOLS = [
     inputSchema: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
 ];
 
-const INSTRUCTIONS = `mux operations on the owner's Mac Studio. To install or change something there: commit the deploy script to mux's main (fast-forward only) and push, then mac_status, run_deploy, and job_status until it ends. Short of disk for a download: make_room first (storage_status shows the moves) (poll every minute or so; a model download takes long). Read a failure's log before you change anything. One job at a time; do not cancel someone else's job unless it is plainly stuck.`;
+const INSTRUCTIONS = `mux operations on the owner's Mac Studio. To install or change something there: commit the deploy script to mux's main (fast-forward only) and push, then mac_status, run_deploy, and job_status until it ends. Short of disk for a download: make_room first (storage_status shows the moves) (poll every minute or so; a model download takes long). Read a failure's log before you change anything. One job per lane (download, gpu, light; exclusive runs alone): a busy lane answers 409 with the job in it, so wait for it (job_status); do not cancel someone else's job unless it is plainly stuck.`;
 
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
 
@@ -58,7 +59,7 @@ export function registerMcp(app: FastifyInstance) {
     switch (name) {
       case "mac_status": return admin("GET", "/ops/mac");
       case "list_deploy_scripts": return admin("GET", "/ops/scripts");
-      case "run_deploy": return admin("POST", "/ops/jobs", { script: a.script, args: a.args, env: a.env, by });
+      case "run_deploy": return admin("POST", "/ops/jobs", { script: a.script, args: a.args, env: a.env, min_free_gb: a.min_free_gb, by });
       case "job_status": {
         const j = await admin("GET", a.id ? `/ops/jobs/${enc(String(a.id))}` : "/ops/jobs/latest");
         if (!j.ok) return j;
