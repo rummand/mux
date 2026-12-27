@@ -336,8 +336,15 @@ no account and no licence gate; GVHMR and WHAM still wait on the owner's SMPL-X 
    each leg joint's offset from its parent is cleared of single-frame spikes (Hampel: ±3 frames, 3 scaled MADs),
    and when the clip is a walk (two or more steps) the thigh's swing in the body's sagittal plane is held to 35°
    forward and 25° back and the knee's bend to 65° (Perry & Burnfield's walking ranges: about 30° and 60–65°); the
-   lower leg is folded down about the knee, the foot with it. `MUX landmarks … legs {spikes, hip_held, knee_held}`
-   counts what was changed. `MUX_POSE3D_KNEE=0` turns the depth rebuild off.
+   lower leg is folded down about the knee, the foot with it; the thigh's swing out to the side is held to 12° (across,
+   15°: a catwalk crosses one foot in front of the other), and an ankle more than 0.2 legs (about 17 cm) above the
+   standing one is let down, the knee straightened first, then the hip. `stats.legs {spikes, hip_held, knee_held,
+   side_held, lift_held}` counts what was changed. `MUX_POSE3D_KNEE=0` turns the depth rebuild off.
+7c. **Steps when the lift keeps both feet down.** Stances are read from the lift's ankle heights (2 cm hysteresis);
+   when that finds fewer than three, with 0.8 cm; then from the picture (the lower foot in it stands); then from which
+   foot is ahead in the lift (the sign of its depth survives where its size doesn't). `stats.stances` says what each
+   reading found. The perspective path is kept only when it goes one way: a path whose way there is more than 1.5 times
+   its net travel is a zoom or a cut, and the clip walks at the steps' pace instead.
 8. **The clip.** The 33 MediaPipe-style points go through `motion_lib.clip_from_landmarks` like MediaPipe's, then the
    chosen path and the curl are put on, then the same retarget (with the walks agent's relax_arms and humanize; a clip
    with its own curl keeps it instead of humanize's fingers).
@@ -357,6 +364,19 @@ and compared with the capture's clip; lengths in the capture's scale; truth: 2.9
 | side | MediaPipe | 1.48 m (50 %; a person in 73 of 120 frames) | 0.90 m | 43° | 32.2° | 18.6° / 33.2° / 68.6° | 40.7° / 50.5° / 51.0° | 15.3° / 21.1° |
 | side | rtmw-motionbert | **2.74 m (92 %)** | 1.06 m | 62° | 21.9° | 22.8° / 17.7° / 18.4° | 40.3° / 23.2° / 16.2° | 8.3° / 10.0° |
 
+After the readable-frames cut and the walk-aware legs (job 20261227-808144; compared from the first frame kept: the
+front take cuts its first 25 frames, where she is under 45 % of the picture, the side take 6):
+
+| View | Engine | Travel | Stride | Knee range | Mean joint error | Upper arm / forearm / hand direction | Shoulder / elbow / wrist (local) | Thigh / shin direction |
+|-|-|-|-|-|-|-|-|-|
+| front | rtmw-motionbert | 1.97 m of 2.43 (81 %) | 1.03 of 1.14 m | 40° of 81° | 25.4° | 15.8° / 17.0° / 28.9° | 42.7° / 31.5° / 28.7° | 16.4° / 11.2° |
+| side | rtmw-motionbert | 2.69 m of 2.91 (93 %) | 0.71 of 1.13 m | 52° of 77° | 22.5° | 21.8° / 19.3° / 19.5° | 39.4° / 21.6° / 16.1° | 9.2° / 13.3° |
+
+Honest: on our own clean renders the legs filter costs a little (the knees bend less, 40° and 52° against 53° and 62°
+before; on the side take the hip was held in 33 frames and 30 frames of a walker at 45 % of the picture were filled);
+what it buys is on real video, where it took out the crouch, the kicks and the leg flung out (below). The knee's
+depth stays the weak part: the lift gives a lower leg swinging back about half its depth.
+
 - Toward the camera the travel is within 11 % of the truth (the goal was 20 %; MediaPipe got 4 %), from the side within
   8 %. The lens from the steps came out 1,668 px against the true 1,307 px; four steps were counted where the capture
   took about five, and the two errors partly cancel. A walk with steps much shorter or longer than 0.70 legs (a
@@ -367,14 +387,22 @@ and compared with the capture's clip; lengths in the capture's scale; truth: 2.9
   travel 83 %), so it is off.
 - The shoulder's local error (about 40° for both engines) is mostly the clavicle: a learned clavicle runs straight
   from the shoulders' middle to the shoulder, CMU's angles up. The upper arm's direction in the world is within 15–23°.
-- **A real runway video** (job 20261227-81d2cb): `--yt-pick "runway walk front view model"` scanned 8 results and found
-  one 5 s stretch where one whole model walks toward the camera (from 36 % to 94 % of the picture's height); the
-  video was deleted after the scan and again after learning, and only counts were logged. Learned in 23.6 s, a walker
-  in 120 of 120 frames, 1.52 m travelled by perspective, 4 steps. On Elin (her fitted shape): the catwalk's crossing
-  steps and the arms hanging by the sides with relaxed hands come through and read human in most frames. Not yet good
-  enough: the first frames collapse into a crouch (the model is small and far in the picture there), and once a back
-  foot kicks up to the knee's height. Next: drop the stretch's frames where the walker is under about half the
-  picture's height or the lift is unsure, and hold a knee's bend to what a walk does.
+- **Real runway videos.** Three picks from `--yt-pick` (queries "runway walk front view model", "fashion week runway
+  show full", "model catwalk walking towards camera"; three different videos, kept only as a private list on the Mac;
+  each video deleted after its scan and again after learning; only counts logged). Rendered on Elin's fitted body with
+  relax_arms and humanize, 5 s, the walk centred in the room and started 3.5 m further in so the sofa and table stay
+  small behind her.
+  - *Pick 1* (job 20261227-8c7582): the first take (job 20261227-81d2cb) crouched in its first frames and kicked a
+    foot to knee or hip height in four more. Now: 10 far frames cut, 13 spikes cleared, and in many frames the legs
+    held (knee 45, hip 16, side 76, foot let down 46 of 220 leg-frames: the source's crossing legs read poorly); the
+    perspective path doubled back by 2 m (a zoom), so she walks at the steps' pace, 4.2 m. No crouch, no kick, no leg
+    flung out; crossing catwalk steps, arms by the sides, relaxed hands. Still off: in the first three frames her hips
+    face 40° to her right while she walks straight on, and in one her left hand rests on the front of her thigh.
+  - *Pick 2* (job 20261227-4212ab): the best. 7 stances, the camera followed her (steps' pace, 5.2 m in 4.7 s); only
+    the side limit touched her crossing steps. A model's walk: crossing steps, a steady head, arms swinging close, relaxed hands. Reads human.
+  - *Pick 3* (job 20261227-36d6ae): not a walk. Every reading found one stance in 5 s (the feet pass each other
+    once): the stretch was a camera closing in on a model nearly standing. She shifts her weight in place (0.5 m); kept
+    only as a check that the learner doesn't invent steps. `pose3d_scan.py` should require steps, not only growth.
 - The sheet (truth, then each learned walk on Elin): the front-learned walk reads as a walk with the arms swinging by
   the sides; the head now and then rolls to one side for a few frames; the side-learned walk leans and twists more.
 
