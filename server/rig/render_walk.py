@@ -163,16 +163,20 @@ if CLIP:
         clip = ML.on_spot(clip)
     rest = {b.name: {"parent": b.parent.name if b.parent else None, "head": list(AW @ b.head_local), "tail": list(AW @ b.tail_local),
                      "matrix": [list(r) for r in (AW.to_3x3() @ b.matrix_local.to_3x3())]} for b in bones}
-    T, frames, notes = ML.retarget(clip, rest, feet=job.get("clean_feet", not job.get("on_spot")), limits=job.get("limits", True))
+    T, frames, notes = ML.retarget(clip, rest, feet=job.get("clean_feet", not job.get("on_spot")), limits=job.get("limits", True),
+                                   human=job.get("humanize", True), seed=job.get("seed", 0))
     HEAD = {int(f): v for f, v in (job.get("head") or {}).items()}
     for f, fr in enumerate(frames, 1):
         if f in HEAD:
-            ML.add_head(T, fr, *HEAD[f], notes=notes, limits=job.get("limits", True))
+            ML.add_head(T, fr, *HEAD[f], notes=notes, limits=job.get("limits", True),
+                                   human=job.get("humanize", True), seed=job.get("seed", 0))
     if HEAD: say("head", len(HEAD), "frames turned; held", notes.get("head_held", 0))
     say("clip", clip.get("id", "?"), clip["frames"], "frames at", clip["fps"], "fps; scale", notes["scale"], "held", notes["held"],
         "slide removed (cm, worst)", notes["slide_cm"], "lifted", notes["lifted"], "slide after (cm)", ML.foot_slide(T, frames, clip))
     say("arms", "in (deg)", notes.get("arms_in_deg"), "elbow eased (deg)", notes.get("elbow_eased_deg"), "out of the hips (deg)",
-        notes.get("arms_out_deg"), "toes lifted", notes.get("toes_lifted"))
+        notes.get("arms_out_deg"), "toes lifted", notes.get("toes_lifted"), "palm turned (deg)",
+        notes.get("palm_turned_deg"))
+    say("human", json.dumps(notes.get("human")))
     if clip["fps"] != FPS:
         say("note: the clip is", clip["fps"], "fps; rendering at", FPS)
     N = min(N, len(frames)) if job.get("seconds") else len(frames)

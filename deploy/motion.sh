@@ -22,11 +22,12 @@
 #                                        scene server reloaded once no job runs (the /v1/scenes/motions routes); then
 #                                        a test: the newest --walk render learned back into a clip (counts and a side
 #                                        by side sheet in the log). --railway: then Railway mux (deploy/scene-render.sh)
-#   ./deploy/motion.sh --act [k=v…]       a full-body acting take through this Mac's mux (POST /v1/scenes/performances):
-#                                        server/rig/fixtures/act_catwalk_smile.json (cmu-142_18 at rate 1.25, smiling,
-#                                        a glance away and back to the camera), shaped by the env ACT_BODY_SHAPE (JSON
+#   ./deploy/motion.sh --act [fixture=NAME] [k=v…]  a full-body acting take through this Mac's mux (POST /v1/scenes/
+#                                        performances): server/rig/fixtures/NAME.json (default act_catwalk_smile, cmu-142_18
+#                                        at 1.25 smiling; act_walk003_smile is bandai-2-walk-feminine-003 at 1.0, a soft
+#                                        smile), a glance away and back to the camera, shaped by the env ACT_BODY_SHAPE (JSON
 #                                        {macros, targets}; never printed) if set; k=v sets framing=, size=, quality=,
-#                                        seconds=; reloads the scene server first (when no job runs); the mp4 and a
+#                                        seconds=, motion=, rate=; reloads the scene server first (when no job runs); the mp4 and a
 #                                        contact sheet come back base64 like --walk
 #   ./deploy/motion.sh --youtube WORDS   YouTube's search for a few words through the venv's yt-dlp (no download)
 # Downloads go to the external drive (owner's rule); converted clips and renders under ~/.mux/motion. Nothing about a
@@ -279,7 +280,10 @@ EOF
   "$ROOT/deploy/scene-render.sh" --no-test 2>&1 | tail -1 | sed 's/^/  /'
   echo "→ the take"
   T="$WORKS/act-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$T"
-  "$PY" -I "$ROOT/server/rig/act_take.py" make "$ROOT/server/rig/fixtures/act_catwalk_smile.json" "$T/take.json" "$@"
+  FIX=act_catwalk_smile
+  case "${1:-}" in fixture=*) FIX="${1#fixture=}"; shift ;; esac
+  case "$FIX" in *[!a-z0-9_]*) echo "✗ fixture names are a-z, 0-9 and _"; exit 2 ;; esac
+  "$PY" -I "$ROOT/server/rig/act_take.py" make "$ROOT/server/rig/fixtures/$FIX.json" "$T/take.json" "$@"
   api PUT /tenants/scene-check '{"name":"scene check (deploy/scene-render.sh)","status":"active","default_route":"auto"}' >/dev/null
   KEYJSON=$(api POST /tenants/scene-check/keys '{"name":"motion.sh --act","expiresInDays":1}')
   KEY_ID=$(printf %s "$KEYJSON" | js 'console.log(j.record.id)')
@@ -300,5 +304,5 @@ EOF
   "$WORKS/venv/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch8:$*" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('entries') or [])) + ' results')"
   exit 0 ;;
 *)
-  sed -n '2,37p' "$0"; exit 2 ;;
+  sed -n '2,34p' "$0"; exit 2 ;;
 esac

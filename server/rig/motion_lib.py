@@ -982,7 +982,7 @@ def two_bone(hip, knee, ankle, target, a, b, pole, max_bend=KNEE_MAX):
     return k, vadd(hip, vscale(dn, dist))
 
 
-def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0, relax=True):
+def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0, relax=True, human=True, seed=0):
     """The clip on a target skeleton: per frame {"rot": {bone: world quaternion}, "pelvis": head}, plus notes on what
     was changed (frames with a joint held to its limit, centimetres of foot sliding removed)."""
     t = Target(rest)
@@ -991,7 +991,7 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
     rot = clip["rot"]
     con = clip.get("contacts") or {}
     notes = {"scale": round(s, 4), "held": 0, "slide_cm": 0.0, "lifted": 0, "arms_out_deg": 0.0, "arms_in_deg": 0.0,
-             "elbow_eased_deg": 0.0, "toes_lifted": 0}
+             "elbow_eased_deg": 0.0, "toes_lifted": 0, "palm_turned_deg": 0.0}
     frames = []
     for f in range(n):
         W = {}
@@ -1017,13 +1017,16 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
         frames.append({"rot": W, "pelvis": ph})
     if relax:
         relax_arms(t, frames, notes)
+        palm_to_thigh(t, frames, notes)
     if arms:
         clear_arms(t, frames, notes)
     if feet:
         clean_feet(t, clip, frames, s, notes)
         toes_above_floor(t, frames, notes)
+    if human:
+        humanize(t, frames, clip["fps"], notes, seed=seed, fingers=fingers)
     for fr in frames:
-        if fingers:
+        if fingers and not human:
             finger_curl(t, fr["rot"])
         if limits:
             hold_bends(t, fr, notes)
@@ -1107,6 +1110,222 @@ def relax_arms(t, frames, notes, hang=ARM_HANG_DEG, carry=CARRY_DEG, elbow=ELBOW
             _rotate_chain(t, W, (ha,), q, side)
         notes["arms_in_deg"] = max(notes["arms_in_deg"], round(da + dc, 1))
         notes["elbow_eased_deg"] = max(notes["elbow_eased_deg"], round(de, 1))
+
+
+def _palm(t, W, side):
+    """A hand's direction (wrist to the middle finger's root) and its palm's normal (into the palm), in the world."""
+    sign = 1 if side == "l" else -1
+    h = f"hand_{side}"
+    Rh = qmul(W[h], qconj(t.R[h]))
+    across = qrot(Rh, vsub(t.head[f"pinky_01_{side}"], t.head[f"index_01_{side}"]))
+    d = vnorm(qrot(Rh, vsub(t.head[f"middle_01_{side}"], t.head[h])))
+    n = vscale(vnorm(vcross(across, d)), sign)
+    return d, n
+
+
+def palm_twist(t, W, side):
+    """How far (degrees) the palm is turned from facing the thigh, about the hand's own axis (signed by that axis)."""
+    sign = 1 if side == "l" else -1
+    d, n = _palm(t, W, side)
+    C = qmul(W["spine_03"], qconj(t.R["spine_03"]))
+    med = qrot(C, (-sign, 0, 0))
+    med = vsub(med, vscale(d, vdot(med, d)))
+    n = vsub(n, vscale(d, vdot(n, d)))
+    if vlen(med) < 1e-6 or vlen(n) < 1e-6:
+        return 0.0
+    med, n = vnorm(med), vnorm(n)
+    return math.degrees(math.atan2(vdot(vcross(med, n), d), vdot(med, n)))
+
+
+def palm_to_thigh(t, frames, notes, keep=0.3, limit=18.0):
+    """The palm faces the thigh through the whole swing: the forearm's twist from the capture (which turns a hand
+    palm-back on the back swing when its source held its arms out) is kept at `keep` and held within `limit` degrees,
+    turned about the forearm so the hand stays where it was."""
+    for side in "lr":
+        if f"pinky_01_{side}" not in t.head or f"hand_{side}" not in frames[0]["rot"]:
+            continue
+        la, ha = f"lowerarm_{side}", f"hand_{side}"
+        for fr in frames:
+            W = fr["rot"]
+            th = palm_twist(t, W, side)
+            want = max(-limit, min(limit, keep * th))
+            if abs(want - th) < 0.05:
+                continue
+            d, _ = _palm(t, W, side)
+            q = qaxis(d, want - th)
+            # the forearm takes half the turn (it twists with the hand), the hand all of it
+            half = qaxis(d, (want - th) / 2)
+            W[la] = qnorm(qmul(half, W[la]))
+            _rotate_chain(t, W, (ha,), q, side)
+            notes["palm_turned_deg"] = max(notes["palm_turned_deg"], round(abs(want - th), 1))
+
+
+# ── More human than human: small, natural detail on top of any clip (docs/motion.md) ─────────────────────────────
+HUMAN = {
+    "finger_curl": {"index": 9.0, "middle": 13.0, "ring": 16.0, "pinky": 19.0},   # degrees a joint, the cascade
+    "finger_joint": (1.0, 1.25, 0.85), "finger_jitter": 2.5, "thumb_curl": 7.0,
+    "finger_lag": 0.25, "finger_lag_max": 6.0,      # fingers trail the wrist's swing
+    "clavicle_follow": 0.10, "clavicle_drop": 0.05, # of the upper arm's forward swing: protraction; of its size: drop
+    "breaths_per_min": 14.0, "breath_chest_deg": 0.7, "breath_shoulder_deg": 0.5,
+    "head_level": 0.5, "head_counter": 0.12,         # the head's pitch and roll halved; yaw against the hips' turn
+    "asym_arm_deg": 1.2, "asym_shoulder_deg": 0.6,
+    "knee_min_deg": 5.0,                             # never locked at heel strike
+}
+
+
+def _children(t):
+    ch = {}
+    for n in t.order:
+        p = t.rest[n]["parent"]
+        if p:
+            ch.setdefault(p, []).append(n)
+    return ch
+
+
+def _rotate_subtree(t, W, ch, bone, q):
+    stack = [bone]
+    while stack:
+        b = stack.pop()
+        if b in W:
+            W[b] = qnorm(qmul(q, W[b]))
+        stack.extend(ch.get(b, ()))
+
+
+def _smooth(v, k):
+    return [sum(v[max(0, i - k):i + k + 1]) / len(v[max(0, i - k):i + k + 1]) for i in range(len(v))]
+
+
+def humanize(t, frames, fps, notes, seed=0, fingers=True, amounts=None):
+    """The detail a capture leaves out or a retarget loses, small enough never to read as an added wobble: soft knees
+    at heel strike, the shoulders rolling with the arms, breathing (~14 a minute), a steadied head, a slight difference
+    between the sides, and relaxed hands whose fingers curl in a cascade and trail the wrist. Deterministic for a seed."""
+    import random
+    A = dict(HUMAN, **(amounts or {}))
+    rng = random.Random(seed)
+    ch = _children(t)
+    n = len(frames)
+    phase = rng.uniform(0, 2 * math.pi)
+    asym = {"l": rng.uniform(-1, 1), "r": rng.uniform(-1, 1)}
+    curl = {side: {f: A["finger_curl"][f] + rng.uniform(-A["finger_jitter"], A["finger_jitter"]) for f in A["finger_curl"]}
+            for side in "lr"}
+    hn = {"knee_drop_cm": 0.0, "head_level_deg": 0.0, "clavicle_deg": 0.0}
+
+    # 1. soft knees: where a knee would be nearly straight, the hips sink a little and the legs bend to the same ankles
+    if all(b in t.head for b in ("thigh_l", "calf_l", "foot_l")):
+        a = {s: vlen(vsub(t.head[f"calf_{s}"], t.head[f"thigh_{s}"])) for s in "lr"}
+        b = {s: vlen(vsub(t.head[f"foot_{s}"], t.head[f"calf_{s}"])) for s in "lr"}
+        drops = []
+        for fr in frames:
+            H = t.fk(fr["rot"], fr["pelvis"])
+            need = 0.0
+            for s in "lr":
+                want = math.sqrt(a[s] ** 2 + b[s] ** 2 - 2 * a[s] * b[s] * math.cos(math.radians(180 - A["knee_min_deg"])))
+                d = vsub(H[f"foot_{s}"], H[f"thigh_{s}"])
+                if vlen(d) > want:
+                    need = max(need, (vlen(d) - want) / max(0.5, -vnorm(d)[2]))
+            drops.append(need)
+        drops = _smooth([max(drops[max(0, i - 2):i + 3]) for i in range(n)], 2)
+        for fr, dz in zip(frames, drops):
+            if dz <= 1e-5:
+                continue
+            W = fr["rot"]
+            H0 = t.fk(W, fr["pelvis"])
+            fr["pelvis"] = (fr["pelvis"][0], fr["pelvis"][1], fr["pelvis"][2] - dz)
+            H = t.fk(W, fr["pelvis"])
+            fwd = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0))
+            for s in "lr":
+                th, ca, ank = f"thigh_{s}", f"calf_{s}", H0[f"foot_{s}"]
+                hip, knee, an = H[th], H[ca], H[f"foot_{s}"]
+                pole = vadd(vsub(knee, vadd(hip, vscale(vnorm(vsub(an, hip)), vdot(vsub(knee, hip), vnorm(vsub(an, hip)))))), vscale(fwd, 0.03))
+                k2, a2 = two_bone(hip, knee, an, ank, a[s], b[s], pole)
+                q1 = qarc(vsub(knee, hip), vsub(k2, hip))
+                W[th] = qnorm(qmul(q1, W[th]))
+                q2 = qarc(qrot(q1, vsub(an, knee)), vsub(a2, k2))
+                W[ca] = qnorm(qmul(q2, qmul(q1, W[ca])))
+            hn["knee_drop_cm"] = max(hn["knee_drop_cm"], round(dz * 100, 2))
+
+    # 2. the shoulders roll with the arms (and one sits a touch lower), breathing lifts the chest and the shoulders
+    for side, sign in (("l", 1), ("r", -1)):
+        cl, ua = f"clavicle_{side}", f"upperarm_{side}"
+        if cl not in frames[0]["rot"]:
+            continue
+        swing = []
+        for fr in frames:
+            W = fr["rot"]
+            C = qmul(W["spine_03"], qconj(t.R["spine_03"]))
+            H = t.fk(W, (0.0, 0.0, 0.0))
+            u = vnorm(vsub(H[f"lowerarm_{side}"], H[ua]))
+            swing.append(math.degrees(math.atan2(vdot(u, qrot(C, (0, -1, 0))), -vdot(u, qrot(C, (0, 0, 1))))))
+        mean = sum(swing) / n
+        swing = _smooth(swing, 2)
+        for i, fr in enumerate(frames):
+            W = fr["rot"]
+            C = qmul(W["spine_03"], qconj(t.R["spine_03"]))
+            up, fwd = qrot(C, (0, 0, 1)), qrot(C, (0, -1, 0))
+            s_ = swing[i] - mean
+            # forward swing → the shoulder comes forward (about up); any swing → it drops a little (about forward)
+            q = qmul(qaxis(up, -sign * A["clavicle_follow"] * s_),
+                     qaxis(fwd, sign * (A["clavicle_drop"] * abs(s_) + A["asym_shoulder_deg"] * asym[side])))
+            # breathing: the shoulders rise on the in-breath
+            br = math.sin(2 * math.pi * A["breaths_per_min"] / 60.0 * i / fps + phase)
+            q = qmul(qaxis(fwd, -sign * A["breath_shoulder_deg"] * max(0.0, br)), q)
+            _rotate_subtree(t, W, ch, cl, q)
+            # and one arm hangs a touch further out than the other
+            _rotate_subtree(t, W, ch, ua, qaxis(fwd, sign * A["asym_arm_deg"] * asym[side]))
+            hn["clavicle_deg"] = max(hn["clavicle_deg"], round(abs(A["clavicle_follow"] * s_), 1))
+    if "spine_03" in frames[0]["rot"]:
+        for i, fr in enumerate(frames):
+            W = fr["rot"]
+            C = qmul(W["spine_03"], qconj(t.R["spine_03"]))
+            br = math.sin(2 * math.pi * A["breaths_per_min"] / 60.0 * i / fps + phase)
+            # the chest lifts (extends about its left axis) on the in-breath
+            _rotate_subtree(t, W, ch, "spine_03", qaxis(qrot(C, (1, 0, 0)), -A["breath_chest_deg"] * 0.5 * (1 + br)))
+
+    # 3. the head steadies: its pitch and roll halved toward level, a small turn against the hips' own turn
+    if "head" in frames[0]["rot"]:
+        fw = [qrot(qmul(fr["rot"]["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0)) for fr in frames]
+        mx, my = sum(f[0] for f in fw) / n, sum(f[1] for f in fw) / n
+        walk = math.atan2(mx, -my)
+        for fr, f in zip(frames, fw):
+            W = fr["rot"]
+            Rh = qmul(W["head"], qconj(t.R["head"]))
+            hf, hu = qrot(Rh, (0, -1, 0)), qrot(Rh, (0, 0, 1))
+            pitch = math.degrees(math.asin(max(-1.0, min(1.0, hf[2]))))
+            side_ax = vnorm(vcross(hf, (0, 0, 1))) if vlen(vcross(hf, (0, 0, 1))) > 1e-6 else (1, 0, 0)
+            roll = math.degrees(math.asin(max(-1.0, min(1.0, vdot(hu, side_ax)))))
+            hips_turn = math.degrees(math.atan2(f[0], -f[1]) - walk)
+            hips_turn = (hips_turn + 180) % 360 - 180
+            q = qmul(qaxis((0, 0, 1), -A["head_counter"] * hips_turn),
+                     qmul(qaxis(side_ax, A["head_level"] * (pitch + 2.0)), qaxis(hf, A["head_level"] * roll)))
+            _rotate_subtree(t, W, ch, "head", q)
+            hn["head_level_deg"] = max(hn["head_level_deg"], round(abs(A["head_level"] * (pitch + 2.0)), 1))
+
+    # 4. relaxed hands: a cascade of curl (index least, pinky most), different on each hand, trailing the wrist
+    if fingers:
+        for side, sign in (("l", 1), ("r", -1)):
+            if f"hand_{side}" not in frames[0]["rot"]:
+                continue
+            sw = []
+            for fr in frames:
+                W = fr["rot"]
+                C = qmul(W["spine_03"], qconj(t.R["spine_03"]))
+                d, _ = _palm(t, W, side)
+                sw.append(math.degrees(math.atan2(vdot(d, qrot(C, (0, -1, 0))), -vdot(d, qrot(C, (0, 0, 1))))))
+            sw = _smooth(sw, 1)
+            for i, fr in enumerate(frames):
+                lag = max(-A["finger_lag_max"], min(A["finger_lag_max"], A["finger_lag"] * (sw[i] - sw[max(0, i - 3)])))
+                W = fr["rot"]
+                for nme in t.order:
+                    m = re.match(r"(index|middle|ring|pinky|thumb)_0([123])_" + side + "$", nme)
+                    if not m:
+                        continue
+                    fing, k = m.group(1), int(m.group(2))
+                    deg = (A["thumb_curl"] if fing == "thumb" else curl[side][fing] * A["finger_joint"][k - 1] + lag)
+                    p = t.rest[nme]["parent"]
+                    axis_rest = qrot(t.R[nme], (1, 0, 0))
+                    rel = qmul(qconj(t.R[p]), t.R[nme])
+                    W[nme] = qmul(W[p], qmul(rel, qmul(qconj(t.R[nme]), qmul(qaxis(axis_rest, deg), t.R[nme]))))
+    notes["human"] = hn
 
 
 def toes_above_floor(t, frames, notes):

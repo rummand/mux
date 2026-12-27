@@ -2,7 +2,7 @@
 
   python act_take.py make <fixture.json> <take.json> [k=v…]   the take: the fixture, shaped by the env ACT_BODY_SHAPE
                                                               (JSON {macros, targets}; never printed), k=v sets framing,
-                                                              size, quality, seconds
+                                                              size, quality, seconds, motion (a walk id), rate
   python act_take.py run <mux base /v1> <key file> <dir>      POST it to /scenes/performances, poll, save dir/act.mp4
 Prints counts and states only: never the body's shape or the key.
 """
@@ -20,8 +20,12 @@ def make(src, dst, kvs):
             b["take"]["seconds"] = float(v)
         elif k in ("framing", "size", "quality"):
             b[k] = v
+        elif k == "motion":
+            b["take"]["body"]["motion"] = v
+        elif k == "rate":
+            b["take"]["body"]["rate"] = float(v)
         else:
-            raise SystemExit(f"unknown setting {k}: framing, size, quality or seconds")
+            raise SystemExit(f"unknown setting {k}: framing, size, quality, seconds, motion or rate")
     json.dump(b, open(dst, "w"))
     t = b["take"]
     print("  take:", t["seconds"], "s at", t["fps"], "fps;", len(t.get("tracks", {})), "face and head tracks; body",

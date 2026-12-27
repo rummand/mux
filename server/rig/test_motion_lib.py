@@ -185,7 +185,7 @@ class Retarget(unittest.TestCase):
         cls.clip = M.clip_from_bvh(b, fps=30)
 
     def test_raw_retarget_matches_directions(self):
-        T, frames, _ = M.retarget(self.clip, REST, feet=False, limits=False, fingers=False, arms=False, relax=False)
+        T, frames, _ = M.retarget(self.clip, REST, feet=False, limits=False, fingers=False, arms=False, relax=False, human=False)
         b = self.b
         for f in (0, 30):
             P, R = M.bvh_fk(b, b.frames[1 + f])
@@ -203,7 +203,7 @@ class Retarget(unittest.TestCase):
         b = M.parse_bvh(BVH_TEXT)
         b.frames = [b.frames[0], zero, zero]
         c = M.clip_from_bvh(b, fps=30)
-        T, frames, _ = M.retarget(c, REST, feet=False, limits=False, fingers=False, arms=False)
+        T, frames, _ = M.retarget(c, REST, feet=False, limits=False, fingers=False, arms=False, human=False)
         W = frames[0]["rot"]
         for bone in ("spine_01", "spine_02", "spine_03", "neck_01", "head", "foot_l", "ball_r"):
             self.assertLess(M.qangle(M.qmul(M.qconj(T.R[bone]), W[bone])), 0.01, bone)
@@ -301,7 +301,7 @@ class Arms(unittest.TestCase):
         src = M.SOURCES["bandai"]
         b = M.parse_bvh(open(os.path.join(here, "fixtures", "bandai_walk_feminine_019_trim.bvh")).read())
         c = M.clip_from_bvh(b, mapping=src["map"], unit_m=src["unit_m"], fps=24, skip_first=False, rest=src["rest"])
-        T, raw, _ = M.retarget(c, REST, relax=False, arms=False)
+        T, raw, _ = M.retarget(c, REST, relax=False, arms=False, human=False)
         o0, b0 = self.out_and_bend(T, raw)
         self.assertGreater(o0, 9)      # the source's arms: out and bent
         self.assertGreater(b0, 25)
@@ -321,7 +321,7 @@ class Arms(unittest.TestCase):
             c["rot"][k] = [(1.0, 0.0, 0.0, 0.0)] * c["frames"]
         c["rot"]["upperarm_l"] = [q_up] * c["frames"]
         c["rot"]["lowerarm_l"] = [q_lo] * c["frames"]
-        T, frames, _ = M.retarget(c, REST, arms=False, limits=False)
+        T, frames, _ = M.retarget(c, REST, arms=False, limits=False, human=False)
         o, bend = self.out_and_bend(T, frames)
         self.assertAlmostEqual(o, 3, delta=1.0)
         self.assertAlmostEqual(bend, 8, delta=1.0)
@@ -333,6 +333,53 @@ class Arms(unittest.TestCase):
             H = T.fk(fr["rot"], fr["pelvis"])
             for s in "lr":
                 self.assertGreater(T.tip(fr["rot"], H, "ball_" + s)[2], T.tail["ball_" + s][2] - 2e-3)
+
+
+class Human(unittest.TestCase):
+    """More human than human: the palm faces the thigh, and humanize's detail stays small and repeatable."""
+
+    @classmethod
+    def setUpClass(cls):
+        src = M.SOURCES["bandai"]
+        b = M.parse_bvh(open(os.path.join(here, "fixtures", "bandai_walk_feminine_019_trim.bvh")).read())
+        cls.clip = M.clip_from_bvh(b, mapping=src["map"], unit_m=src["unit_m"], fps=24, skip_first=False, rest=src["rest"])
+
+    def test_palm_faces_the_thigh_through_the_swing(self):
+        T, raw, _ = M.retarget(self.clip, REST, relax=False, human=False)
+        self.assertGreater(max(abs(M.palm_twist(T, f["rot"], s)) for f in raw for s in "lr"), 25, "the source turns it")
+        for seed in (0, 3):
+            T, frames, _ = M.retarget(self.clip, REST, seed=seed)
+            for f in frames:
+                for s in "lr":
+                    self.assertLess(abs(M.palm_twist(T, f["rot"], s)), 25, (s,))
+
+    def test_humanize_is_small(self):
+        T, plain, _ = M.retarget(self.clip, REST, human=False)
+        T, human, notes = M.retarget(self.clip, REST)
+        for a, b in zip(plain, human):
+            for bone in ("pelvis", "spine_01", "thigh_l", "thigh_r", "foot_l", "foot_r"):
+                self.assertLess(M.qangle(M.qmul(M.qconj(a["rot"][bone]), b["rot"][bone])), 6.0, bone)
+            for bone in ("head", "upperarm_l", "upperarm_r", "clavicle_l"):
+                self.assertLess(M.qangle(M.qmul(M.qconj(a["rot"][bone]), b["rot"][bone])), 9.0, bone)
+            self.assertLess(M.vlen(M.vsub(a["pelvis"], b["pelvis"])), 0.03)
+        self.assertLessEqual(notes["human"]["head_level_deg"], 10)
+        # the knees are never locked: every frame bends each at least a few degrees
+        for f in human:
+            H = T.fk(f["rot"], f["pelvis"])
+            for s in "lr":
+                u = M.vsub(H["calf_" + s], H["thigh_" + s])
+                l = M.vsub(H["foot_" + s], H["calf_" + s])
+                self.assertGreater(angle(u, l), M.HUMAN["knee_min_deg"] - 1.0)
+
+    def test_deterministic_for_a_seed_and_the_sides_differ(self):
+        T, a, _ = M.retarget(self.clip, REST, seed=7)
+        T, b, _ = M.retarget(self.clip, REST, seed=7)
+        T, c, _ = M.retarget(self.clip, REST, seed=8)
+        self.assertEqual(a[5]["rot"]["index_02_l"], b[5]["rot"]["index_02_l"])
+        self.assertNotEqual(a[5]["rot"]["index_02_l"], c[5]["rot"]["index_02_l"])
+        # the hands curl differently: the same finger's bend from its parent differs between the sides
+        bend = lambda W, s: M.qangle(M.qmul(M.qconj(W["middle_01_" + s]), W["middle_02_" + s]))  # noqa: E731
+        self.assertGreater(abs(bend(a[5]["rot"], "l") - bend(a[5]["rot"], "r")), 0.05)
 
 
 class Acting(unittest.TestCase):

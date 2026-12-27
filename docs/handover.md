@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · Motion: more human than human. The palm faces the thigh through the swing (`palm_to_thigh`) and every retarget adds `humanize` (soft knees, shoulders following the arms, breathing, a steadied head, uneven sides, relaxed fingers that trail the wrist), seeded and small; `motion.sh --act fixture=act_walk003_smile` renders feminine-003 with a soft smile. No step for the owner.
 - 2026-12-27 · (this commit) · Docs: the arms fix measured on the Mac (job 20261227-e8856f, walks 1–3 plus a side view). No step for the owner.
 
 - 2026-12-27 · (this commit) · Arms and toes: retarget now relaxes the arms per take (`motion_lib.relax_arms`). Each side's mean upper-arm angle out from the chest comes in to 5°, the forearm's to 6° beyond it, the mean elbow bend eases to 16°, and the wrist goes halfway back to straight; the swing itself is kept. Reason: a capture's arms are matched by direction, and Bandai's 20 cm shoulders hold them out on Elin's body. `toes_above_floor` turns a toe up where it would go through the floor. `--walks` now takes `ID@rate:view=side`. On the Mac: nothing (the scene server picks it up on its next reload).

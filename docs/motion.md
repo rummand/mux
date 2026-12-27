@@ -13,6 +13,14 @@ So the Performer moves the way people really move:
 3. **YouTube**. Search YouTube, pick a few seconds of a video, and learn the movement from it. The video is deleted
    at once, and only the movement is kept.
 
+## The standard: more human than human
+
+The owner, 2026-12-27: *"remember more human than human, that's our motto. She needs to look human, not a robot."*
+This is the standard for every movement the Performer makes, from any source (CMU, Bandai, 100STYLE, a video, a
+take). A clip is not done because it is correct; it is done when a person watching would take it for a real person
+moving. So every retarget runs `humanize` (on by default) on top of the capture, with amounts small enough never to
+read as an added wobble, and every render is judged by that question with what still looks artificial written down.
+
 All three run on the Mac, served by the scene server (`server/scene/scene_server.py`, :8319, route `scene-render`) and
 passed through by mux's gateway (`server/src/router/scene.ts`).
 
@@ -27,7 +35,7 @@ passed through by mux's gateway (`server/src/router/scene.ts`).
 | `server/rig/learn_motion.py` | Video or YouTube segment → clip, in the motion venv. Downloads, reads landmarks, deletes the video, builds the clip. |
 | `server/scene/motions.py` | The library (CMU index plus learned clips), request checks, YouTube search. |
 | `deploy/motion.sh` | `--fetch [all]`, `--search`, `--walk [ID] [k=v…]`, `--setup [--railway]`, `--youtube WORDS`. |
-| tests | `server/rig/test_motion_lib.py` (31, no Blender), `server/scene/test_scene_server.py` (the Motions class), `server/test/scene.test.ts` (gateway → node → scene server). |
+| tests | `server/rig/test_motion_lib.py` (43, no Blender), `server/scene/test_scene_server.py` (the Motions class), `server/test/scene.test.ts` (gateway → node → scene server). |
 
 ## The contract
 
@@ -158,6 +166,24 @@ the arms hung out from the body with bent elbows and flicked wrists.
   thighs and swing from the shoulder with a slight elbow bend. The back swing still turns the palm back a little.
 - The dark toes in the front view are not the floor cutting the foot. The side view shows every foot on the floor. They
   are the sole of the landing foot, toes up at heel strike, facing the camera and in shadow.
+
+**The palm and the human detail (2026-12-27).** The owner approved the arms and asked for the palm and for the motto
+above. Two steps in `motion_lib.retarget`, both on for every source:
+
+- `palm_to_thigh` keeps the palm facing the thigh through the swing. Bandai's walk turns the palm 18–35° off facing
+  the thigh (back on the back swing); the forearm's twist is now kept at 30% and never past 18°, turned about the
+  forearm so the hand stays where it was (half the turn in the forearm, all of it in the hand). Measured on
+  feminine-003: −8° to +9° through the whole take. Tested: under 25° in every frame.
+- `humanize(seed)`, deterministic for a seed, amounts in `HUMAN`:
+  - soft knees: where a knee would be straighter than 5° the hips sink a little and both legs bend to the same ankles;
+  - the clavicle follows the arm's swing (10% of it forward, 5% as a drop), and one shoulder sits a touch lower;
+  - breathing at 14 a minute: the chest lifts up to 0.7°, the shoulders 0.5° on the in-breath;
+  - the head steadies: its pitch and roll halved toward level, and it turns 12% against the hips' turn;
+  - one arm hangs up to 1.2° further out than the other, so the sides never mirror;
+  - relaxed hands: the fingers curl in a cascade (index 9°, middle 13°, ring 16°, pinky 19° a joint, each ±2.5° per
+    hand), the thumb 7°, and they trail the wrist's swing by up to 6°.
+- Tested: bones move under 6° (pelvis, spine, legs, feet) or 9° (head, arms, clavicle) from the plain retarget, the
+  hips under 3 cm, every knee bent at least ~5°, the same seed gives the same take and the hands differ.
 
 None of these is a true runway walk. A runway walk has a longer, more deliberate stride, a hip swing that comes from
 the step, and arms hanging straighter. The Bandai feminine walks are the nearest: natural, and done by professionals.
