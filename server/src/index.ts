@@ -61,6 +61,8 @@ function seed() {
       ["realtime", "Duplex voice engines behind WebSocket /v1/realtime (Haru-4B, MiniCPM-o 4.5: trials); the cascade itself uses transcribe, a chat route and speak", "realtime", "priority"],
       ["face", "Bloom's talking face for /v1/realtime sessions that ask for it (session.start face: true): MuseTalk 1.5 on MLX, Bloom's speech in, pictures out (docs/face.md)", "face", "priority"],
       ["backdrop", "A 360° panorama, its depth and a dome mesh from text or an image (Thread's Sets backdrops), as an async job: POST /v1/backdrops, then poll /v1/backdrops/{id}", "backdrop", "priority"],
+      ["lab-polylayout", "Thread Lab: rooms from 3–30 photos of one home (MapAnything for the metric cameras, then PolyLayout for Manhattan room polygons), as an async job: POST /v1/lab/polylayout (docs/lab.md)", "lab", "priority"],
+      ["lab-portrait", "Thread Lab: a portrait animated by a driving face video or a Performer take (PersonaLive), the AI label burned in, consent and age checked: POST /v1/lab/portrait (docs/lab.md)", "lab", "priority"],
       ["scene-render", "A set rendered for real (Thread's Sets): a GLB dressed with PBR materials, a ground, a sky and plants and rendered with Blender's Cycles on the Mac, a colour picture and an exact depth per camera, as an async job: POST /v1/scenes/renders, then poll /v1/scenes/renders/{id}; and Performer takes (Thread's Character and performance) rendered grey with Eevee as an mp4: POST /v1/scenes/performances", "scene-render", "priority"],
     ];
     // Any route missing (a first boot, or one added in a newer mux) is created empty; existing ones are left as they are.

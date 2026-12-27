@@ -68,7 +68,7 @@ const isLocal = (m: Model) => m.backend === "llamacpp" || m.backend === "mlx" ||
  * (server/scene/scene_server.py, com.mux.scene-render: Blender, one process per render) on a loopback address. It loads its
  * model on the first request and lets it go when idle, and says which in GET /v1/models (`loaded`).
  */
-const SERVICE_KINDS = new Set(["image", "video", "video-camera", "video-subject", "depth", "reconstruct", "backdrop", "scene-render", "realtime", "face"]);
+const SERVICE_KINDS = new Set(["image", "video", "video-camera", "video-subject", "depth", "reconstruct", "backdrop", "scene-render", "realtime", "face", "lab"]);
 export const isLocalService = (m: Model) => m.backend === "external" && SERVICE_KINDS.has(m.kind) && config.role !== "gateway"
   && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(m.base_url ?? "");
 const serviceInflight = new Map<string, number>();

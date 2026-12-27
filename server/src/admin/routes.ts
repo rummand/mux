@@ -44,6 +44,7 @@ import { registerAgents } from "../agents.js";
 import { registerSpeed } from "../speed.js";
 import { choices as intentChoices, intentOf, intentStats } from "../router/intent.js";
 import { computerStatus, screenshot, sweepScreenshots } from "../computer.js";
+import { consentLog } from "../router/lab.js";
 
 const ok = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -67,6 +68,8 @@ export function registerAdmin(app: FastifyInstance) {
       const q = req.query as { range?: string; tenant?: string; model?: string; agent?: string; provider?: string; route?: string; tz?: string };
       return overview(q.range, q);
     });
+    // Thread Lab: each portrait job's consent use (docs/lab.md), newest first; never a picture
+    api.get("/lab/consent", async (req) => ({ data: consentLog(Number((req.query as { limit?: string }).limit ?? 200)) }));
     api.get("/system", async (req) => {
       const [sys, inst] = await Promise.all([systemStats(), status()]);
       const s = settings();
