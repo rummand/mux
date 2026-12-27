@@ -8,17 +8,18 @@
 #   ./deploy/lipsync.sh --setup       the venv (~/.mux/lipsync/venv: torch, onnxruntime, insightface, diffusers…; pip's
 #                                     cache on the drive) and, to the external drive, pinned: NVIDIA Audio2Face-3D v3.0
 #                                     (the network and Claire's files), wav2vec2 XLSR-53 espeak phonemes, LAM-A2E (code
-#                                     and weights), LatentSync 1.6 (code, UNet, whisper-tiny, SyncNet), sd-vae-ft-mse,
-#                                     insightface buffalo_l; then the checks without a model
+#                                     and weights), insightface buffalo_l, LatentSync's code; the checks (about 3 GB)
+#   ./deploy/lipsync.sh --setup-ls    LatentSync 1.6's UNet and whisper-tiny, sd-vae-ft-mse to the drive (about 5.5 GB;
+#                                     refused under 8 GB free there)
 #   ./deploy/lipsync.sh --run         the line → ARKit tracks by the three engines (a2f, visemes, lam; time, peak memory,
 #                                     mouth-vs-voice lag), each as a 5–6 s head-and-shoulders Performer take of Elin
 #                                     (her body shape from env ACT_BODY_SHAPE, never printed; a talking capture on the
 #                                     spot) through the scene server, the audio muxed in, the rendered mouth measured;
 #                                     then LatentSync 1.6 over the face clip with the line (env LS_STEPS, LS_FP16=1,
 #                                     LS_DEEPCACHE=0), measured before and after; a sheet. Files come back base64
-#                                     (<NAME>-BEGIN/END). env ENGINES (default "a2f visemes lam"), SKIP_LS=1, ONLY_LS=1
+#                                     (<NAME>-BEGIN/END). env ENGINES (default "a2f visemes lam"), SKIP_LS=1, ONLY_LS=1, KEEP_INPUTS=1
 # Nothing loaded is unloaded and nothing is restarted. Inputs are deleted when --run ends; nothing of them is logged.
-# mux-lane: gpu; --put=light, --setup=download
+# mux-lane: gpu; --put=light, --setup=download, --setup-ls=download
 # mux-min-free-gb: 24
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
@@ -74,8 +75,8 @@ case "${1:-}" in
 
 --setup)
   drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
-  echo "→ free: internal $(free_gb "$M") GB, drive $(free_gb "$DRIVE") GB (about 9 GB needed on the drive)"
-  [ "$(free_gb "$DRIVE")" -ge 12 ] || { echo "✗ under 12 GB free on the drive"; exit 1; }
+  echo "→ free: internal $(free_gb "$M") GB, drive $(free_gb "$DRIVE") GB (about 3 GB needed on the drive)"
+  [ "$(free_gb "$DRIVE")" -ge 5 ] || { echo "✗ under 5 GB free on the drive"; exit 1; }
   echo "→ the venv: torch (BSD-3), onnxruntime (MIT), insightface (MIT code), diffusers/transformers (Apache-2.0)"
   [ -x "$PY" ] || "$SYS_PY" -m venv "$VENV"
   export PIP_CACHE_DIR="$COLD/pip-cache"
@@ -106,28 +107,35 @@ case "${1:-}" in
     git -C "$SRC/$1" checkout -q "$3"
     echo "  $1 at $(git -C "$SRC/$1" rev-parse --short HEAD) ($(head -1 "$SRC/$1/LICENSE" | sed 's/^ *//'))"
   done
-  echo "→ LatentSync 1.6 (CreativeML OpenRAIL++): the UNet, whisper-tiny, SyncNet and the face detector it names"
-  h3_fetch "$LS_HF" "$LS_HF_REV" "$M/lipsync-latentsync-1.6" --include "latentsync_unet.pt" "whisper/tiny.pt" \
-    "auxiliary/syncnet_v2.model" "auxiliary/sfd_face.pth" "README.md" "config.json"
-  echo "  $(du -sh "$LSW" | cut -f1)"
-  echo "→ sd-vae-ft-mse (MIT)"
-  h3_fetch "$VAE_REPO" "$VAE_REV" "$M/lipsync-sd-vae-ft-mse" --include "config.json" "diffusion_pytorch_model.safetensors"
   echo "→ insightface buffalo_l (models: non-commercial research only — allowed under the owner's rule)"
   mkdir -p "$IFACE/models"
   if [ ! -f "$IFACE/models/buffalo_l/det_10g.onnx" ]; then
     curl -sfL -m 600 -o "$IFACE/buffalo_l.zip" "$BUFFALO_URL" && (cd "$IFACE/models" && mkdir -p buffalo_l && cd buffalo_l && unzip -qo "$IFACE/buffalo_l.zip") && rm -f "$IFACE/buffalo_l.zip"
   fi
   ls "$IFACE/models/buffalo_l" | tr '\n' ' ' | sed 's/^/  /'; echo
-  # LatentSync's face detector looks under checkpoints/auxiliary/models/buffalo_l
-  mkdir -p "$LSW/auxiliary/models"; [ -e "$LSW/auxiliary/models/buffalo_l" ] || ln -s "$IFACE/models/buffalo_l" "$LSW/auxiliary/models/buffalo_l"
   echo "→ the checks without a model"
   "$PY" "$L/test_lipsync.py" 2>&1 | tail -1
   echo "  drive now: $(free_gb "$DRIVE") GB free"
   echo "✓ lipsync setup"
   exit 0 ;;
 
+--setup-ls)
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+  echo "→ free: drive $(free_gb "$DRIVE") GB (about 5.5 GB needed)"
+  [ "$(free_gb "$DRIVE")" -ge 8 ] || { echo "✗ under 8 GB free on the drive: LatentSync's 5 GB UNet would leave it nearly full"; exit 1; }
+  echo "→ LatentSync 1.6 (CreativeML OpenRAIL++): the UNet and whisper-tiny"
+  h3_fetch "$LS_HF" "$LS_HF_REV" "$M/lipsync-latentsync-1.6" --include "latentsync_unet.pt" "whisper/tiny.pt" \
+    "README.md" "config.json"
+  echo "  $(du -sh "$LSW" | cut -f1)"
+  echo "→ sd-vae-ft-mse (MIT)"
+  h3_fetch "$VAE_REPO" "$VAE_REV" "$M/lipsync-sd-vae-ft-mse" --include "config.json" "diffusion_pytorch_model.safetensors"
+  mkdir -p "$LSW/auxiliary/models"; [ -e "$LSW/auxiliary/models/buffalo_l" ] || ln -s "$IFACE/models/buffalo_l" "$LSW/auxiliary/models/buffalo_l"
+  echo "  drive now: $(free_gb "$DRIVE") GB free"
+  echo "✓ lipsync LatentSync setup"
+  exit 0 ;;
+
 --run) ;;
-*) echo "usage: --put NAME PART TOTAL | --setup | --run"; exit 2 ;;
+*) echo "usage: --put NAME PART TOTAL | --setup | --setup-ls | --run"; exit 2 ;;
 esac
 
 # ── --run ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -136,7 +144,7 @@ LINE="$INBOX/line.mp3"; [ -f "$LINE" ] || LINE="$INBOX/line.wav"
 [ -f "$LINE" ] || { echo "✗ no line in $INBOX: --put line.mp3 first"; exit 1; }
 OUT="$W/out-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT"
-cleanup() { rm -f "$INBOX/line.mp3" "$INBOX/line.wav" "$INBOX/clip.mp4"; }
+cleanup() { [ -n "${KEEP_INPUTS:-}" ] || rm -f "$INBOX/line.mp3" "$INBOX/line.wav" "$INBOX/clip.mp4"; }
 trap cleanup EXIT
 ffmpeg -v error -y -i "$LINE" -ac 1 -ar 16000 "$OUT/line.wav"
 ffmpeg -v error -y -i "$LINE" -ac 1 -ar 48000 -c:a pcm_s16le "$OUT/line48.wav"
@@ -186,7 +194,10 @@ if [ -z "${ONLY_LS:-}" ]; then
   done
 fi
 
-if [ -z "${SKIP_LS:-}" ] && [ -f "$INBOX/clip.mp4" ]; then
+if [ -z "${SKIP_LS:-}" ] && [ -f "$INBOX/clip.mp4" ] && [ ! -f "$LSW/latentsync_unet.pt" ]; then
+  echo "→ LatentSync 1.6 is not on the drive (./deploy/lipsync.sh --setup-ls): skipped"
+fi
+if [ -z "${SKIP_LS:-}" ] && [ -f "$INBOX/clip.mp4" ] && [ -f "$LSW/latentsync_unet.pt" ]; then
   echo "→ LatentSync 1.6 over the face clip with the line"
   cp "$INBOX/clip.mp4" "$OUT/clip.mp4"
   "$PY" "$L/video_mouth.py" --video "$OUT/clip.mp4" --audio "$OUT/line.wav" --models "$IFACE" --json "$OUT/m-clip.json" | sed 's/^/  before (the clip as made, against the line): /'
