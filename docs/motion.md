@@ -325,6 +325,19 @@ no account and no licence gate; GVHMR and WHAM still wait on the owner's SMPL-X 
    come from RTMW's ears when both are clear (depth from a 15 cm head, keeping the nose in front), so the head's turn is
    read from the face; heels and toes from RTMW's heel and big toe, their depth from the foot's length, pointing the way
    the body faces.
+7a. **Only what can be read** (added after the first runway take crouched in its opening frames): a frame counts
+   when the body from the head's top to the lower ankle fills at least 45 % of the picture's height and its 17 points
+   score at least 2 on average (RTMW's scores run about 0–10, a clear joint 5; MotionBERT's confidence is the score
+   ÷ 5). Unreadable frames at the start and the end are cut (never below 2 s), those inside are filled from their
+   neighbours; `stats.cut` says how many source frames went at each end.
+7b. **The legs of a walk** (the same take kicked a back foot up to the knee in four frames): the lower leg's depth is
+   rebuilt from its length where the picture shows it shortened by more than 10 %, bending the knee backward (the
+   lift gives a lower leg swinging back about half its depth); then on the 33 points, before the clip and its IK,
+   each leg joint's offset from its parent is cleared of single-frame spikes (Hampel: ±3 frames, 3 scaled MADs),
+   and when the clip is a walk (two or more steps) the thigh's swing in the body's sagittal plane is held to 35°
+   forward and 25° back and the knee's bend to 65° (Perry & Burnfield's walking ranges: about 30° and 60–65°); the
+   lower leg is folded down about the knee, the foot with it. `MUX landmarks … legs {spikes, hip_held, knee_held}`
+   counts what was changed. `MUX_POSE3D_KNEE=0` turns the depth rebuild off.
 8. **The clip.** The 33 MediaPipe-style points go through `motion_lib.clip_from_landmarks` like MediaPipe's, then the
    chosen path and the curl are put on, then the same retarget (with the walks agent's relax_arms and humanize; a clip
    with its own curl keeps it instead of humanize's fingers).
