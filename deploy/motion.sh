@@ -143,7 +143,7 @@ if shape:
     sh = json.loads(shape); j["macros"] = sh.get("macros", j["macros"]); j["targets"] = sh.get("targets", {})
 json.dump(j, open(w + "/job.json", "w"))
 EOF
-    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX (clip|arms)|Error|Traceback' | sed 's/^MUX /  /' | head -8
+    "$BLENDER" -b -noaudio --python "$ROOT/server/rig/render_walk.py" -- "$WORK/job.json" 2>&1 | grep -E '^MUX (clip|arms|human)|Error|Traceback' | sed 's/^MUX /  /' | head -8
     n=$(ls "$WORK/frames" | wc -l | tr -d ' '); [ "$n" -gt 0 ] || { echo "✗ no frames for $ID"; continue; }
     ffmpeg -v error -y -framerate 24 -i "$WORK/frames/f_%04d.png" -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart "$WORK/walk.mp4"
     ffmpeg -v error -y -i "$WORK/walk.mp4" -vf "select='not(mod(n\,15))',crop=iw/3:ih:iw/3:0,scale=-2:300,tile=8x1" -frames:v 1 "$WORK/row.png"
