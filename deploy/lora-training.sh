@@ -49,6 +49,8 @@ if [ "$MODE" = setup ]; then
 
   echo "→ InsightFace buffalo_l (models: non-commercial research only, allowed under the owner's rule) on the drive"
   drive_online || { echo "✗ the external drive is not connected"; exit 1; }
+  # lipsync's copy is the same pinned zip: reuse it rather than spend the drive's room twice
+  [ -f "$COLD/lipsync-insightface/models/buffalo_l/genderage.onnx" ] && [ ! -e "$FACES_COLD" ] && FACES_COLD="$COLD/lipsync-insightface"
   if [ ! -f "$FACES_COLD/models/buffalo_l/genderage.onnx" ]; then
     mkdir -p "$FACES_COLD/models/buffalo_l"
     curl -sfL -m 900 -o "$FACES_COLD/buffalo_l.zip" "$BUFFALO_URL"
