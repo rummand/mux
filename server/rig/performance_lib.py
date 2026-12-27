@@ -343,7 +343,7 @@ def job_spec(req, out_dir):
 BODY_CAMERA = {"full-body": {"lens": 35, "camera_distance": 4.0, "camera_height": 1.0, "camera_tilt": 1.5},
                "medium": {"lens": 50, "view_m": 1.15, "aim": "spine_03", "aim_dz": 0.12},
                "head-and-shoulders": {"lens": 85, "view_m": 0.55, "aim": "neck_01", "aim_dz": 0.06},
-               "face": {"lens": 85, "view_m": 0.34, "aim": "head", "aim_dz": 0.09}}
+               "face": {"lens": 85, "view_m": 0.34, "aim": "head", "aim_dz": 0.04}}
 
 
 def body_job_spec(req, out_dir, clip):
