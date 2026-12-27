@@ -86,6 +86,8 @@ def cmd_sheet(a):
         parts = spec.split("=")
         label, video = parts[0], parts[1]
         meas = json.load(open(parts[2])) if len(parts) > 2 and os.path.exists(parts[2]) else None
+        if meas and meas.get("lag_ms") is None:
+            meas = None
         d = tempfile.mkdtemp()
         dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", video],
                                    capture_output=True, text=True).stdout.strip() or 5)

@@ -48,7 +48,11 @@ def measure(video, audio_path, models_root):
     s, fps, found = mouth_signal(video, models_root)
     audio = F.read_audio(audio_path)
     env = F.speech_envelope(audio, 16000, fps)
-    lag_ms, corr = F.lag(env, s, fps)
+    if found < 10:
+        lag_ms, corr = None, None
+        s = np.zeros(len(s))
+    else:
+        lag_ms, corr = F.lag(env, s, fps)
     return {"video": os.path.basename(video), "fps": round(fps, 3), "frames": len(s), "face_frames": found,
             "lag_ms": lag_ms, "corr": corr, "mouth": np.round(s, 4).tolist(), "env": np.round(env, 4).tolist()}
 
