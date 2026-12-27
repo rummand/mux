@@ -16,8 +16,8 @@ their md5 printed. No metadata of the speaker is fetched or kept; the extracted 
 
 mlx / vs: PLAN_JSON = {"refs": {"short": {"wav":…, "text":…}, …}, "lines": {"l1": "…", …}, "takes": [{"id", "engine",
 "model", "mode", "ref", "seed", "line", "params"}…]}. Every take is watermarked with VoiceStudio's own AudioSeal embed
-(the in-process takes here; /generate marks its own) and checked with its detector, then written as <id>.wav. Prints
-one `RESULT {...}` line per take: never audio or the reference transcript.
+(the in-process takes here; /generate marks its own) and checked with its detector, then printed: one `RESULT {...}` line per take, then the take as FLAC base64 between `B64 <id>` and `END <id>`
+(and its file deleted). Never the reference audio or its transcript.
 """
 import hashlib
 import io
@@ -36,8 +36,18 @@ import soundfile as sf
 NST_TAR = "https://www.nb.no/sbfil/talegjenkjenning/16kHz_2020/se_2020/lydfiler_16_1.tar.gz"
 
 
-def say(obj):
+def say(obj, wav=None):
+    """One RESULT line; with wav, the take follows at once as FLAC base64 (a cancelled job keeps what it made)."""
     print("RESULT " + json.dumps(obj, default=float), flush=True)
+    if wav and os.path.exists(wav):
+        import base64
+        a, sr = sf.read(wav, dtype="int16")
+        buf = io.BytesIO()
+        sf.write(buf, a, sr, format="FLAC")
+        b = base64.b64encode(buf.getvalue()).decode()
+        tid = os.path.basename(wav)[:-4]
+        print(f"B64 {tid}\n" + "\n".join(b[i:i + 76] for i in range(0, len(b), 76)) + f"\nEND {tid}", flush=True)
+        os.remove(wav)
 
 
 # -- references --------------------------------------------------------------------------------------------------------
@@ -121,18 +131,23 @@ CONFIGS = {
 
 def plan(work, data_path, models):
     data = json.load(open(data_path, encoding="utf-8"))
-    only = [c for c in os.environ.get("BENCH_ONLY", "").split(",") if c]
     seeds = [int(x) for x in (os.environ.get("BENCH_SEEDS") or "2701,11,42").split(",")]
+    # BENCH_ONLY: "id" or "id:7/99" (that config with its own seeds)
+    only = {}
+    for c in (x for x in os.environ.get("BENCH_ONLY", "").split(",") if x):
+        cid, _, ss = c.partition(":")
+        only[cid] = [int(x) for x in ss.split("/")] if ss else seeds
     extra = json.loads(os.environ.get("BENCH_PARAMS") or "{}")  # {config id: {param: value}} for a pace re-run
     refs_ = {n: {"wav": os.path.join(work, f"ref-{n}.wav"), "text": r["text"]} for n, r in data["refs"].items()}
     out = {"mlx": [], "vs": []}
     for cid, (runner, eng, folder, mode, ref, params) in CONFIGS.items():
         if only and cid not in only:
             continue
+        cs = only.get(cid, seeds)
         params = {**params, **extra.get(cid, {})}
         tag = cid + "".join(f"-{k}{v}" for k, v in extra.get(cid, {}).items())
         for line in data["lines"]:
-            for seed in (seeds if line == "l1" else seeds[:1]):
+            for seed in (cs if line == "l1" else cs[:1]):
                 out[runner].append({"id": f"{tag}-{line}-s{seed}", "config": cid, "engine": eng, "mode": mode,
                                     "ref": ref, "seed": seed, "line": line, "params": params,
                                     "model": os.path.join(models, folder) if folder else None})
@@ -228,7 +243,7 @@ def mlx(work, plan_path, backend_dir):
                 r = {"id": t["id"], "wall_s": round(time.time() - t1, 1), "raw_peak": round(float(np.abs(a).max()), 3)}
                 r.update(basic(out))
                 r["watermark"] = watermark(out, backend_dir)
-                say(r)
+                say(r, out)
             except Exception as e:  # noqa: BLE001
                 say({"id": t["id"], "error": f"{type(e).__name__}: {str(e)[:400]}"})
             mx.clear_cache()
@@ -281,7 +296,7 @@ def vs(work, plan_path, base, backend_dir):
         r["watermark"] = watermark(out, backend_dir, mark=False)
         if not r["watermark"].get("is_watermarked"):
             r["watermark_added"] = watermark(out, backend_dir, mark=True)
-        say(r)
+        say(r, out)
 
 
 if __name__ == "__main__":
