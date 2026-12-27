@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · lipsync: `docs/lipsync.md` says what is installed (`--setup` succeeded: Audio2Face-3D v3.0, wav2vec2 phonemes, LAM-A2E, insightface on the drive; the inputs in the inbox) and what has not run (`--run`; LatentSync waits for 8 GB free on the drive). **On the Mac:** `run_deploy lipsync.sh --run` with env `ACT_BODY_SHAPE` and `KEEP_INPUTS=1` once the gpu lane is free.
 - 2026-12-27 · (this commit) · rea-video declares its lanes: `--setup` gpu, every other mode light (CPU in its own venv and calls to the resident `vision` model; nothing built, loaded or restarted). Nothing for the owner.
 - 2026-12-27 · (this commit) · **Thread Lab**: PersonaLive's weights fetched by name (hf reads names after `--include` as files), and refused up front when the drive has under 12 GB free. **On the Mac:** `./deploy/lab-personalive.sh --download` once the drive has ~11 GB free (it had 6 GB at 2026-12-27 15:00 UTC).
 - 2026-12-27 · (this commit) · `deploy/restart-mux.sh [--video]`: build mux and restart it with no request in flight; with `--video`, also restart each idle video/lab model server (one with a job is left alone and named). **On the Mac:** nothing; run by the session through ops for the commit before.

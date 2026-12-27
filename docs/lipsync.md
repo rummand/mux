@@ -40,6 +40,30 @@ correlation at lags of ±300 ms, refined between frames (`face_tracks_lib.lag`).
 of the lips parting. Videos (`video_mouth.py`): height of the 20 mouth landmarks over the distance between the eyes.
 A real mouth leads its sound by 0–2 frames, so about −30..0 ms is natural; positive is late.
 
-## Measured on the Mac
+## Where it stands (2026-12-27)
 
-(filled in from the run)
+**Installed on the Mac** (`./deploy/lipsync.sh --setup`, job 20261227-265841, succeeded): the venv (torch 2.16 with
+MPS, onnxruntime 1.32, insightface 2.2, diffusers 0.32.2, transformers 4.48.0); on the drive Audio2Face-3D v3.0 (708 MB,
+`network.onnx` SHA-256 checked), wav2vec2 XLSR-53 espeak (1.2 GB), LAM-A2E weights and code (02a703c), LatentSync's code
+(a229c39), insightface buffalo_l; the model-free checks pass. Elin's line and the face clip are in
+`~/.mux/lipsync/inbox` (sha256 checked).
+
+**Not run yet:** `--run` (the tracks, the three Performer takes, the clip pass). Starting the job was blocked by the
+agent's permission system, so nothing has been rendered on the Mac.
+
+**LatentSync 1.6 is not downloaded:** the drive has 2 GB free, and its UNet is 5 GB. `--setup-ls` fetches it once the
+drive has 8 GB free. Until then `--run` runs the clip pass with **MuseTalk 1.5 on MLX** (Bloom's face, already on the
+Mac's internal disk), frame by frame over the moving clip (`server/lipsync/musetalk_video.py`).
+
+**Measured off the Mac** (Linux, 4 CPU cores, onnxruntime CPU): Audio2Face-3D v3.0 on Elin's 5.6 s line: 13 one-second
+windows at 4.4 s each, the ARKit solve 19 s for 336 frames (60 fps), 93 s in all, peak RSS about 1.6 GB. Strongest
+weights: jawOpen 0.42, mouthPucker 0.67, mouthFunnel 0.59, mouthClose 0.79 (capped at jawOpen in the take, or MakeHuman's
+lips pass through each other). Mouth vs voice: **−8 ms** (the mouth 8 ms ahead of the sound, inside the natural
+−30..0 ms), r = 0.40. The take it makes validates against the Performer's schema (172 frames, 39 tracks, 2,447 keys).
+
+## What remains
+
+1. `./deploy/lipsync.sh --run` with env `ACT_BODY_SHAPE` (Elin's macros and targets) and `KEEP_INPUTS=1`: the three
+   engines' tracks with time, peak memory and lag; three 5.7 s head-and-shoulders takes of Elin with the line muxed in;
+   the clip pass; a sheet.
+2. With 8 GB free on the drive: `--setup-ls`, then `--run` with `ONLY_LS=1` for LatentSync 1.6.
