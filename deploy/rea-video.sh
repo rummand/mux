@@ -17,6 +17,7 @@
 #                                      vision and does not log bodies, otherwise tools only
 #   ./deploy/rea-video.sh --frames N   a downsized contact sheet of pick N's shots (first frames, 320 px) and the
 #                                      storyboard back as SHEET-BEGIN/END and BOARD-BEGIN/END, for reading by eye
+#   ./deploy/rea-video.sh --batch N…   --run N then --frames N for each, in one job
 #   ./deploy/rea-video.sh --clean      every work folder, frame and the picks file deleted
 # No Gemini, no capsule-cinema, no agent CLI readers: their keys and switches are cleared before every run.
 # Nothing about a video (id, title, channel) is printed; downloads and work go to the external drive (owner's rule).
@@ -157,7 +158,7 @@ EOF
   [ "$RC" = 0 ] && [ -s "$W/out/VIDEO.md" ] || { echo "✗ decompose failed"; exit 1; }
   "$RV" summary "$W/out/breakdown.json" 2>/dev/null | head -4 | cut -c1-200 | sed 's/^/  /'
   rm -rf "$W/out/stems" "$W/out/sfx" "$W/out/packaging/stickers"
-  ( cd "$W/out" && tar --exclude='*.jpg' --exclude='*.png' --exclude='*.mp4' --exclude='*.wav' --exclude='*.webp' --exclude='*.gif' -czf "$W/pkg.tgz" VIDEO.md video breakdown.json 2>/dev/null )
+  ( cd "$W/out" && COPYFILE_DISABLE=1 tar --exclude='*.jpg' --exclude='*.png' --exclude='*.mp4' --exclude='*.wav' --exclude='*.webp' --exclude='*.gif' -czf "$W/pkg.tgz" VIDEO.md video breakdown.json 2>/dev/null )
   echo "PKG-BEGIN $(wc -c < "$W/pkg.tgz" | tr -d ' ')"; base64 < "$W/pkg.tgz" | fold -w 160; echo "PKG-END"
   rm -f "$W/pkg.tgz"
   exit 0 ;;
@@ -191,9 +192,14 @@ EOF
   [ -s "$WORK/$N/board.jpg" ] && { echo "BOARD-BEGIN"; base64 < "$WORK/$N/board.jpg" | fold -w 160; echo "BOARD-END"; }
   rm -f "$WORK/$N/sheet.jpg" "$WORK/$N/board.jpg"
   exit 0 ;;
+--batch)
+  # several picks in one job (the Mac runs one job at a time and others queue): --run then --frames for each
+  shift; RC=0
+  for N in "$@"; do "$0" --run "$N" || RC=1; "$0" --frames "$N" || RC=1; done
+  exit $RC ;;
 --clean)
   rm -rf "$WORK" "$PICKS"
   echo "✓ work folders, frames and picks deleted"
   exit 0 ;;
-*) sed -n '2,24p' "$0"; exit 2 ;;
+*) sed -n '2,25p' "$0"; exit 2 ;;
 esac
