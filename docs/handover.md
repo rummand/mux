@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · pose3d: when the lift keeps both feet down (a catwalk's low swing: one runway take found no steps and walked in place), stances are read with a finer threshold, then from the picture (the lower foot stands). **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · learn_motion: a third format (any video) when the 480p one is refused, and a failed download no longer passes yt-dlp's message (it names the video) into the log; `--yt-learn` centres the walk on the room's middle line (a drifting walk went behind the curtains) and prints the hips' path. **On the Mac:** nothing new to run.
 - 2026-12-27 · (this commit) · VoiceStudio (AGPL-3.0 open-source edition, v0.6.3 pinned) vetted for a local voice backend: `docs/voicestudio.md` (no account, analytics and error reports off by default with kill switches set, the hf-mirror race pinned off), `deploy/voicestudio.sh --install/--test` (venv in ~/.mux/voicestudio, Qwen3-TTS 1.7B VoiceDesign bf16 and caches on the drive, on demand on 127.0.0.1:8352; no mux route, agent or tenant). **On the Mac:** nothing yet (the agent runs it).
 - 2026-12-27 · (this commit) · learn_motion: a YouTube segment that ffmpeg cannot cut at 720p (it exited 8 on every learn this afternoon) is fetched at 480p, as `--yt-pick` reads it; docs/motion.md describes the readable-frames cut and the walk-aware legs. **On the Mac:** nothing beyond `./deploy/pose3d.sh --yt-learn rtmw-motionbert N`.

@@ -139,6 +139,18 @@ class Root(unittest.TestCase):
         self.assertEqual(P3.choose_root(zoomed), "steps")
         self.assertLess(abs(L["up_tilt_deg"]), 3)
 
+    def test_steps_from_the_picture_when_the_lift_keeps_both_feet_down(self):
+        pose, feet = walker(toward=True)
+        kp2d, mb = project(pose)
+        flat = []
+        for f in mb:
+            g = [list(p) for p in f]
+            y = (g[P3.J["ankle_l"]][1] + g[P3.J["ankle_r"]][1]) / 2      # the lift's ankles level: no stance to read
+            g[P3.J["ankle_l"]][1] = g[P3.J["ankle_r"]][1] = y
+            flat.append(g)
+        L = P3.landmarks_from_lift(flat, kp2d, feet, (W, H), 30, leg_m=0.9)
+        self.assertGreaterEqual(L["steps"], 3)
+
     def test_across_the_picture_needs_no_focal(self):
         pose, feet = walker(toward=False, z0=6.0, x0=-2.5, n=120)
         kp2d, mb = project(pose)

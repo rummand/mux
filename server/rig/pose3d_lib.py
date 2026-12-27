@@ -555,6 +555,11 @@ def landmarks_from_lift(pose3d, kp2d, feet, size, fps, leg_m=0.85, focal=None, d
     relU = [[ML.qrot(q, p) for p in f] for f in rel]
     ank_h = {sd: [-f[J[f"ankle_{sd}"]][1] for f in relU] for sd in "lr"}
     phases = stance_phases(ank_h)
+    if len(phases) < 3:      # the lift's swinging foot barely lifts (a catwalk's low swing): a finer threshold
+        phases = max(phases, stance_phases(ank_h, hyst=0.008), key=len)
+    if len(phases) < 3:      # else the picture: the foot lower in it is the nearer, standing one (heights in metres)
+        ank_2d = {sd: [-kp2d[i][J[f"ankle_{sd}"]][1] / k[i] for i in range(n)] for sd in "lr"}
+        phases = max(phases, stance_phases(ank_2d), key=len)
     # the root's path by perspective: across the picture from where the hips are, along it from their distance
     root2 = running([kp2d[i][J["root"]][0] for i in range(n)], 1)
     root2y = running([kp2d[i][J["root"]][1] for i in range(n)], 1)
