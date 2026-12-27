@@ -11,8 +11,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export interface Wait {
   /** Why the caller has to wait: the model is coming in from the external drive, is on it (a request brings it in),
    *  the drive is not connected, its move in got stuck (storage_error, `message` says why), the model is loading, or
-   *  another tenant has it. */
-  reason: "moving_in" | "external" | "storage_offline" | "storage_error" | "loading" | "other_tenant";
+   *  another tenant has it, or it gave way to a video render (video_yield, back when the video ends). */
+  reason: "moving_in" | "external" | "storage_offline" | "storage_error" | "loading" | "other_tenant" | "video_yield";
   model: string;
   retry_after_s?: number;
   /** GET this (with the same key) for the model's state while waiting. */

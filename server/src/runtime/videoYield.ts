@@ -29,6 +29,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS video_yield (
 
 interface Row { model_id: string; at: number; for_model: string; was_loaded: number; held_gb: number }
 
+/** The video model a chat model is switched off for, when the video yield has it off (else null). */
+export function yieldedFor(id: string): string | null {
+  const r = db.prepare("SELECT for_model FROM video_yield WHERE model_id = ?").get(id) as { for_model: string } | undefined;
+  return r?.for_model ?? null;
+}
+
 export interface YieldJob { url: string; headers: Record<string, string> }
 interface Hold { token: string; model: string; since: number; needGb: number; job: YieldJob | null; checkedAt: number }
 
@@ -112,7 +118,11 @@ export class VideoYield {
       // Its requests in flight finish (none new start: it is off); a model still busy after the wait is kept
       const until = this.now() + s.videoYieldDrainS * 1000;
       while (this.d.busy(m.id) && this.now() < until) await this.sleep(500);
-      if (this.d.busy(m.id)) {
+      if (this.d.busy(m.id) && settings().videoYieldForce) {
+        // The owner's word (2026-12-27): the chat model gives way to the video; what still runs on it is cut
+        this.d.note("unload", m.id, `requests still in flight after ${s.videoYieldDrainS} s: unloaded anyway for ${target.id} (videoYieldForce)`);
+        this.say(`${m.id} still busy after ${s.videoYieldDrainS} s: unloaded anyway for ${target.id}; its requests in flight end with an error`, "warn");
+      } else if (this.d.busy(m.id)) {
         db.prepare("DELETE FROM video_yield WHERE model_id = ?").run(m.id);
         this.setEnabled(m.id, true);
         this.d.note("keep", m.id, `not yielded to ${target.id}: requests still in flight after ${s.videoYieldDrainS} s`);

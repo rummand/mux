@@ -3,7 +3,7 @@ import { db, now } from "../db.js";
 import { getModel } from "../models.js";
 import { acquire, ModelUnavailable, release, upstreamFor } from "../runtime/manager.js";
 import type { Tenant } from "../tenants.js";
-import { later, MuxError, retryAfterOf } from "./errors.js";
+import { fallbackFields, later, MuxError, noteFallback, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide, RouteError } from "./select.js";
@@ -27,13 +27,14 @@ import { ask, failed, upstreamError } from "./video.js";
  */
 db.exec(`CREATE TABLE IF NOT EXISTS image_jobs (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, model_id TEXT NOT NULL, upstream_id TEXT NOT NULL, created_at INTEGER NOT NULL)`);
+for (const c of ["fallback_from TEXT", "fallback_reason TEXT"]) { try { db.exec(`ALTER TABLE image_jobs ADD COLUMN ${c}`); } catch { /* there */ } }
 
 /** The image server keeps a job an hour after it ends; its row here a while longer, then it goes. */
 const ROW_KEEP_MS = 26 * 3600_000;
 /** JSON with up to 10 pictures as base64. */
 export const IMAGE_JOB_BODY_LIMIT = 96 * 1024 * 1024;
 
-interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id: string; created_at: number }
+interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id: string; created_at: number; fallback_from?: string | null; fallback_reason?: string | null }
 
 /** POST /v1/images/jobs: start the job where the route's model runs, and answer with mux's id for it. */
 export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
@@ -63,6 +64,7 @@ export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, si
       const busy = e instanceof ModelUnavailable && (e.type === "node_resting" || e.type === "memory_busy");
       if (!busy) recordFailure(m.id);
       retry = later(retry, retryAfterOf(e));
+      noteFallback(ctx, m.id, e);
       why.push((e as Error).message);
       continue;
     }
@@ -78,9 +80,10 @@ export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, si
         const job = (await res.json()) as Record<string, unknown>;
         if (typeof job.id !== "string") throw new Error("the image server answered without a job id");
         const id = `imgjob_${randomBytes(12).toString("hex")}`;
-        db.prepare("INSERT INTO image_jobs(id, tenant_id, model_id, upstream_id, created_at) VALUES(?, ?, ?, ?, ?)").run(id, ctx.tenant.id, m.id, job.id, now());
+        db.prepare("INSERT INTO image_jobs(id, tenant_id, model_id, upstream_id, created_at, fallback_from, fallback_reason) VALUES(?, ?, ?, ?, ?, ?, ?)")
+          .run(id, ctx.tenant.id, m.id, job.id, now(), ctx.fallbackFrom ?? null, ctx.fallbackReason ?? null);
         recordSuccess(m.id, null, null);
-        return { ...job, id, model: m.id };
+        return { ...job, id, model: m.id, ...fallbackFields(ctx) };
       }
       const err = await upstreamError(res);
       // The request itself is wrong (or this model takes no jobs): another model would say the same
@@ -89,10 +92,12 @@ export async function createImageJob(ctx: Ctx, body: Record<string, unknown>, si
       const busy = res.status === 503 || res.status === 429 || err.type === "all_models_failed";
       retry = later(retry, retryAfterOf(null, res));
       if (!busy) recordFailure(m.id);
+      noteFallback(ctx, m.id, new Error(err.message), err.type ?? `http_${res.status}`);
       why.push(busy ? err.message : `${m.id}: HTTP ${res.status} ${err.message.slice(0, 200)}`);
     } catch (e) {
       if (e instanceof MuxError || signal.aborted) throw e;
       recordFailure(m.id);
+      noteFallback(ctx, m.id, e);
       why.push(`${m.id}: ${(e as Error).message}`);
     } finally {
       release(m.id);
@@ -115,7 +120,7 @@ export async function imageJobStatus(tenant: Tenant, id: string, signal?: AbortS
   const { row, base, headers } = jobOf(tenant, id);
   const res = await ask(`${base}/images/jobs/${encodeURIComponent(row.upstream_id)}`, { headers }, signal, 15_000);
   if (!res.ok) return failed(res);
-  return { ...((await res.json()) as Record<string, unknown>), id, model: row.model_id };
+  return { ...((await res.json()) as Record<string, unknown>), id, model: row.model_id, ...fallbackFields({ fallbackFrom: row.fallback_from, fallbackReason: row.fallback_reason }) };
 }
 
 /** GET /v1/images/jobs/{id}/content: {created, model, data: [{b64_json}]}. */

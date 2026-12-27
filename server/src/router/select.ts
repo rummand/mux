@@ -9,6 +9,7 @@ import { split } from "../experiments.js";
 import { freePlan, quotaBlock } from "../quota.js";
 import { settings } from "../db.js";
 import { stick, stuck } from "./affinity.js";
+import { yieldedFor } from "../runtime/videoYield.js";
 
 /** What a request needs, read from the request itself. */
 export interface Features {
@@ -87,7 +88,9 @@ const cap = (m: Model, k: CapScore, d = 5) => m.caps[k] ?? d;
 
 /** Can this model take the request at all? The reason when not. */
 function unfit(m: Model, f: Features, t?: Tenant): string | null {
-  if (!m.enabled) return "disabled";
+  // A model the video yield has off stays a candidate: its acquire answers video_yield at once, and the request says it
+  // fell back and why (x-mux-fallback-from/-reason), rather than the model silently missing from the route
+  if (!m.enabled && !yieldedFor(m.id)) return "disabled";
   const border = outside(t?.data_border, m);
   if (border) return border;
   const quota = quotaBlock(m);

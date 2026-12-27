@@ -102,7 +102,7 @@ function samplers() {
 }
 
 const app = Fastify({ logger: false, bodyLimit: 64 * 1024 * 1024, trustProxy: true, keepAliveTimeout: 75_000, requestTimeout: 0 });
-await app.register(cors, { origin: true, exposedHeaders: ["x-mux-request-id", "x-mux-model", "x-mux-route", "x-mux-fallbacks", "x-mux-cold-start", "x-mux-priority", "x-mux-queue-ms"] });
+await app.register(cors, { origin: true, exposedHeaders: ["x-mux-request-id", "x-mux-model", "x-mux-route", "x-mux-fallbacks", "x-mux-cold-start", "x-mux-priority", "x-mux-queue-ms", "x-mux-fallback-from", "x-mux-fallback-reason"] });
 
 // `features`: what this build understands that a deploy script must not assume of an older one (deploy/chroma.sh
 // checks Railway's for "opt-in" before it writes "+image-adult" into a tenant's allowed list: an older mux would read

@@ -1,10 +1,10 @@
-import { acquire, newAcquireStats, release } from "../runtime/manager.js";
+import { acquire, ModelUnavailable, newAcquireStats, release } from "../runtime/manager.js";
 import { settings } from "../db.js";
 import { competing } from "../speed.js";
 import { affinityKey } from "./affinity.js";
 import { intentRoute } from "./intent.js";
 import type { Model } from "../models.js";
-import { later, MuxError, retryAfterOf } from "./errors.js";
+import { later, MuxError, noteFallback, retryAfterOf } from "./errors.js";
 import { noteWait } from "../activity.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
@@ -95,8 +95,9 @@ export async function runChat(ctx: Ctx, body: ChatBody, signal: AbortSignal, onC
     try { up = await acquire(m, { priority: ctx.priority, signal, stats: ctx.acq }); } catch (e) {
       ctx.queueMs = (ctx.queueMs ?? 0) + (performance.now() - tq);
       if (signal.aborted) throw e; // the caller went away while waiting: not the model's failure
-      recordFailure(m.id);
+      if (!(e instanceof ModelUnavailable && e.type === "video_yield")) recordFailure(m.id);   // giving way is not failing
       retry = later(retry, retryAfterOf(e));
+      noteFallback(ctx, m.id, e);
       lastErr = e as Error;
       continue;
     }
@@ -118,7 +119,7 @@ export async function runChat(ctx: Ctx, body: ChatBody, signal: AbortSignal, onC
       return out;
     } catch (e) {
       ctx.upstreamMs = (ctx.upstreamMs ?? 0) + (performance.now() - tu);
-      if (e instanceof Retryable) { recordFailure(m.id); lastErr = e; continue; }
+      if (e instanceof Retryable) { recordFailure(m.id); noteFallback(ctx, m.id, e, "upstream_failed"); lastErr = e; continue; }
       throw e;
     } finally {
       release(m.id, ctx.priority);

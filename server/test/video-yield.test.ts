@@ -80,7 +80,7 @@ test("video yield: a big video job switches the chat model off and unloads it, c
   upsertTenant({ id: "yield-test", name: "Yield test" });
   const auth = { authorization: `Bearer ${createKey("yield-test", "t").key}` };
   const admin = { authorization: "Bearer admin-token" };
-  saveSettings({ memoryHeadroomGb: 0, governorMinHotSec: 0, videoYieldModels: ["qwen-big"], videoYieldMinGb: 40, videoYieldDrainS: 1, videoYieldWaitS: 2 });
+  saveSettings({ memoryHeadroomGb: 0, governorMinHotSec: 0, videoYieldModels: ["qwen-big"], videoYieldMinGb: 40, videoYieldDrainS: 1, videoYieldWaitS: 2, videoYieldForce: false });
   const app = Fastify({ bodyLimit: 64 * 1024 * 1024 });
   registerGateway(app);
   registerAdmin(app);
@@ -90,7 +90,7 @@ test("video yield: a big video job switches the chat model off and unloads it, c
     await mgr.warm("qwen-big");
     assert.ok(mgr.isLoaded("qwen-big"));
 
-    // A request in flight on the chat model: it is never unloaded; after the drain it is switched on again and kept,
+    // videoYieldForce off: a request in flight on the chat model: it is never unloaded; after the drain it is switched on again and kept,
     // and the clip (48 GB, 20 free) is refused in words
     const m = getModel("qwen-big")!;
     await mgr.acquire(m);
@@ -113,6 +113,12 @@ test("video yield: a big video job switches the chat model off and unloads it, c
     const c = await chat();
     assert.equal(c.statusCode, 200, c.body);
     assert.equal(c.headers["x-mux-model"], "qwen-small");
+    // ... and says so (owner, 2026-12-27: "always say it"): which model gave way, and why
+    assert.equal(c.headers["x-mux-fallback-from"], "qwen-big");
+    assert.match(String(c.headers["x-mux-fallback-reason"]), /^video_yield: qwen-big gave way to a video on wan-local/);
+    const st = JSON.parse((await app.inject({ method: "GET", url: "/v1/models/agent/status", headers: auth })).body);
+    assert.equal(st.models.find((x: { id: string }) => x.id === "qwen-big")?.wait?.reason, "video_yield", JSON.stringify(st));
+    assert.equal(st.serves_now, "qwen-small", "the route says who answers now");
     // The admin memory report says what is yielded and for what
     const mem = JSON.parse((await app.inject({ method: "GET", url: "/api/admin/memory", headers: admin })).body);
     assert.equal(mem.videoYield.yielded[0].model, "qwen-big");
@@ -195,4 +201,30 @@ test("video yield: a small job, or one that fits beside the chat model, yields n
   assert.equal(getModel("chat-y")!.enabled, true);
   saveSettings({ videoYieldModels: [] });
   assert.equal(await y.yieldFor(video, 48, 10, 10), null, "turned off with []");
+});
+
+test("video yield with videoYieldForce (owner, 2026-12-27: \"Qwen gives way\"): still busy after the drain, it is unloaded anyway", async () => {
+  const { VideoYield } = await import("../src/runtime/videoYield.js");
+  const { upsertModel, getModel } = await import("../src/models.js");
+  const { saveSettings, db } = await import("../src/db.js");
+  upsertModel({ id: "chat-busy", backend: "llamacpp", kind: "chat", size_bytes: 1, ctx: 1024, pinned: true });
+  saveSettings({ videoYieldModels: ["chat-busy"], videoYieldMinGb: 40, videoYieldDrainS: 0, videoYieldWaitS: 0, videoYieldForce: true });
+  const unloads: string[] = [];
+  let loaded = true;
+  const y = new VideoYield({
+    isLocal: () => true, busy: () => true, loaded: () => loaded, sizeGb: () => 33,
+    unload: async (id) => { unloads.push(id); loaded = false; return true; }, load: async () => undefined, meter: async () => 80,
+    jobState: async () => "running", freeVideo: async () => undefined, note: () => undefined,
+  });
+  try {
+    const token = await y.yieldFor({ id: "ltx", kind: "video" } as never, 44, 45, 10);
+    assert.ok(token, "a hold was taken");
+    assert.deepEqual(unloads, ["chat-busy"], "unloaded though requests were in flight");
+    assert.equal(getModel("chat-busy")!.enabled, false);
+    assert.equal(db.prepare("SELECT for_model FROM video_yield WHERE model_id = 'chat-busy'").get().for_model, "ltx");
+    assert.match(y.log.map((l) => l.what).join("\n"), /still busy after 0 s: unloaded anyway for ltx/);
+    y.drop(token!, "its job ended");
+    await y.restore([], "test");
+    assert.equal(getModel("chat-busy")!.enabled, true, "back on after the video");
+  } finally { saveSettings({ videoYieldModels: [], videoYieldForce: true }); }
 });

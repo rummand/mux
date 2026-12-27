@@ -3,7 +3,7 @@ import { db, now } from "../db.js";
 import { getModel, getRoute, listModels, type Kind } from "../models.js";
 import { acquire, attachVideoYield, claimVideoYield, dropVideoYield, ModelUnavailable, release, upstreamFor } from "../runtime/manager.js";
 import type { Tenant } from "../tenants.js";
-import { later, MuxError, retryAfterOf } from "./errors.js";
+import { fallbackFields, later, MuxError, noteFallback, retryAfterOf } from "./errors.js";
 import { recordFailure, recordSuccess } from "./health.js";
 import type { Ctx } from "./metering.js";
 import { decide } from "./select.js";
@@ -32,11 +32,13 @@ import { privateAddress } from "./web.js";
  */
 db.exec(`CREATE TABLE IF NOT EXISTS video_jobs (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, model_id TEXT NOT NULL, upstream_id TEXT NOT NULL, created_at INTEGER NOT NULL)`);
+// Which model the job was meant for, when another took it (owner, 2026-12-27): its status says so for its life
+for (const c of ["fallback_from TEXT", "fallback_reason TEXT"]) { try { db.exec(`ALTER TABLE video_jobs ADD COLUMN ${c}`); } catch { /* there */ } }
 
 /** A job is kept by the video server for an hour after it ends; its row here a while longer, then it goes. */
 const ROW_KEEP_MS = 26 * 3600_000;
 
-interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id: string; created_at: number }
+interface JobRow { id: string; tenant_id: string; model_id: string; upstream_id: string; created_at: number; fallback_from?: string | null; fallback_reason?: string | null }
 
 /** The upstream's error message, from its JSON when it has one. */
 export async function upstreamError(res: Response): Promise<{ message: string; type?: string }> {
@@ -124,6 +126,7 @@ async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "up
       retry = later(retry, retryAfterOf(e));
       // This machine resting (presence) or short of memory is not the model failing: no cooldown for it
       if (!(e instanceof ModelUnavailable && (e.type === "node_resting" || e.type === "memory_busy"))) recordFailure(m.id);
+      noteFallback(ctx, m.id, e);
       last = `${m.id}: ${(e as Error).message}`;
       continue;
     }
@@ -144,22 +147,25 @@ async function startJob(ctx: Ctx, candidates: Model[], path: "generations" | "up
         const job = (await res.json()) as Record<string, unknown>;
         if (typeof job.id !== "string") throw new Error("the video server answered without an id");
         const id = `video_${randomBytes(12).toString("hex")}`;
-        db.prepare("INSERT INTO video_jobs(id, tenant_id, model_id, upstream_id, created_at) VALUES(?, ?, ?, ?, ?)").run(id, ctx.tenant.id, m.id, job.id, now());
+        db.prepare("INSERT INTO video_jobs(id, tenant_id, model_id, upstream_id, created_at, fallback_from, fallback_reason) VALUES(?, ?, ?, ?, ?, ?, ?)")
+          .run(id, ctx.tenant.id, m.id, job.id, now(), ctx.fallbackFrom ?? null, ctx.fallbackReason ?? null);
         if (hold) { attachVideoYield(hold, { url: `${up.baseUrl}/videos/${encodeURIComponent(job.id)}`, headers: up.headers }); held = true; }
         recordSuccess(m.id, null, null);
-        return { ...job, id, model: job.model ?? m.id };
+        return { ...job, id, model: job.model ?? m.id, ...fallbackFields(ctx) };
       }
       const err = await upstreamError(res);
       // A family mismatch on one of the gateway's nodes tries the next model; any other LoRA error is the caller's
-      if (plan?.gateway && err.type === "lora_family_mismatch") { mismatch = err.message; last = `${m.id}: ${err.message}`; continue; }
+      if (plan?.gateway && err.type === "lora_family_mismatch") { mismatch = err.message; noteFallback(ctx, m.id, new Error(err.message), err.type); last = `${m.id}: ${err.message}`; continue; }
       // The request itself is wrong (or the queue is full there): another model would say the same
       if (res.status < 500 && res.status !== 429) throw new MuxError(res.status, err.type ?? "invalid_request", err.message);
       if (res.status !== 429 && err.type !== "memory_busy") recordFailure(m.id);   // busy or short of memory is not failing
       retry = later(retry, retryAfterOf(null, res));
+      noteFallback(ctx, m.id, new Error(err.message), err.type ?? `http_${res.status}`);
       last = `${m.id}: HTTP ${res.status} ${err.message.slice(0, 200)}`;
     } catch (e) {
       if (e instanceof MuxError || signal.aborted) throw e;
       recordFailure(m.id);
+      noteFallback(ctx, m.id, e);
       last = `${m.id}: ${(e as Error).message}`;
     } finally {
       release(m.id);
@@ -197,7 +203,7 @@ export async function videoStatus(tenant: Tenant, id: string, signal?: AbortSign
   const { row, base, headers } = jobOf(tenant, id);
   const res = await ask(`${base}/videos/${encodeURIComponent(row.upstream_id)}`, { headers }, signal, 15_000);
   if (!res.ok) return failed(res);
-  return { ...((await res.json()) as Record<string, unknown>), id };
+  return { ...((await res.json()) as Record<string, unknown>), id, ...fallbackFields({ fallbackFrom: row.fallback_from, fallbackReason: row.fallback_reason }) };
 }
 
 /** GET /v1/videos/{id}/content: the mp4. */

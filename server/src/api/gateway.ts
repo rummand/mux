@@ -91,6 +91,8 @@ function muxHeaders(ctx: Ctx): Record<string, string> {
     "x-mux-request-id": ctx.id, "x-mux-model": ctx.modelId ?? "", "x-mux-route": ctx.route ?? "",
     "x-mux-fallbacks": String(ctx.fallbacks ?? 0), "x-mux-cold-start": ctx.coldStart ? "1" : "0",
     "x-mux-priority": ctx.priority ?? "normal", "x-mux-queue-ms": String(Math.round(ctx.queueMs ?? 0)),
+    // Another model answered because the first could not (owner, 2026-12-27: "always say it"): which, and why
+    ...(ctx.fallbackFrom ? { "x-mux-fallback-from": ctx.fallbackFrom, "x-mux-fallback-reason": ctx.fallbackReason ?? "" } : {}),
     ...(ctx.rate ? { "x-ratelimit-limit-requests": String(ctx.rate.limit), "x-ratelimit-remaining-requests": String(ctx.rate.remaining) } : {}),
   };
 }

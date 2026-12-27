@@ -19,6 +19,8 @@ export interface Ctx {
   requested?: string; route?: string | null; modelId?: string; reason?: string; stream?: boolean; tools?: boolean; forcedTool?: boolean;
   promptTokens?: number; completionTokens?: number; cachedTokens?: number;
   ttftMs?: number | null; queueMs?: number; upstreamMs?: number; tps?: number | null; coldStart?: boolean; fallbacks?: number;
+  /** The first candidate this request could not use and why (errors.noteFallback): said in x-mux-fallback-from/-reason. */
+  fallbackFrom?: string; fallbackReason?: string;
   /** The tenant's requests a minute and how many are left in this minute, sent back as x-ratelimit-* headers. */
   rate?: { limit: number; remaining: number } | null; finish?: string | null;
   bodyReq?: unknown; bodyRes?: unknown;

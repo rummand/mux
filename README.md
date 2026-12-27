@@ -76,6 +76,14 @@ Optional headers: `x-mux-affinity` (keeps one run's calls on one model; without 
 also `x-ratelimit-limit-requests` and `x-ratelimit-remaining-requests` (what is left of this minute, refusals included),
 so a caller paces itself instead of meeting 429s (2026-11-14).
 
+A fallback is always said (owner, 2026-12-27): when the first model a request could use was refused (memory, busy, a
+chat model that gave way to a video, failing) and another answered, the answer also carries `x-mux-fallback-from` (the
+model that could not) and `x-mux-fallback-reason` (`<type>: <sentence>`, ASCII, at most 300 characters, e.g.
+`memory_busy: not enough memory for ltx-2.5-22b: it needs about 44 GB …`); `x-mux-model` is the one that answered. An
+async job (`POST /v1/videos/generations`, `/v1/images/jobs`) carries the same as `fallback_from` and `fallback_reason` in
+its JSON, at creation and in every status, and its `model` says which model runs it. Neither is there when the first
+model answered. Thread's Assets record `x-mux-model` (or the job's `model`) as the model in each asset's recipe.
+
 Speed and priority (2026-11-27, `docs/speed.md` "Turn stats and priority"): `x-mux-priority: interactive | normal |
 background` (a person waiting, the rest, nobody waiting; without it `settings.priorityRules` decide: Bloom's chat and
 voice are interactive, its batch writers and indexers background, Record's live work interactive and its batch work

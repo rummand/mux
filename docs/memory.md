@@ -89,8 +89,13 @@ wired in `runtime/manager.ts` (`roomForService`) and `router/video.ts` (the job 
   the margin plus what those models would take if a chat request loaded them back.
 - **What:** each such model is written to the `video_yield` table, then switched off (`enabled: false`: its routes use
   their next candidate, the healer and the pinned warm-up leave it alone, nothing loads it back), its requests in flight
-  are waited for (`videoYieldDrainS`, 30 s; none new start), and it is unloaded, pinned or not. A model still busy after
-  the wait is switched on again and kept (never unloaded mid-request). Then the freed memory is waited for
+  are waited for (`videoYieldDrainS`, 60 s; none new start), and it is unloaded, pinned or not. A model still busy after
+  the wait is unloaded anyway (`videoYieldForce`, on: owner, 2026-12-27, *"Yes, Qwen gives way"*); its requests still
+  running end with an error and their callers retry or take the route's next model. With `videoYieldForce: false` it is
+  switched on again and kept instead (the behaviour before 2026-12-27, when a busy Qwen 35B kept LTX-2.5 from ever
+  running). While it is off, it stays on its routes: a request that reaches it hears **503 `video_yield`** (Retry-After
+  60) at once and goes to the route's next model, saying so in `x-mux-fallback-from` / `x-mux-fallback-reason`; its
+  status says `wait.reason: "video_yield"`. It stays on the internal disk (`coldKeepInternal`), only not in memory. Then the freed memory is waited for
   (`videoYieldWaitS`, 30 s: macOS shows it late, and the video servers check `vm_stat` themselves) and the governor's
   usual room check runs before the job is forwarded. Refused even so: the hold ends at once and the model comes back.
 - **Back on:** the hold lasts while its job runs (its status is asked every 15 s); when the job succeeds, fails, is

@@ -14,7 +14,7 @@ import type { Priority } from "../priority.js";
 import { QueueTimeout, SlotGate } from "./slots.js";
 import { currentTenant, enterModel, leaveModel, noteWait, statusUrl, usage } from "../activity.js";
 import { ensureInternal, setBusyCheck, StorageWait } from "../storage.js";
-import { VideoYield, type YieldJob } from "./videoYield.js";
+import { VideoYield, yieldedFor, type YieldJob } from "./videoYield.js";
 
 const GB = 1024 ** 3;
 const RUN_DIR = join(config.home, "run");
@@ -349,7 +349,12 @@ export async function acquire(m: Model, opts: AcquireOptions = {}): Promise<Upst
 }
 
 async function acquireModel(m: Model, opts: AcquireOptions): Promise<Upstream> {
-  if (!m.enabled) throw new ModelUnavailable(`${m.id} is disabled`, 403, "model_disabled");
+  if (!m.enabled) {
+    // Switched off by the video yield, not by the owner: back when the video ends, so ask again (or the next model)
+    const v = yieldedFor(m.id);
+    if (v) throw new ModelUnavailable(`${m.id} gave way to a video on ${v} while it renders; it loads again when the video ends`, 503, "video_yield", 60);
+    throw new ModelUnavailable(`${m.id} is disabled`, 403, "model_disabled");
+  }
   if (m.backend === "external" || m.backend === "jev" || m.backend === "node") {
     const p = m.provider_id ? getProvider(m.provider_id) : undefined;
     if (p && !p.enabled) throw new ModelUnavailable(`provider ${p.name} is disabled`, 403, "provider_disabled");

@@ -101,12 +101,15 @@ export const defaultSettings = {
    * off and unloads them first (pinned or not, never with a request in flight, never one the owner switched off), and
    * switches them back on and loads them again when the job ends or fails. Their routes use their next candidate
    * meanwhile. `videoYieldDrainS`: how long a model's requests in flight are waited for (none new start); past it the
-   * model is kept. `videoYieldWaitS`: how long the freed memory is waited for before the job goes on. A hold lasts at
+   * model is kept, unless `videoYieldForce` (owner, 2026-12-27: "Yes, Qwen gives way"): then it is unloaded anyway and
+   * the requests still running on it end with an error (their callers retry or take the route's next model).
+   * `videoYieldWaitS`: how long the freed memory is waited for before the job goes on. A hold lasts at
    * most `videoYieldMaxMin`. [] turns it off.
    */
   videoYieldModels: ["qwen3.6-35b-a3b"] as string[],
   videoYieldMinGb: 40,
-  videoYieldDrainS: 30,
+  videoYieldDrainS: 60,
+  videoYieldForce: true,
   videoYieldWaitS: 30,
   videoYieldMaxMin: 180,
   retentionDays: 90,

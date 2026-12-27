@@ -3,6 +3,7 @@ import { config } from "../config.js";
 import { getModel, getRoute, isOptIn, listModels, listRoutes, routeOptIn, type Model, type Route } from "../models.js";
 import { getProvider } from "../providers.js";
 import { runtimeOf } from "../runtime/manager.js";
+import { yieldedFor } from "../runtime/videoYield.js";
 import { storageState } from "../storage.js";
 import { usage, type Wait, statusUrl } from "../activity.js";
 import { authenticate, mayUse, type Tenant } from "../tenants.js";
@@ -74,6 +75,7 @@ export async function modelStatus(m: Model, tenant: string): Promise<ModelStatus
   else if (storage.state === "stuck") wait = { reason: "storage_error", message: String(storage.error ?? "") };
   else if (storage.state === "moving_in") wait = { reason: "moving_in", progress: (storage.progress as number) ?? null, ...(eta ? { retry_after_s: eta } : {}) };
   else if (storage.state === "external") wait = { reason: "external", ...(eta ? { retry_after_s: eta } : {}) };
+  else if (config.role !== "gateway" && yieldedFor(m.id)) wait = { reason: "video_yield", message: `gave way to a video on ${yieldedFor(m.id)}; it loads again when the video ends`, retry_after_s: 60 };
   else if (busyByOthers) wait = { reason: "other_tenant", others, retry_after_s: 5 };
   else if (runtime.state === "loading") wait = { reason: "loading", retry_after_s: 5 };
   else if (runtime.state === "offline") wait = { reason: "storage_offline" };
@@ -81,7 +83,7 @@ export async function modelStatus(m: Model, tenant: string): Promise<ModelStatus
 }
 
 async function routeStatus(r: Route, t: Tenant) {
-  const ms = r.candidates.map((id) => getModel(id)).filter((m): m is Model => !!m && m.enabled);
+  const ms = r.candidates.map((id) => getModel(id)).filter((m): m is Model => !!m && (m.enabled || (config.role !== "gateway" && !!yieldedFor(m.id))));
   const models = await Promise.all(ms.map((m) => modelStatus(m, t.id)));
   // A route is ready when one of its models is: the router falls back to it while another comes in or is busy
   const first = models.find((x) => x.ready);
