@@ -68,6 +68,32 @@ rm -f /tmp/cold-diag-err.$$
 f="$(find "$COLD" -maxdepth 3 -type f -size +1M 2>/dev/null | head -1)"
 [ -n "$f" ] && { if dd if="$f" of=/dev/null bs=1m count=64 2>/dev/null; then echo "  read 64 MB of $(basename "$f") ok"; else echo "  ✗ could not read $f"; fi; }
 
+echo; echo "→ the Mac-wide video lock (~/.mux/run/video-gpu.lock: one video job at a time; a job waits queued at 0 % while another holds it)"
+L="$MUX_HOME/run/video-gpu.lock"
+if [ -e "$L" ]; then
+  lsof "$L" 2>/dev/null | awk 'NR>1 {print $2}' | sort -u | while read -r p; do
+    echo "  open by: $(ps -o pid=,etime=,rss=,command= -p "$p" | cut -c1-200)"
+  done
+  python3 - "$L" <<'PY'
+import fcntl, os, sys
+fd = os.open(sys.argv[1], os.O_RDWR)
+try:
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB); fcntl.flock(fd, fcntl.LOCK_UN); print("  free: nobody holds it")
+except BlockingIOError:
+    print("  HELD by one of the processes above")
+PY
+else echo "  no lock file"; fi
+echo "  video servers' jobs:"
+for port in $(lsof -nP -iTCP:8200-8399 -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {sub(/.*:/,"",$9); print $9}' | sort -un); do
+  h="$(curl -s -m 3 "http://127.0.0.1:$port/health" 2>/dev/null)" || continue
+  echo "$h" | python3 -c 'import json,sys
+try: j=json.load(sys.stdin)
+except Exception: sys.exit()
+for m in j.get("models") or j.get("data") or []:
+    if isinstance(m,dict) and ("jobs" in m or "queued" in m or "running" in m):
+        print("   ", sys.argv[1], m.get("id"), {k:m.get(k) for k in ("loaded","busy","jobs","queued","running","need_gb") if k in m})' "$port"
+done
+
 echo; echo "→ disks and memory"
 df -h "$M" "$COLD" 2>/dev/null | sed 's/^/  /'
 mount | grep -i PortableSSD | sed 's/^/  /'
