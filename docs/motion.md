@@ -21,6 +21,29 @@ take). A clip is not done because it is correct; it is done when a person watchi
 moving. So every retarget runs `humanize` (on by default) on top of the capture, with amounts small enough never to
 read as an added wobble, and every render is judged by that question with what still looks artificial written down.
 
+## Read the scene back before rendering (owner, 2026-12-27)
+
+*"Check every step and read it back. After each scene change, re-read the scene and check it: the room's size, her path
+inside the walls, the camera framing her at two-thirds of the frame height. Then render. The endless corridor would have
+been caught that way."* and *"Mesh-quality checks on Elin's body and dress before rendering: no surfaces cutting
+through each other, and feet on the floor."* Every renderer, after building or changing a scene and before rendering,
+reads the scene back from Blender and checks it with `server/scene/scene_checks.py`, and fails loudly (no frames) if a
+check fails:
+
+- `read_room` / `check_room`: the room's bounds as built (floor, ceiling, four walls) against what it should be (the
+  pavilion: 12 × 3.2 × 2.7 m); a missing wall reads as "open: an endless room".
+- `check_path`: her hips' path inside the walls with 0.6 m clear of every wall and partition, and nothing beyond them.
+- `read_framing` / `check_framing`: on sampled frames, her height in the frame (her mesh projected through the camera)
+  within 60–70 % of the frame's height.
+- `read_soles` / `check_feet`: the lowest vertex of each foot (vertices weighted mostly to a foot or its toes) never under
+  the floor by more than 1 cm, and within 1 cm of it while the foot is planted.
+- `read_intersections` / `check_intersections`: no triangle of the body (or the dress, or between them) through another
+  by more than 1 cm, less what already overlaps at rest; folds of the skin within 8 faces of each other are reported as
+  creases, not failed; a cut names the two parts (`thigh_r against thigh_l`).
+
+`server/rig/render_path.py` (walk_path, docs/locomotion.md) is the first renderer that runs all of them; a renderer that
+builds a scene adds them before its first render. `render_anyway: true` renders past a failure, for a look only.
+
 All three run on the Mac, served by the scene server (`server/scene/scene_server.py`, :8319, route `scene-render`) and
 passed through by mux's gateway (`server/src/router/scene.ts`).
 

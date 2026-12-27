@@ -401,27 +401,31 @@ def mean_rest(b, step=2):
 
 
 def clip_from_bvh(b, mapping=None, unit_m=CMU_UNIT_M, fps=24, start_s=None, end_s=None, skip_first=True, meta=None, rate=1.0,
-                  rest="zero"):
+                  rest="zero", rest_pose=None):
     """A motion clip from a BVH: its frames resampled to `fps` (from `start_s` to `end_s`, seconds of the source), each
     canonical bone's world rotation from the skeleton's own rest (every channel zero: the CMU skeleton as the ASF built
     it, standing upright) carried onto the canonical T-pose. `skip_first` drops the T-pose Bruce Hahne added as frame 0
     (its neck and head are tilted 16° forward on purpose, a rest that would leave every head looking up). `rate` plays
     the capture faster (> 1) or slower; the clip's frames are still `fps` a second. `rest` "mean" takes the rest from
     the capture's mean pose (mean_rest) and turns the source about the vertical so that rest faces -y; the hips, the
-    legs and the feet are read from the joints the mapping gives thigh, calf, foot and ball."""
+    legs and the feet are read from the joints the mapping gives thigh, calf, foot and ball. `rest_pose` (positions,
+    world rotations, as mean_rest returns) gives the rest from another take of the same skeleton: a take that turns
+    has no upright mean (its hips' mean yaw would tilt every bone), so turns borrow a straight walk's."""
     mapping = mapping or CMU_MAP
     missing = sorted({j for v in mapping.values() for j in v if j and j.split("*")[0] not in b.names})
     if missing:
         raise BadInput("BVH: joints the mapping needs are missing: " + ", ".join(missing))
     src_fps = 1.0 / b.frame_time if b.frame_time > 0 else 120.0
     # the T-pose: each bone's correction from canonical to the source's own rest direction
-    if rest == "mean":
+    if rest_pose is not None:
+        p0, r0 = rest_pose
+    elif rest == "mean":
         p0, r0 = mean_rest(b)
     else:
         p0, r0 = bvh_fk(b, [0.0] * sum(len(c) for c in b.channels))
     QS = Q_BVH
     J = {k: mapping[k][0] for k in ("thigh_l", "calf_l", "foot_l", "ball_l", "thigh_r", "calf_r", "foot_r", "ball_r")}
-    if rest == "mean":   # turn the source so that its rest faces -y (its left +x)
+    if rest == "mean" or rest_pose is not None:   # turn the source so that its rest faces -y (its left +x)
         left = qrot(QS, vsub(p0[b.index(J["thigh_l"])], p0[b.index(J["thigh_r"])]))
         fwd = vcross(left, (0.0, 0.0, 1.0))
         QS = qmul(qaxis((0, 0, 1), math.degrees(math.atan2(fwd[0], -fwd[1]))), QS)
@@ -995,10 +999,14 @@ def two_bone(hip, knee, ankle, target, a, b, pole, max_bend=KNEE_MAX):
     return k, vadd(hip, vscale(dn, dist))
 
 
-def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0, relax=True, human=True, seed=0):
+def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0.0, relax=True, human=True, seed=0,
+             sole=None):
     """The clip on a target skeleton: per frame {"rot": {bone: world quaternion}, "pelvis": head}, plus notes on what
-    was changed (frames with a joint held to its limit, centimetres of foot sliding removed)."""
+    was changed (frames with a joint held to its limit, centimetres of foot sliding removed). `sole`: the body's own
+    sole points at rest, {"l"|"r": [(bone, (x, y, z)), ...]} (render_path reads them off the mesh); without it six points
+    placed from the rest joints stand in."""
     t = Target(rest)
+    t.sole = sole
     n = clip["frames"]
     s = t.leg / clip["leg_m"]
     rot = clip["rot"]
@@ -1029,10 +1037,15 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
         ph = vadd(vadd(hp, off), (0, 0, lift + t.ball_h))
         frames.append({"rot": W, "pelvis": ph})
     if relax:
-        relax_arms(t, frames, notes)
+        # a clip may ask for its arms a little further out (walk_path: MakeHuman's armpit skin cuts into the chest
+        # when the upper arm hangs closer than about 8°; scene_checks measures it)
+        relax_arms(t, frames, notes, hang=float(clip.get("arm_hang_deg", ARM_HANG_DEG)),
+                   hang_min=float(clip["arm_min_deg"]) if "arm_min_deg" in clip else None)
         palm_to_thigh(t, frames, notes)
-    if arms:
-        clear_arms(t, frames, notes)
+    if arms:     # a clip may ask for more room for her hips (walk_path: her fingers brush the thigh in a turn)
+        clear_arms(t, frames, notes, flesh=float(clip.get("hip_flesh", 0.075)))
+    if feet and clip.get("thigh_gap"):
+        thighs_apart(t, clip, frames, notes, ratio=float(clip["thigh_gap"]))
     if feet:
         clean_feet(t, clip, frames, s, notes)
         toes_above_floor(t, frames, notes)
@@ -1046,7 +1059,121 @@ def retarget(clip, rest, feet=True, limits=True, fingers=True, arms=True, lift=0
             finger_curl(t, fr["rot"])
         if limits:
             hold_bends(t, fr, notes)
+    if feet and clip.get("plant_feet"):
+        floor_last(t, frames, notes)
     return t, frames, notes
+
+
+def _heel_up_to_reach(t, W, side, hip, ankle, reach):
+    """A toe-only planted foot whose ankle is out of the leg's reach: the foot turns heel-up about the toe joint (the
+    toes keep their world turn, flat on the floor) until the ankle is within reach. Changes W[foot]; → the new ankle."""
+    if vlen(vsub(ankle, hip)) <= reach:
+        return ankle
+    foot, ball = f"foot_{side}", f"ball_{side}"
+    D = qmul(W[foot], qconj(t.R[foot]))
+    bj = vadd(ankle, qrot(D, vsub(t.head[ball], t.head[foot])))
+    arm = vsub(ankle, bj)
+    ax = vcross(arm, (0.0, 0.0, 1.0))           # heel up: the ankle swings up about the toe joint's sideways axis
+    if vlen(ax) < 1e-9:
+        return ankle
+    ax = vnorm(ax)
+    lo, hi = 0.0, 70.0
+    for _ in range(18):
+        mid = (lo + hi) / 2
+        p = vadd(bj, qrot(qaxis(ax, mid), arm))
+        if vlen(vsub(p, hip)) > reach:
+            lo = mid
+        else:
+            hi = mid
+    q = qaxis(ax, hi)
+    W[foot] = qnorm(qmul(q, W[foot]))
+    return vadd(bj, qrot(q, arm))
+
+
+def _knee_forward(pole, fwd):
+    """A knee bends forward: the solve's pole keeps its sideways part but always points mostly ahead (a source knee a
+    few degrees past straight would otherwise make the solve bend it backwards)."""
+    f = vdot(pole, fwd)
+    lat = vsub(pole, vscale(fwd, f))
+    return vadd(lat, vscale(fwd, max(f, 1.5 * vlen(lat), 0.02)))
+
+
+def _thigh_gap(H):
+    best = 9.0
+    for k in (0.2, 0.3, 0.4, 0.5):
+        a = vadd(H["thigh_l"], vscale(vsub(H["calf_l"], H["thigh_l"]), k))
+        for j in (0.2, 0.3, 0.4, 0.5):
+            b = vadd(H["thigh_r"], vscale(vsub(H["calf_r"], H["thigh_r"]), j))
+            best = min(best, vlen(vsub(a, b)))
+    return best
+
+
+def thighs_apart(t, clip, frames, notes, ratio=0.85, smooth=4):
+    """The inner thighs don't go through each other: a catwalk's crossing steps (and a pivot in a turn) bring the
+    source's thin thighs closer than this body's can come. Where the gap between the upper halves of the thighs falls
+    under `ratio` of the gap standing, the leg in the air (both, half each, when both or neither are down) turns out
+    about the hips' forward axis just enough, widened and smoothed over ±`smooth` frames; clean_feet then puts a
+    planted foot back where it was."""
+    n = len(frames)
+    con = clip.get("contacts") or {}
+    R = {k: v for k, v in t.head.items()}
+    need_gap = ratio * _thigh_gap(R)
+    reach = 0.35 * vlen(vsub(t.head["calf_l"], t.head["thigh_l"]))
+    want = {"l": [0.0] * n, "r": [0.0] * n}
+    for i, fr in enumerate(frames):
+        H = t.fk(fr["rot"], fr["pelvis"])
+        g = _thigh_gap(H)
+        if g >= need_gap:
+            continue
+        ang = math.degrees((need_gap - g) / reach)
+        down = {sd: (con.get(f"heel_{sd}", "0" * n)[i] == "1" or con.get(f"toe_{sd}", "0" * n)[i] == "1") for sd in "lr"}
+        if down["l"] != down["r"]:
+            want["r" if down["l"] else "l"][i] = ang
+        else:
+            want["l"][i] = want["r"][i] = ang / 2
+    for sd, sign in (("l", 1), ("r", -1)):
+        w = want[sd]
+        wide = [max(w[max(0, i - smooth):i + smooth + 1]) for i in range(n)]
+        sm = [sum(wide[max(0, i - smooth):i + smooth + 1]) / len(wide[max(0, i - smooth):i + smooth + 1]) for i in range(n)]
+        for fr, a in zip(frames, sm):
+            if a <= 0.01:
+                continue
+            W = fr["rot"]
+            fwd = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0))
+            q = qaxis(vscale(fwd, -sign), -a)        # out: the opposite turn to relax_arms' "in"
+            for b in (f"thigh_{sd}", f"calf_{sd}", f"foot_{sd}", f"ball_{sd}"):
+                if b in W:
+                    W[b] = qnorm(qmul(q, W[b]))
+        notes["thighs_apart_deg"] = max(notes.get("thighs_apart_deg", 0.0), round(max(sm), 1))
+
+
+def floor_last(t, frames, notes, tol=0.002):
+    """The last word on the floor: after the joint limits and humanize (a held ankle turns the toes down), any sole
+    point under the floor lifts its leg's ankle by as much, by two-bone IK, the foot keeping its world turn."""
+    a_b = {}
+    for fr in frames:
+        W = fr["rot"]
+        for side in "lr":
+            thigh, calf, foot = (f"{x}_{side}" for x in ("thigh", "calf", "foot"))
+            if foot not in W:
+                continue
+            H = t.fk(W, fr["pelvis"])
+            low = _sole_low(t, W, side, H[foot])
+            if low >= -tol:
+                continue
+            if side not in a_b:
+                a_b[side] = (vlen(vsub(t.head[calf], t.head[thigh])), vlen(vsub(t.head[foot], t.head[calf])))
+            a, b = a_b[side]
+            hip, knee, ank = H[thigh], H[calf], H[foot]
+            target = (ank[0], ank[1], ank[2] - low)
+            pole = vsub(knee, vadd(hip, vscale(vnorm(vsub(ank, hip)), vdot(vsub(knee, hip), vnorm(vsub(ank, hip))))))
+            pole = _knee_forward(pole, qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0)))
+            k2, a2 = two_bone(hip, knee, ank, target, a, b, pole)
+            q1 = qarc(vsub(knee, hip), vsub(k2, hip))
+            W[thigh] = qnorm(qmul(q1, W[thigh]))
+            q2 = qarc(qrot(q1, vsub(ank, knee)), vsub(a2, k2))
+            W[calf] = qnorm(qmul(q2, qmul(q1, W[calf])))
+            notes["floor_last"] = notes.get("floor_last", 0) + 1
 
 
 ARM_HANG_DEG = 5.0      # a relaxed arm hangs this far out from the body (upper arm, chest's frontal plane), on average
@@ -1062,14 +1189,16 @@ def _rotate_chain(t, W, bones, q, side):
             W[n] = qnorm(qmul(q, W[n]))
 
 
-def relax_arms(t, frames, notes, hang=ARM_HANG_DEG, carry=CARRY_DEG, elbow=ELBOW_MEAN_DEG, wrist=0.5):
+def relax_arms(t, frames, notes, hang=ARM_HANG_DEG, carry=CARRY_DEG, elbow=ELBOW_MEAN_DEG, wrist=0.5, hang_min=None):
     """The arms hanging the way they do on this body, not on the source's. A capture's arms are matched by direction,
     so a source with narrow shoulders (Bandai Namco's skeleton: 20 cm) that holds its arms out to clear its own hips
     holds them out as far on a body with broader shoulders, and its bent, flicked elbows and wrists come with them.
     Per side, over the whole take (the swing itself is kept, frame by frame): the upper arm's mean angle out from the
     chest is brought in to `hang`, the forearm's mean angle out from the upper arm to `carry`, the elbow's mean bend
     down to `elbow` (never past nearly straight), and the wrist halfway back to straight. Only ever toward relaxed:
-    an arm already closer in is left alone, and clear_arms still keeps the hands out of the hips."""
+    an arm already closer in is left alone, and clear_arms still keeps the hands out of the hips. `hang_min` (a clip's
+    `arm_min_deg`) turns an arm hanging closer than that out to it (walk_path: the skin of the armpit then doesn't press
+    into the chest by more than scene_checks allows)."""
     for side, sign in (("l", 1), ("r", -1)):
         ua, la, ha = f"upperarm_{side}", f"lowerarm_{side}", f"hand_{side}"
         if not all(b in frames[0]["rot"] for b in (ua, la, ha, "spine_03")):
@@ -1089,6 +1218,8 @@ def relax_arms(t, frames, notes, hang=ARM_HANG_DEG, carry=CARRY_DEG, elbow=ELBOW
         # 1. the upper arm in toward the body
         mean_a = sum(out_angle(dirs(fr["rot"])[0], *axes(fr["rot"])[1:]) for fr in frames) / len(frames)
         da = max(0.0, mean_a - hang)
+        if hang_min is not None and mean_a < hang_min:
+            da = mean_a - hang_min          # negative: out
         # 2. the forearm's carrying angle
         mean_c = sum(out_angle(dirs(fr["rot"])[1], *axes(fr["rot"])[1:]) - out_angle(dirs(fr["rot"])[0], *axes(fr["rot"])[1:])
                      for fr in frames) / len(frames)
@@ -1096,7 +1227,7 @@ def relax_arms(t, frames, notes, hang=ARM_HANG_DEG, carry=CARRY_DEG, elbow=ELBOW
         for fr in frames:
             W = fr["rot"]
             fwd = axes(W)[0]
-            if da > 0:   # in: the left arm turns about -forward (+x → down), the right about +forward
+            if da != 0:  # in: the left arm turns about -forward (+x → down), the right about +forward (out when < 0)
                 _rotate_chain(t, W, (ua, la, ha), qaxis(vscale(fwd, -sign), da), side)
             if dc > 0:
                 _rotate_chain(t, W, (la, ha), qaxis(vscale(fwd, -sign), dc), side)
@@ -1448,6 +1579,12 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
     the moved ankle by a two-bone solve in the knee's own plane; the foot keeps its world rotation."""
     n = len(frames)
     con = clip.get("contacts") or {}
+    # `plant_feet` in the clip (walk_path's clips): a planted foot is put ON the floor, not only kept out of it (the
+    # ankle at its standing height while the heel is down, the toe joint at its own while only the toe is), and a heel
+    # never goes under the floor between contacts either (scene_checks: soles within 1 cm while planted)
+    plant = bool(clip.get("plant_feet"))
+    if plant:
+        _drop_for_reach(t, clip, frames, notes)
     for side in "lr":
         thigh, calf, foot, ball = (f"{x}_{side}" for x in ("thigh", "calf", "foot", "ball"))
         a, b = t.L(thigh), vlen(vsub(t.head[foot], t.head[calf]))
@@ -1487,16 +1624,57 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
             c = vscale(corr[i], weight[i])
             target = vadd(ank[i], c)
             # never under the floor: a toe joint is never under where it rests standing, nor an ankle that is down
-            toe_z = tp[i][2] + c[2]
+            if plant and heel[i] and toe[i]:
+                # the whole foot down: flat on the floor (its up stays up; the turn about the vertical is kept),
+                # eased in and out over the contact's first and last frames
+                r0_ = i
+                while r0_ > 0 and heel[r0_ - 1] and toe[r0_ - 1]:
+                    r0_ -= 1
+                r1_ = i
+                while r1_ < n - 1 and heel[r1_ + 1] and toe[r1_ + 1]:
+                    r1_ += 1
+                wflat = min(1.0, (i - r0_ + 1) / 3.0, (r1_ - i + 1) / 3.0)
+                D = qmul(W[foot], qconj(t.R[foot]))
+                qf = qslerp((1.0, 0.0, 0.0, 0.0), qarc(qrot(D, UP), UP), wflat)
+                W[foot] = qnorm(qmul(qf, W[foot]))
+                if ball in W:
+                    W[ball] = qnorm(qmul(qf, W[ball]))
+                tp_i = vadd(ank[i], qrot(qf, vsub(tp[i], ank[i])))   # the toe joint where the flat foot puts it
+            else:
+                tp_i = tp[i]
+            toe_z = tp_i[2] + c[2]
             sink = max(t.ankle_h - target[2] if heel[i] else 0.0, t.ball_h - toe_z, 0.0)
-            if sink > 0:
+            if plant:
+                dz = 0.0
+                if heel[i] or (weight[i] > 0 and heel[max(0, i - 1)] + heel[min(n - 1, i + 1)]):
+                    dz = (t.ankle_h - target[2]) * (weight[i] if not heel[i] else 1.0)
+                elif toe[i] or weight[i] > 0:
+                    dz = (t.ball_h - toe_z) * (weight[i] if not toe[i] else 1.0)
+                dz = max(dz, t.ankle_h - 0.004 - target[2], t.ball_h - toe_z)   # never under the floor
+                # nor any point of the sole (the back of the heel at heel strike, an edge when the foot rolls, the toe tip)
+                dz += max(0.0, -_sole_low(t, W, side, (target[0], target[1], target[2] + dz)))
+                if heel[i] or toe[i]:      # planted: the sole's lowest point exactly on the floor
+                    dz = -_sole_low(t, W, side, target)
+                sink = dz
+            if sink > 0 or (plant and abs(sink) > 1e-5):
                 target = (target[0], target[1], target[2] + sink)
-            if vlen(c) < 1e-5 and sink <= 1e-5:
+            if plant and toe[i] and not heel[i]:
+                # out of reach: heel up about the toe joint, then down onto the floor again (the pad under the ball
+                # rose with the heel), a few times until the sole touches within reach
+                for _ in range(6):
+                    target = _heel_up_to_reach(t, W, side, h[thigh], target, 0.995 * (a + b))
+                    low = _sole_low(t, W, side, target)
+                    if abs(low) < 0.002:
+                        break
+                    target = (target[0], target[1], target[2] - low)
+            if vlen(c) < 1e-5 and abs(sink) <= 1e-5:
                 continue
             hip, knee = h[thigh], h[calf]
             pole = vsub(knee, vadd(hip, vscale(vnorm(vsub(ank[i], hip)), vdot(vsub(knee, hip), vnorm(vsub(ank[i], hip))))))
             fwd = qrot(qmul(W["pelvis"], qconj(t.R["pelvis"])), (0, -1, 0))
             pole = vadd(pole, vscale(fwd, 0.02))
+            if plant:
+                pole = _knee_forward(pole, fwd)
             k2, a2 = two_bone(hip, knee, ank[i], target, a, b, pole)
             q1 = qarc(vsub(knee, hip), vsub(k2, hip))
             W[thigh] = qnorm(qmul(q1, W[thigh]))
@@ -1504,8 +1682,85 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
             q2 = qarc(old_calf, vsub(a2, k2))
             W[calf] = qnorm(qmul(q2, qmul(q1, W[calf])))
             # the foot and toes keep their world rotation (W[foot], W[ball] untouched)
-            if sink > 0:
+            if sink > 1e-5:
                 notes["lifted"] += 1
+
+
+def _sole_low(t, W, side, ankle):
+    """The lowest of six points on the sole (the back of the heel and its two sides, the ball's two sides, the toe tip,
+    all on the floor at rest, placed from the rest ankle and toe joint) with the foot turned as W has it and its ankle
+    at `ankle`: how far under the floor (negative) or over it the sole's lowest point is."""
+    foot, ball = f"foot_{side}", f"ball_{side}"
+    a0, b0 = t.head[foot], t.head[ball]
+    D = qmul(W[foot], qconj(t.R[foot]))
+    pts = (getattr(t, "sole", None) or {}).get(side)
+    if pts:          # the mesh's own sole: each point skinned like the mesh (its weights over calf, foot and toes)
+        bj = vadd(ankle, qrot(D, vsub(b0, a0)))
+        Db = qmul(W[ball], qconj(t.R[ball])) if ball in W else D
+        calf = f"calf_{side}"
+        c0 = t.head[calf]
+        Dc = qmul(W[calf], qconj(t.R[calf])) if calf in W else D
+        cj = vsub(ankle, qrot(Dc, vsub(a0, c0)))
+
+        def z_of(bn, p):
+            if bn == ball:
+                return bj[2] + qrot(Db, vsub(p, b0))[2]
+            if bn == calf:
+                return cj[2] + qrot(Dc, vsub(p, c0))[2]
+            return ankle[2] + qrot(D, vsub(p, a0))[2]
+        return min((sum(w * z_of(bn, p) for bn, w in ws.items()) if isinstance(ws, dict) else z_of(ws, p))
+                   for ws, p in pts)
+    d = (b0[0] - a0[0], b0[1] - a0[1], 0.0)
+    L = math.hypot(d[0], d[1]) or 0.12
+    fw = (d[0] / L, d[1] / L, 0.0)
+    lat = (-fw[1], fw[0], 0.0)
+    pts = []
+    for along, across in ((-0.35, 0.0), (-0.2, 0.22), (-0.2, -0.22), (1.0, 0.32), (1.0, -0.32)):
+        pts.append((a0[0] + (fw[0] * along + lat[0] * across) * L, a0[1] + (fw[1] * along + lat[1] * across) * L, 0.0))
+    D = qmul(W[foot], qconj(t.R[foot]))
+    low = min(ankle[2] + qrot(D, vsub(p, a0))[2] for p in pts)
+    if ball in W:     # the toe tip turns with the toes, about the toe joint
+        bj = vadd(ankle, qrot(D, vsub(b0, a0)))
+        tip = (a0[0] + fw[0] * 1.45 * L, a0[1] + fw[1] * 1.45 * L, 0.0)
+        Db = qmul(W[ball], qconj(t.R[ball]))
+        low = min(low, bj[2] + qrot(Db, vsub(tip, b0))[2])
+    return low
+
+
+def _drop_for_reach(t, clip, frames, notes, keep=0.99):
+    """Lower the hips where a planted foot couldn't otherwise reach the floor with the leg straight (a source with
+    longer feet or a lower pelvis puts its toe down at toe-off with this body's knee already locked): per frame the drop
+    that brings each heel-planted ankle within `keep` of the leg's length, widened over ±8 frames and smoothed over ±10 (a
+    walk's hips then sit a steady few centimetres lower, not bobbing with each step)."""
+    n = len(frames)
+    con = clip.get("contacts") or {}
+    need = [0.0] * n
+    for side in "lr":
+        thigh, calf, foot, ball = (f"{x}_{side}" for x in ("thigh", "calf", "foot", "ball"))
+        R = keep * (t.L(thigh) + vlen(vsub(t.head[foot], t.head[calf])))
+        heel = con.get(f"heel_{side}", "0" * n)
+        toe = con.get(f"toe_{side}", "0" * n)
+        for i, fr in enumerate(frames):
+            if heel[i] != "1":         # a toe-only frame reaches by raising the heel (clean_feet), not by lowering her
+                continue
+            H = t.fk(fr["rot"], fr["pelvis"])
+            hip, ank, tp = H[thigh], H[foot], H[ball]
+            tz = t.ankle_h if heel[i] == "1" else ank[2] - (tp[2] - t.ball_h)
+            hz2 = R * R - (hip[0] - ank[0]) ** 2 - (hip[1] - ank[1]) ** 2
+            if hz2 <= 0:
+                continue
+            d = (hip[2] - tz) - math.sqrt(hz2)
+            need[i] = max(need[i], d)
+    wide = [max(need[max(0, i - 8):i + 9]) for i in range(n)]
+    pos = sorted(x for x in need if x > 0)
+    base = pos[int(0.4 * len(pos))] if pos else 0.0     # the body's usual drop: kept through turns too, so she doesn't rise
+    wide = [max(base, x) for x in wide]
+    sm = [sum(wide[max(0, i - 10):i + 11]) / len(wide[max(0, i - 10):i + 11]) for i in range(n)]
+    for fr, d in zip(frames, sm):
+        if d > 0:
+            p = fr["pelvis"]
+            fr["pelvis"] = (p[0], p[1], p[2] - d)
+    notes["hips_dropped_cm"] = round(100 * max(sm), 1) if sm else 0.0
 
 
 def on_spot(clip):
