@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { isOptIn, listModels, listRoutes, routeOptIn } from "../models.js";
 import { runChat, type ChatBody } from "../router/chat.js";
-import { formField, runAudio, runDepth, runImage, type AudioKind, type ImageOp } from "../router/audio.js";
+import { formField, runAudio, runDepth, runFaceSwap, runImage, type AudioKind, type ImageOp } from "../router/audio.js";
 import { runEmbeddings } from "../router/embed.js";
 import { MuxError, toMuxError } from "../router/errors.js";
 import { check, enter, leave, rateLeft } from "../router/limits.js";
@@ -372,6 +372,40 @@ async function depth(req: FastifyRequest, reply: FastifyReply) {
   }
 }
 
+/**
+ * POST /v1/faces/swap: a source face onto a target picture (opt-in route `face-swap`, docs/faceswap.md). The body's
+ * `model` names the swapper (hyperswap_1a|1b|1c|inswapper), not a mux model: it travels as `swap_model`, and the mux
+ * model is always the route's. The images are never logged.
+ */
+const SWAP_MODELS = new Set(["hyperswap_1a", "hyperswap_1b", "hyperswap_1c", "inswapper"]);
+async function faceSwap(req: FastifyRequest, reply: FastifyReply) {
+  const ctx = begin(req, reply, "faces.swap", "openai", false);
+  if (!ctx) return reply;
+  const ac = abortOnClose(reply);
+  try {
+    const b = { ...((req.body ?? {}) as Record<string, unknown>) };
+    // From a gateway in front, `model` is this machine's own model id (the swapper already travels as swap_model)
+    if (b.swap_model === undefined && b.model !== undefined) {
+      if (typeof b.model === "string" && SWAP_MODELS.has(b.model)) b.swap_model = b.model;
+      else if (!(typeof b.model === "string" && /(^|\/)face-?swap$/.test(b.model)))
+        throw new MuxError(400, "invalid_request", `model must be one of ${[...SWAP_MODELS].join(", ")}`);
+    }
+    delete b.model;
+    const res = await runFaceSwap(ctx, "face-swap", Buffer.from(JSON.stringify(b)), ac.signal);
+    const out = Buffer.from(await res.arrayBuffer());
+    finish(ctx, 200);
+    reply.headers(muxHeaders(ctx));
+    return reply.type(res.headers.get("content-type") ?? "application/json").send(out);
+  } catch (e) {
+    const err = toMuxError(e);
+    finish(ctx, err.status, { type: err.type, message: err.message });
+    reply.headers(muxHeaders(ctx));
+    return sendError(reply, "openai", err);
+  } finally {
+    leave(ctx.tenant);
+  }
+}
+
 /** POST /v1/convert: a document in, its PDF out (route `convert`, router/convert.ts). The file and the PDF are never logged. */
 async function convertDoc(req: FastifyRequest, reply: FastifyReply) {
   const ctx = begin(req, reply, "document.convert", "openai", false);
@@ -706,6 +740,7 @@ export function registerGateway(app: FastifyInstance) {
   app.post("/v1/videos/:id/cancel", (req, reply) => videoJob(req, reply, "cancel"));
   // Measure (Thread's Reference Build): depth from one photo; cameras and points from 2–12, as an async job
   app.post("/v1/depth", { bodyLimit: 50 * 1024 * 1024 }, depth);
+  app.post("/v1/faces/swap", { bodyLimit: 40 * 1024 * 1024 }, faceSwap);
   app.post("/v1/reconstruct", { bodyLimit: 150 * 1024 * 1024 }, reconstructCreate);
   app.get("/v1/reconstruct/:id", (req, reply) => reconstructJob(req, reply, "status"));
   app.post("/v1/reconstruct/:id/cancel", (req, reply) => reconstructJob(req, reply, "cancel"));

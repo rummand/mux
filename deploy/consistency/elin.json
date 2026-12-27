@@ -27,7 +27,7 @@
  "score_refs": [
   "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp"
  ],
- "identity": "A real photograph of the same young woman as in the first two pictures, keep her identity exactly: her face shape, ice-blue eyes, straight light brows, nose, full lips, defined jaw, fair skin with light freckles across her nose and cheeks, and ash-blonde hair; she is 24. New photograph:",
+ "identity": "A real photograph of the same 24-year-old woman as in the first two pictures, keep her identity exactly: her face shape, ice-blue eyes, straight light brows, nose, full lips, defined jaw, fair youthful skin with light freckles across her nose and cheeks, and ash-blonde hair; she is 24 years old, exactly as in the reference pictures, minimal natural make-up. New photograph:",
  "edit_model": "image-edit",
  "edit_steps": 8,
  "shots": [
@@ -188,7 +188,7 @@
   {
    "id": "cafe",
    "size": "832x1216",
-   "prompt": "seated at a small café table by a window, holding a cup, a striped breton top, soft daylight, a blurred café interior. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "seated at a small café table by a window, holding a cup, a striped breton top, soft daylight, a blurred café interior. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
    "caption": "seated in a café, breton top, holding a cup, window daylight",
    "seed": 254
   },
@@ -290,8 +290,8 @@
   {
    "id": "fb-sit-floor-pavilion",
    "size": "1216x832",
-   "prompt": "sitting on a light oak floor by floor-to-ceiling glass, legs folded to one side, a soft oatmeal knit set, a meadow outside, warm evening light, full figure in frame. Natural colour, real skin texture, unretouched, fully clothed, no text.",
-   "caption": "full figure, sitting on an oak floor by tall glass, oatmeal knit set, evening light",
+   "prompt": "a 24-year-old woman sitting on a light oak floor by floor-to-ceiling glass, both legs simply bent and resting together to one side, one hand resting on her knee and the other hand flat on the floor behind her, both arms and both hands clearly separate and visible, a soft oatmeal knit set, a meadow outside, warm evening light, full figure in frame. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full figure, sitting on an oak floor by tall glass, legs bent to one side, one hand on her knee, oatmeal knit set, evening light",
    "seed": 428,
    "body": true
   },
@@ -338,7 +338,7 @@
   {
    "id": "tq-kitchen-counter",
    "size": "832x1216",
-   "prompt": "a three-quarter length photograph leaning on a light oak kitchen counter, a grey t-shirt and jeans, smiling, bright morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "prompt": "a three-quarter length photograph leaning on a light oak kitchen counter, a grey t-shirt and jeans, smiling, bright morning light. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. Natural colour, real skin texture, unretouched, fully clothed, no text.",
    "caption": "three-quarter length, leaning on a kitchen counter, grey t-shirt, jeans, smiling, morning light",
    "seed": 470,
    "body": true
@@ -374,6 +374,102 @@
    "caption": "full-length, side view, walking on a beach, white shirt, rolled trousers, morning light",
    "seed": 498,
    "body": true
+  },
+  {
+   "id": "tq-market",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph at an outdoor flower market, holding a bunch of white tulips, a navy trench coat, overcast daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, flower market, white tulips, navy trench coat, overcast",
+   "seed": 600,
+   "body": true
+  },
+  {
+   "id": "tq-gallery",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph in a white-walled art gallery, looking at the camera, a black turtleneck dress, soft gallery light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, art gallery, black turtleneck dress",
+   "seed": 607,
+   "body": true
+  },
+  {
+   "id": "tq-garden-bench",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph sitting on a wooden garden bench, a sage green linen dress, late afternoon sun, roses behind. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, sitting on a garden bench, sage linen dress, late sun",
+   "seed": 614,
+   "body": true
+  },
+  {
+   "id": "tq-train-platform",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph standing on a train platform, a grey wool coat and a red scarf, cool morning light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, train platform, grey coat, red scarf, morning",
+   "seed": 621,
+   "body": true
+  },
+  {
+   "id": "fb-dance-studio",
+   "size": "832x1216",
+   "prompt": "a full-length photograph standing in a bright dance studio with a wooden floor and a mirror wall, a black leotard and a wrap skirt, soft daylight. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, dance studio, black leotard, wrap skirt, daylight",
+   "seed": 628,
+   "body": true
+  },
+  {
+   "id": "fb-park-lawn",
+   "size": "1216x832",
+   "prompt": "a full-length photograph lying on her side on a park lawn propped on one elbow, a yellow sundress, warm afternoon light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, lying on a park lawn, yellow sundress, afternoon",
+   "seed": 635,
+   "body": true
+  },
+  {
+   "id": "tq-bookshop",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph browsing in a bookshop, a camel cardigan over a white t-shirt, warm lamp light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, bookshop, camel cardigan, lamp light",
+   "seed": 642,
+   "body": true
+  },
+  {
+   "id": "tq-terrace",
+   "size": "832x1216",
+   "prompt": "a three-quarter length photograph leaning on a stone terrace balustrade over the sea, a white linen shirt dress, bright summer light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, sea terrace, white linen shirt dress, summer light",
+   "seed": 649,
+   "body": true
+  },
+  {
+   "id": "fb-snow-walk",
+   "size": "832x1216",
+   "prompt": "a full-length photograph walking along a snowy path, a long navy puffer coat, a cream beanie and snow boots, soft winter light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "full-length, walking on a snowy path, navy puffer coat, beanie",
+   "seed": 656,
+   "body": true
+  },
+  {
+   "id": "tq-studio-white",
+   "size": "832x1216",
+   "prompt": "a three-quarter length fashion photograph against a plain white backdrop, hands on her hips, a tailored white shirt and black wide trousers, soft studio light. Natural colour, real skin texture, unretouched, fully clothed, no text.",
+   "caption": "three-quarter length, white backdrop, hands on hips, white shirt, black trousers",
+   "seed": 663,
+   "body": true
+  },
+  {
+   "id": "lingerie-front",
+   "size": "832x1216",
+   "prompt": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. A full-length photograph of her standing facing the camera, relaxed simple pose with arms at her sides, wearing a matching black lace bra and black lace G-string (thong back), opaque lace, nothing see-through, bare midriff and full bare legs visible, barefoot, plain white studio backdrop and pale floor, soft even catalogue light, an editorial lingerie catalogue photograph. Freckles across her nose, cheeks and forehead. Natural colour, real skin texture, unretouched, no text.",
+   "caption": "full-length, front view, black lace lingerie, white studio",
+   "seed": 700,
+   "body": true
+  },
+  {
+   "id": "lingerie-back",
+   "size": "832x1216",
+   "prompt": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands. A full-length photograph of her standing with her back to the camera, her head and shoulders turned back toward the camera so her face is seen in three-quarter view, looking at the camera, simple relaxed pose with arms at her sides, wearing a matching black lace bra and a black lace thong G-string whose narrow back is visible from behind, opaque lace, nothing see-through, full bare legs visible, barefoot, plain white studio backdrop and pale floor, soft even catalogue light, an editorial lingerie catalogue photograph. Freckles across her nose, cheeks and forehead. Natural colour, real skin texture, unretouched, no text.",
+   "caption": "full-length, back view, looking over her shoulder, black lace lingerie, white studio",
+   "seed": 710,
+   "body": true
   }
  ],
  "training": {
@@ -392,16 +488,20 @@
  "plates": {
   "exterior": "https://thread-production-c43ca674.up.railway.app/showcase/img/pavilion-real-low-f35e78ee46-f.webp",
   "interior": "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-pavilion-walk-1b2d4681e0-f.webp",
-  "window": "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp"
+  "window": "https://thread-production-c43ca674.up.railway.app/showcase/img/elin-window-d30be4e911-f.webp",
+  "ext-long": "/tmp/claude-0/s/316294843983/scratchpad/consistency/ext/plate-ext-long.jpg",
+  "ext-34": "/tmp/claude-0/s/316294843983/scratchpad/consistency/ext/plate-ext-34.jpg",
+  "ext-end": "/tmp/claude-0/s/316294843983/scratchpad/consistency/ext/plate-ext-end.jpg",
+  "ext-wide": "/tmp/claude-0/s/316294843983/scratchpad/consistency/ext/plate-ext-wide.jpg"
  },
  "proof": [
   {
    "id": "01-meadow-walk",
    "old": "shot-01",
-   "plate": "exterior",
+   "plate": "ext-long",
    "size": "1344x672",
    "seed": 501,
-   "prompt": "Add elinthread woman to this photograph, caught mid-step walking through the meadow grass in front of the pavilion, towards the camera, full length, the low sun raking from the side. She wears a floor-length black crepe shirt dress with small round gold buttons and rolled sleeves, a wide cognac leather belt with a brass buckle, thin gold bracelets and flat gold-tan sandals, a woven jute tote in her right hand. Keep the house, its corten steel and glass, the meadow, the light and the camera exactly as in the picture. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+   "prompt": "Add elinthread woman to this photograph, walking through the meadow grass in front of the pavilion's long glass, towards the camera, full length, the low sun raking from the side. She wears a floor-length black crepe shirt dress with small round gold buttons and rolled sleeves, a wide cognac leather belt with a brass buckle, thin gold bracelets and flat gold-tan sandals, a woven jute tote in her right hand. Keep the pavilion exactly as in the picture: its corten steel walls and fascia, the floor-to-ceiling glass in black steel frames, the flue, the meadow, the light and the camera; nothing about the house changes. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
   },
   {
    "id": "02-sofa-suit",
@@ -438,10 +538,18 @@
   {
    "id": "20-meadow-cardigan",
    "old": "shot-20",
-   "plate": "exterior",
+   "plate": "ext-wide",
    "size": "1344x672",
    "seed": 601,
-   "prompt": "Add elinthread woman to this photograph, sitting in the tall golden meadow grass in the foreground, knees drawn up, smiling softly at the camera, the pavilion behind her. She wears a rust-orange chunky hand-knitted cardigan buttoned up, a cream satin midi slip skirt and tan suede ankle boots. Keep the house, its corten steel and glass, the meadow, the light and the camera exactly as in the picture. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+   "prompt": "Add elinthread woman to this photograph, sitting in the tall meadow grass in the foreground, knees drawn up, smiling softly at the camera, the pavilion behind her. She wears a rust-orange chunky hand-knitted cardigan buttoned up, a cream satin midi slip skirt and tan suede ankle boots. Keep the pavilion exactly as in the picture: its corten steel walls and fascia, the floor-to-ceiling glass in black steel frames, the flue, the meadow, the light and the camera; nothing about the house changes. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
+  },
+  {
+   "id": "21-glass-end",
+   "old": null,
+   "plate": "ext-end",
+   "size": "1344x768",
+   "seed": 661,
+   "prompt": "Add elinthread woman to this photograph, standing outside in the grass by the pavilion's glass end, one hand on the black steel frame, looking at the camera, full length. She wears an ivory silk blouse tucked into wide camel trousers and tan loafers. Keep the pavilion exactly as in the picture: its corten steel walls and fascia, the floor-to-ceiling glass in black steel frames, the flue, the meadow, the light and the camera; nothing about the house changes. A real photograph, natural colour, real skin texture, fine film grain, unretouched. She is fully clothed. No text, no watermark."
   },
   {
    "id": "11-city-suit",
@@ -464,5 +572,12 @@
   "src": "/tmp/claude-0/s/316294843983/scratchpad/consistency/elin/candidates/pavilion-glass-269.jpg",
   "about": "the owner's pick of her build (2026-12-27, 'Elins body'): #7 of the first training sheet, pavilion-glass seed 269 (face 0.52); made here, kept private on the machine that made the set",
   "words": "Pictures 1 and 2 are her face; picture 3 is her whole figure: keep exactly her body and proportions from picture 3, slim, tall, long legs, narrow shoulders and waist, but a new pose, new clothes and a new place as described."
- }
+ },
+ "caption_prefix": "24-year-old woman",
+ "target_age": {
+  "years": 24,
+  "set_by": "the owner, 2026-12-27: 'Elin is 24 in all images'",
+  "rule": "no picture whose estimated age reads under 24 (the safety floor) or over about 28 (InsightFace genderage or a local vision model's judgement, qwen3.6-35b-a3b, median of 3), and none that looks older than 24 to the eye"
+ },
+ "body_words": "She has a slim runner's build, 174 cm tall, a faint hint of ribs, a flat, smooth, gently firm tummy with no muscle lines and no abs at all, long slim, slightly toned runner's legs with light natural definition, not muscular, a narrow waist, straight shoulders and a small-to-medium bust, exactly the figure in picture 3. Slender hands, long fingers, short natural nails with pale nude polish, no rings, no jewellery on her hands."
 }

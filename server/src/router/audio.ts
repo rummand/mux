@@ -115,6 +115,15 @@ export function runDepth(ctx: Ctx, requested: string | undefined, body: Buffer, 
 }
 
 /**
+ * A face swap on a still (POST /v1/faces/swap, JSON): a source face and a target picture as base64 in, the target with
+ * the face swapped out, on the opt-in route `face-swap` (kind `faceswap`, server/faceswap/faceswap_server.py on the Mac).
+ * The images are never logged (docs/faceswap.md).
+ */
+export function runFaceSwap(ctx: Ctx, requested: string | undefined, body: Buffer, signal: AbortSignal): Promise<Response> {
+  return passThrough(ctx, "faceswap", "faces/swap", true, requested, body, "application/json", signal);
+}
+
+/**
  * A document to PDF (POST /v1/convert, JSON): the file as base64 in, the PDF as base64 out, on the route `convert`
  * (kind `document`, server/convert/convert_server.mjs on the Mac). Checked and gated in router/convert.ts first.
  */
@@ -145,6 +154,14 @@ export function byVoice<T extends Pick<Model, "caps">>(candidates: T[], voice: u
  * A request an upstream answers as it came — audio or images — on the route's models in turn: the body goes on with
  * the upstream's own model name in it (a JSON field, or the multipart form's `model`), and the answer comes back as is.
  */
+/** An upstream's {"error": {"type", "message"}} body, or null. */
+function errorOf(text: string): { type: string; message: string } | null {
+  try {
+    const e = (JSON.parse(text) as { error?: { type?: unknown; message?: unknown } }).error;
+    return e && typeof e.type === "string" ? { type: e.type.slice(0, 60), message: String(e.message ?? "").slice(0, 300) } : null;
+  } catch { return null; }
+}
+
 export async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: boolean, requested: string | undefined, body: Buffer, contentType: string, signal: AbortSignal): Promise<Response> {
   const d = decide(ctx.tenant, requested, kind, null);
   ctx.experiment = d.experiment ?? null;
@@ -207,7 +224,11 @@ export async function passThrough(ctx: Ctx, kind: Kind, path: string, isJson: bo
       if (le) throw new MuxError(res.status, le.type, le.message);
       // The request itself is wrong: another model would say the same. Not a 404: that is this model (or the engine
       // behind it) missing where it was registered, and the next one on the route may well be there.
-      if (res.status < 500 && res.status !== 429 && res.status !== 404) throw new MuxError(res.status, "upstream_error", text);
+      if (res.status < 500 && res.status !== 429 && res.status !== 404) {
+        // The face swap server's own error type (no_face, too_large, invalid_request) is the caller's to act on
+        if (kind === "faceswap") { const fe = errorOf(text); if (fe) throw new MuxError(res.status, fe.type, fe.message); }
+        throw new MuxError(res.status, "upstream_error", text);
+      }
       retry = later(retry, retryAfterOf(null, res));
       recordFailure(m.id);
       last = `${m.id}: HTTP ${res.status} ${text.slice(0, 200)}`;

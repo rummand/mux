@@ -165,14 +165,15 @@ def cmd_gen(a, mux: Mux, recipe: dict, work: Path):
     for s in recipe["shots"]:
         if only and s["id"] not in only:
             continue
-        for k in range(a.seeds):
+        for k in range(a.seed_from, a.seed_from + a.seeds):
             seed = s.get("seed", 100) + k
             path = cand / f"{s['id']}-{seed}.jpg"
             if path.exists():
                 continue
             t = time.time()
             if s.get("body") and body:
-                prompt = f"{recipe['body_ref']['words']} {head} {s['prompt']}"
+                bw = recipe.get("body_words", "")
+                prompt = f"{recipe['body_ref']['words']} {head} " + (f"{bw} " if bw and bw not in s["prompt"] else "") + s["prompt"]
                 data, model = mux.edit(ims + [body], prompt, s.get("size", "832x1216"), seed, recipe.get("edit_model", "image-edit"), steps=recipe.get("edit_steps"))
             else:
                 data, model = mux.edit(ims, f"{head} {s['prompt']}", s.get("size", "832x1216"), seed, recipe.get("edit_model", "image-edit"), steps=recipe.get("edit_steps"))
@@ -182,9 +183,15 @@ def cmd_gen(a, mux: Mux, recipe: dict, work: Path):
 
 def cmd_score(a, recipe: dict, work: Path, folder: str = "candidates"):
     sc = scorer(a.models, ensure_ref(recipe, work))
+    out = work / f"scores-{folder}.json"
+    # a picture already scored and not changed since keeps its row
+    known = {r["file"]: r for r in json.loads(out.read_text())} if out.exists() else {}
     rows = []
     for p in sorted((work / folder).glob("*.jpg")):
-        r = sc(p); r["file"] = p.name; rows.append(r)
+        k = known.get(p.name)
+        if k and k.get("mtime") == p.stat().st_mtime:
+            rows.append(k); continue
+        r = sc(p); r["file"] = p.name; r["mtime"] = p.stat().st_mtime; rows.append(r)
         print(f"score {p.name}: {r['score']} (faces {r['faces']}, age {r['age']})", flush=True)
     (work / f"scores-{folder}.json").write_text(json.dumps(rows, indent=1))
     return rows
@@ -205,7 +212,18 @@ def cmd_pick(a, recipe: dict, work: Path):
     import numpy as np
     rows = json.loads((work / "scores-candidates.json").read_text())
     shots = {s["id"]: s for s in recipe["shots"]}
-    ok = [r for r in rows if r["score"] is not None and r["score"] >= a.bar and (r["age"] or 99) >= a.min_age]
+    # pictures (or whole shots) left out by eye, one a line: a build that differs, a copy of a reference
+    reject = set((work / "reject.txt").read_text().split()) if (work / "reject.txt").exists() else set()
+    # her age, from two measures (InsightFace genderage, and a vision model's median judgement in ages.json): within
+    # the band by both, never under the floor
+    ages = json.loads(Path(a.ages).read_text()) if a.ages else {}
+    def age_ok(r):
+        v = (ages.get(r["file"]) or {}).get("vision_median")
+        if a.ages and v is None:
+            return False
+        return (r["age"] or 99) >= a.min_age and (r["age"] or 0) <= a.max_age_insight and (v is None or a.min_age <= v <= a.max_age_vision)
+    ok = [r for r in rows if r["score"] is not None and r["score"] >= a.bar and age_ok(r)
+          and r["file"] not in reject and r["file"].rsplit("-", 1)[0] not in reject]
     per = {}
     for r in ok:
         sid, seed = r["file"].rsplit("-", 1)[0], int(r["file"].rsplit("-", 1)[1].split(".")[0])
@@ -224,25 +242,36 @@ def cmd_pick(a, recipe: dict, work: Path):
             print(f"  near-duplicate left out: {r['file']} ({sim:.2f})", flush=True)
             continue
         kept.append(r); vecs.append(v)
+    if a.second:
+        # a second picture of a shot only when it is clearly another picture (its thumbnail far from every kept one)
+        taken = {r["file"] for r in kept}
+        for r in sorted((r for rs in per.values() for r in rs if r["file"] not in taken), key=lambda r: -r["score"]):
+            v = _thumb(work / "candidates" / r["file"])
+            if max(float(np.dot(v, w)) for w in vecs) < a.second:
+                kept.append(r); vecs.append(v); taken.add(r["file"])
     picked = kept[: a.max]
     freckles = set((work / "freckles.txt").read_text().split()) if (work / "freckles.txt").exists() else set()
     items = [{"file": r["file"], "score": r["score"], "age": r["age"],
-              "caption": f"{recipe['trigger']}, {shots[r['file'].rsplit('-', 1)[0]]['caption']}" + (", light freckles" if r["file"] in freckles else "")} for r in picked]
+              "caption": f"{recipe['trigger']}, " + (f"{recipe['caption_prefix']}, " if recipe.get("caption_prefix") else "") + f"{shots[r['file'].rsplit('-', 1)[0]]['caption']}" + (", light freckles" if r["file"] in freckles else "")} for r in picked]
     (work / "dataset.json").write_text(json.dumps(items, indent=1))
     sc = [r["score"] for r in picked]
     print(f"picked {len(picked)} of {len(rows)} (bar {a.bar}, {len(per)} shots pass); score mean {sum(sc) / max(1, len(sc)):.3f}, min {min(sc) if sc else None}", flush=True)
 
 
 def cmd_fix(a, mux: Mux, recipe: dict, work: Path):
-    """Candidates whose face is under 160 px: the face made again close up from her face crop and laid back
-    (face_fix); kept only when it scores higher."""
+    """Candidates whose face is under 160 px: the face made again close up and laid back (face_fix); kept only when
+    it scores higher. Not with her face crop: image-edit copies a reference face onto the picture (2026-12-27: side
+    views got the canonical frontal face, ghosted, +0.35), which is no likeness. Without the LoRA it rarely helps."""
     sc = scorer(a.models, ensure_ref(recipe, work))
-    face = png(refs(recipe)[0])
+    face = None
     rows = json.loads((work / "scores-candidates.json").read_text())
+    only = set(a.only.split(",")) if a.only else None
     for r in rows:
+        if only and r["file"].rsplit("-", 1)[0] not in only:
+            continue
         p = work / "candidates" / r["file"]
         raw = p.with_name(p.stem + ".raw.jpeg")
-        if not r.get("box") or (r["box"][2] - r["box"][0]) >= 160 or raw.exists() or r["score"] is None:
+        if not r.get("box") or (r["box"][2] - r["box"][0]) >= 160 or raw.exists() or r["score"] is None or r["score"] >= a.bar:
             continue
         Image.open(p).save(raw, quality=95)
         face_fix(mux, recipe, p, r["box"], None, 11, face)
@@ -358,7 +387,9 @@ def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
                     loras = None if lora_id == "none" else [{"id": lora_id, "scale": s.get("lora_scale", a.scale)}]
                     before = r["score"]
                     Image.open(path).save(path.with_name(path.stem + ".raw.jpeg"), quality=93)
-                    face_fix(mux, recipe, path, r["box"], loras, seed, face)
+                    # never with her face crop beside it: given a reference face, image-edit pastes it (a ghosted copy
+                    # that scores high and is no likeness); only the LoRA carries who she is
+                    face_fix(mux, recipe, path, r["box"], loras, seed, None)
                     path.with_suffix(".fixed").write_text("")
                     r = sc(path); r["before_fix"] = before
                     if (r["score"] or -1) < (before or -1):   # the fix made her less herself: keep the picture as it came
@@ -409,7 +440,7 @@ def cmd_sheet(a, recipe: dict, work: Path):
     for s in recipe["proof"]:
         olds = []
         for key in ("flux3", "qwen", "klein4b", "chroma"):
-            p = next(iter(sorted(old.glob(f"{s['old']}*/{key}-1.png"))), None)
+            p = next(iter(sorted(old.glob(f"{s['old']}*/{key}-1.png"))), None) if s.get('old') else None
             if p:
                 olds.append((key, p, sc(p)["score"]))
         news = [r for r in rows if r["shot"] == s["id"]]
@@ -456,10 +487,15 @@ def main():
     ap.add_argument("--as", dest="as_tenant")
     ap.add_argument("--models", help="InsightFace root (models/buffalo_l)")
     ap.add_argument("--seeds", type=int, default=1)
+    ap.add_argument("--seed-from", type=int, default=0, help="gen: first seed offset (new seeds beside the ones made)")
     ap.add_argument("--only")
     ap.add_argument("--bar", type=float, default=0.45)
     ap.add_argument("--max", type=int, default=45)
     ap.add_argument("--dup", type=float, default=0.9, help="pick: two pictures more alike than this keep one")
+    ap.add_argument("--ages", help="pick: ages.json ({file: {vision_median}}) from a vision model")
+    ap.add_argument("--max-age-vision", type=float, default=28)
+    ap.add_argument("--max-age-insight", type=float, default=99)
+    ap.add_argument("--second", type=float, default=0, help="pick: also a shot's second picture when every kept one is less alike than this")
     ap.add_argument("--prefer-last", action="store_true", help="pick: a shot's last seed when it passes (the newest identity words)")
     ap.add_argument("--min-age", type=float, default=24, help="pick: leave out a picture whose estimated age is under this (the trainer refuses under 21; a margin)")
     ap.add_argument("--steps", type=int)
@@ -473,7 +509,7 @@ def main():
     ap.add_argument("--old", help="sheet: the lookbook's folder (shot-NN/<model>-1.png)")
     ap.add_argument("--dest", help="sheet: where the sheet goes")
     ap.add_argument("--face-fix", action="store_true", help="prove: a face under 160 px is made again close up with the LoRA and laid back")
-    ap.add_argument("--face-ref", action="store_true", help="prove: give the plate shots her face crop as a second picture")
+    ap.add_argument("--face-ref", action="store_true", help="prove: give the plate shots her face crop as a second picture (the face fix never gets it)")
     ap.add_argument("--out", default="proof", help="prove: the folder (and <out>.json) the pictures go in")
     a = ap.parse_args()
     recipe = json.loads(Path(a.recipe).read_text())
