@@ -416,7 +416,7 @@ if [ -n "$NINST" ]; then
 import sys
 from huggingface_hub import HfApi, hf_hub_download
 ck = sys.argv[1]
-for line in sys.stdin.read().split("\n"):
+for line in sys.stdin.read().strip().split("\n"):
     repo, pin, where, files = line.split()
     sha = HfApi().model_info(repo).sha
     if sha != pin:

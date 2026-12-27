@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-27 · (this commit) · `voicestudio.sh --natural-install`: the pin check no longer trips on the list's trailing newline (every checkpoint was already fetched). Owner: nothing.
 - 2026-12-27 · (this commit) · `voicestudio.sh --natural-install` (download lane: Seed-VC, GPL-3.0, pinned, own venv, checkpoints on the drive) and `--natural` (Elin natural, not read: spoken haul lines, a lively prompt from her own NST session, designed voices converted to her timbre with Seed-VC, VoxCPM2 continuing from a converted chatty prompt; every take AudioSeal-marked); `elin-natural.json`. Owner: nothing to run.
 - 2026-12-27 · `deploy/voicestudio.sh --open` / `--stop`: starts VoiceStudio's own app on 127.0.0.1:8352 under a launchd job (com.mux.voicestudio-ui, not kept alive) and opens it in the Mac's browser, so the owner can accept IndexTTS 2.5's licence in its Model Catalogue (owner: "Open voice studio on the Mac"); `--stop` removes it.
 - 2026-12-27 · (this commit) · `motion.sh --real` builds locomotion's matching database itself (`~/.mux/motion/locomotion/db-feminine.json` under motion's work folder, from the drive's Bandai Namco and CMU 69 files, fetched if missing) when `~/.mux/motion/locomotion/db-feminine.json` isn't there, so the pavilion walks on `walk_path`. **On the Mac:** nothing.
