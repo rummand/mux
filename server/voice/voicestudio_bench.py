@@ -37,9 +37,10 @@ NST_TAR = "https://www.nb.no/sbfil/talegjenkjenning/16kHz_2020/se_2020/lydfiler_
 
 
 def say(obj, wav=None):
-    """One RESULT line; with wav, the take follows at once as FLAC base64 (a cancelled job keeps what it made)."""
+    """One RESULT line; with wav, the take follows at once as FLAC base64 (a cancelled job keeps what it made).
+    With env BENCH_KEEP=1 the take stays on disk and is not printed (a later stage uses it: voicestudio_natural.py)."""
     print("RESULT " + json.dumps(obj, default=float), flush=True)
-    if wav and os.path.exists(wav):
+    if wav and os.path.exists(wav) and not os.environ.get("BENCH_KEEP"):
         import base64
         a, sr = sf.read(wav, dtype="int16")
         buf = io.BytesIO()
@@ -52,9 +53,8 @@ def say(obj, wav=None):
 
 # -- references --------------------------------------------------------------------------------------------------------
 
-def refs(work, data_path):
-    spec = json.load(open(data_path, encoding="utf-8"))["refs"]
-    want = {p[0] for r in spec.values() for p in r["parts"]}
+def fetch(work, want):
+    """Stream the NST tarball and keep only the named files of one session (deleted by the caller); returns the folder."""
     session = {w.rsplit("_", 1)[0] for w in want}
     assert len(session) == 1, "one session only"
     session = session.pop()
@@ -77,25 +77,37 @@ def refs(work, data_path):
     print(f"  NST: {len(got)}/{len(want)} files of one session, {read} archive entries passed, {time.time() - t0:.0f} s")
     if got != want:
         sys.exit("✗ not all files found")
-    sr0 = None
+    return tmp
+
+
+def build(work, tmp, name, r):
+    """One reference from its cuts and gains (r = {"parts": [[file, i0, i1, gain]…], "gain_db"}): ref-<name>.wav."""
+    pieces, sr0 = [], None
+    for base, i0, i1, gain in r["parts"]:
+        a, sr = sf.read(os.path.join(tmp, base), dtype="float32")
+        sr0 = sr0 or sr
+        a = a - a.mean()
+        a = a[i0:i1].copy()
+        f = int(sr * .01)
+        a[:f] *= np.linspace(0, 1, f)
+        a[-f:] *= np.linspace(1, 0, f)
+        pieces += [a * np.float32(gain), np.zeros(int(sr * .3), np.float32)]
+    full = np.concatenate([np.zeros(int(sr0 * .15), np.float32)] + pieces)
+    full = full * np.float32(10 ** (r["gain_db"] / 20))
+    out = os.path.join(work, f"ref-{name}.wav")
+    sf.write(out, full, sr0, subtype="PCM_16")
+    md5 = hashlib.md5(open(out, "rb").read()).hexdigest()
+    print(f"  ref-{name}.wav: {len(full) / sr0:.1f} s, {sr0} Hz, peak {np.abs(full).max():.2f}, md5 {md5}")
+    return out
+
+
+def refs(work, data_path):
+    spec = json.load(open(data_path, encoding="utf-8"))["refs"]
+    want = {p[0] for r in spec.values() for p in r["parts"]}
+    tmp = fetch(work, want)
     for name, r in spec.items():
-        pieces = []
-        for base, i0, i1, gain in r["parts"]:
-            a, sr = sf.read(os.path.join(tmp, base), dtype="float32")
-            sr0 = sr0 or sr
-            a = a - a.mean()
-            a = a[i0:i1].copy()
-            f = int(sr * .01)
-            a[:f] *= np.linspace(0, 1, f)
-            a[-f:] *= np.linspace(1, 0, f)
-            pieces += [a * np.float32(gain), np.zeros(int(sr * .3), np.float32)]
-        full = np.concatenate([np.zeros(int(sr0 * .15), np.float32)] + pieces)
-        full = full * np.float32(10 ** (r["gain_db"] / 20))
-        out = os.path.join(work, f"ref-{name}.wav")
-        sf.write(out, full, sr0, subtype="PCM_16")
-        md5 = hashlib.md5(open(out, "rb").read()).hexdigest()
-        print(f"  ref-{name}.wav: {len(full) / sr0:.1f} s, {sr0} Hz, peak {np.abs(full).max():.2f}, md5 {md5}")
-    for base in got:
+        build(work, tmp, name, r)
+    for base in want:
         os.remove(os.path.join(tmp, base))
     os.rmdir(tmp)
 
@@ -204,7 +216,7 @@ def mlx(work, plan_path, backend_dir):
         sr = int(getattr(model, "sample_rate", 24000))
         print(f"  loaded {os.path.basename(model_dir)} in {time.time() - t0:.0f} s, {sr} Hz", flush=True)
         for t in takes:
-            ref = R[t["ref"]]
+            ref = R[t["ref"]] if t.get("ref") else None
             p = dict(t.get("params") or {})
             kw = {"text": L[t["line"]]}
             eng, mode = t["engine"], t["mode"]
@@ -215,6 +227,10 @@ def mlx(work, plan_path, backend_dir):
                     kw.update(ref_audio=mx.array(a), lang_code="english")
                     if mode == "icl":
                         kw["ref_text"] = ref["text"]
+                elif eng == "qwen3-design":  # a designed voice from words alone (no one's clip)
+                    kw.update(instruct=p.pop("instruct"), lang_code="english")
+                elif eng == "voxcpm2" and mode == "design":  # likewise, VoxCPM2's voice design
+                    kw["instruct"] = p.pop("instruct")
                 elif eng == "voxcpm2":
                     kw["ref_audio"] = ref["wav"]
                     if mode == "combined":  # the clip as reference, and a prompt clip (+ its words) to continue from
@@ -242,7 +258,8 @@ def mlx(work, plan_path, backend_dir):
                 sf.write(out, np.clip(a, -1, 1), rate, subtype="PCM_16")
                 r = {"id": t["id"], "wall_s": round(time.time() - t1, 1), "raw_peak": round(float(np.abs(a).max()), 3)}
                 r.update(basic(out))
-                r["watermark"] = watermark(out, backend_dir)
+                # a designed source voice is converted later and marked after that; every other take is marked now
+                r["watermark"] = watermark(out, backend_dir, mark=not t.get("source"))
                 say(r, out)
             except Exception as e:  # noqa: BLE001
                 say({"id": t["id"], "error": f"{type(e).__name__}: {str(e)[:400]}"})

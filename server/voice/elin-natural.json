@@ -1,0 +1,31 @@
+{
+ "_about": "Elin's voice, round 3 (owner, 2026-12-27: \"The two first are a bit like reading from a book, OmniVoice is not natural!\"): the haul's lines as spoken English, a livelier prompt from her own NST session, and prosody from a designed (synthetic) voice converted to her timbre. Run by deploy/voicestudio.sh --natural; docs/voicestudio.md, \"Elin's voice: natural, not read\". Speaker 188's audio is CC0 (NST, Språkbanken); the designed voices are made from words alone, no person's clip.",
+ "lines": {
+  "n1": "Okay, so — this is the one I've been waiting for. Feel this fabric... it's so soft! Okay, let me try it on.",
+  "n2": "Honestly? I wasn't sure about the color at first. But in this light it's, like, almost the sea back home. Is it too long? Maybe if I just roll the sleeves up a bit... yeah, that works with my boots."
+ },
+ "prompt_line": "Hi guys! Okay, so my order finally came, and honestly, I'm so excited to show you everything.",
+ "design": {
+  "qwen": "A young woman in her mid-twenties filming a casual try-on haul for her friends, speaking English with a light Swedish accent. Relaxed, chatty and smiling, warm and bright voice, natural conversational rhythm with quick little pauses, lively rising and falling intonation, sounds spontaneous and unscripted, not read aloud.",
+  "voxcpm": "A young woman in her twenties chatting to friends in a casual try-on haul video, relaxed, smiling, lively and spontaneous, light Swedish accent",
+  "voxcpm_clone": "relaxed, chatty and smiling, casual and spontaneous, like talking to a friend"
+ },
+ "lively_pool": [
+  ["se15x188-11081999-1453_u0477004-1.wav", "Vår husläkare börjar i och för sig bli gammal och skröplig, men han har ju ett sådant trevligt sätt!"],
+  ["se15x188-11081999-1453_u0477003-1.wav", "Har du sett våra rara barnbarn som leker och busar ute i grannträdgården!"],
+  ["se15x188-11081999-1453_u0477012-1.wav", "Du må tro vilken näpen fågelunge som låg och gapade och pep efter mat i vårt fågelbo på landet."],
+  ["se15x188-11081999-1453_u0477011-1.wav", "Visserligen är läder ett härligt naturmaterial, men det är lite besvärligt att rengöra, så jag brukar borsta jackan."],
+  ["se15x188-11081999-1453_u0477052-1.wav", "Jag hoppas vi slipper det, men jag är inte säker."],
+  ["se15x188-11081999-1453_u0477119-1.wav", "Jag vet inte vad det heter, men det är en bit därifrån."],
+  ["se15x188-11081999-1453_u0477120-1.wav", "Kanske om någon skulle ta upp ämnet, som nu."],
+  ["se15x188-11081999-1453_u0477157-1.wav", "Nu måste vi först få oss lite mat, sedan ska vi hjälpas åt."],
+  ["se15x188-11081999-1453_u0477063-1.wav", "Efter en timme fick jag nog."],
+  ["se15x188-11081999-1453_u0477196-1.wav", "Det har också varit fantastiskt lärorikt."],
+  ["se15x188-11081999-1453_u0477009-1.wav", "Du har lovat henne att du ska sy en kjol och skjorta av tyget du köpte för fyra år sedan."],
+  ["se15x188-11081999-1453_u0477008-1.wav", "Hon klev ur duschen, sprang med väldig fart ut i solens sken och dök ner i simbassängen."],
+  ["se15x188-11081999-1453_u0477137-1.wav", "Jag har tappat mina kort några gånger."],
+  ["se15x188-11081999-1453_u0477121-1.wav", "Det verkar som om han menar allvar."],
+  ["se15x188-11081999-1453_u0477090-1.wav", "Vi känner att vi har chans mot de starka lagen."],
+  ["se15x188-11081999-1453_u0477035-1.wav", "Vi sa att vi var tvungna att tänka på det, men redan efter en natts sömn beslöt vi oss för att adoptera henne."]
+ ]
+}

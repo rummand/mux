@@ -29,12 +29,23 @@
 #                                       builds the references, has every engine say the English lines (several seeds),
 #                                       watermarks and checks each take, prints each as FLAC base64, deletes the clips.
 #                                       env BENCH_ONLY (config ids), BENCH_SEEDS, BENCH_PARAMS (see voicestudio_bench.py)
+#   ./deploy/voicestudio.sh --natural-install
+#                                       Seed-VC (Plachtaa/seed-vc, GPL-3.0, pinned commit) in its own venv
+#                                       (~/.mux/seedvc/venv) and its checkpoints on the drive ($VS_COLD/seedvc), main
+#                                       revisions checked against the pins below
+#   ./deploy/voicestudio.sh --natural   Elin, natural not read (owner, 2026-12-27: "The two first are a bit like reading
+#                                       from a book"): her references + a "lively" one from her own NST session, the
+#                                       haul as spoken lines (server/voice/elin-natural.json) by VoxCPM2/CosyVoice/
+#                                       IndexTTS, designed voices (words only, no one's clip) converted to her timbre
+#                                       with Seed-VC, and VoxCPM2 continuing from such a converted chatty prompt; every
+#                                       take marked and printed as FLAC base64. env BENCH_ONLY, BENCH_SEEDS, BENCH_PARAMS
 #   ./deploy/voicestudio.sh --open      start VoiceStudio's own app for the owner on 127.0.0.1:8352 (Qwen3-TTS Base, the
 #                                       engines on the drive) under launchd (com.mux.voicestudio-ui, not kept alive, gone
 #                                       at logout) and open it in the Mac's browser, e.g. to accept a model licence in its
 #                                       Model Catalogue (owner, 2026-12-27: "Open voice studio on the Mac"). Stays up.
 #   ./deploy/voicestudio.sh --stop      stop it again (com.mux.voicestudio-ui)
 #   ./deploy/voicestudio.sh             --install and --test
+# mux-lane: gpu; --natural-install=download
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 h3_setup
@@ -57,8 +68,19 @@ BENCH_MODELS="VoxCPM2-bf16 mlx-community/VoxCPM2-bf16 a7fb80d9056983135a54ca3f71
 OmniVoice-bf16 mlx-community/OmniVoice-bf16 8fb0b754cad788aaefec690cd55c207e8a628f85
 chatterbox-multilingual-v3 mlx-community/chatterbox-multilingual-v3 03565773edd72e949572557597af8063bb49a18a"
 PORT=8352
-INSTALL= TEST= PUT= CLONE= BINST= BENCH= OPEN= STOPUI=
+# Seed-VC (voice conversion, GPL-3.0): code pinned, checkpoints fetched from each repo's main and checked against these
+SVC_SHA=51383efd921027683c89e5348211d93ff12ac2a8
+SVC_HOME="$MUX_HOME/seedvc"; SVC_SRC="$SVC_HOME/src"; SVC_VENV="$SVC_HOME/venv"; SVC_COLD="$VS_COLD/seedvc"
+SVC_PINS="Plachta/Seed-VC 257283f9f41585055e8f858fba4fd044e5caed6e ckpt DiT_seed_v2_uvit_whisper_small_wavenet_bigvgan_pruned.pth,config_dit_mel_seed_uvit_whisper_small_wavenet.yml,DiT_seed_v2_uvit_whisper_base_f0_44k_bigvgan_pruned_ft_ema.pth,config_dit_mel_seed_uvit_whisper_base_f0_44k.yml
+funasr/campplus 4fabf087b172c8d3c2e461a824025321bfab0240 ckpt campplus_cn_common.bin
+lj1995/VoiceConversionWebUI e6d0c1a17da07c33557852f9dfa2bd44cc75737d ckpt rmvpe.pt
+openai/whisper-small 973afd24965f72e36ca33b3055d56a652f456b4d hf config.json,model.safetensors,preprocessor_config.json,generation_config.json
+nvidia/bigvgan_v2_22khz_80band_256x 633ff708ed5b74903e86ff1298cf4a98e921c513 hf config.json,bigvgan_generator.pt
+nvidia/bigvgan_v2_44khz_128band_512x 95a9d1dcb12906c03edd938d77b9333d6ded7dfb hf config.json,bigvgan_generator.pt"
+INSTALL= TEST= PUT= CLONE= BINST= BENCH= OPEN= STOPUI= NINST= NAT=
 case "${1:-}" in
+  --natural-install) NINST=1 ;;
+  --natural) NAT=1 ;;
   --put-ref) PUT=1 ;;
   --open) OPEN=1 ;;
   --stop) STOPUI=1 ;;
@@ -368,5 +390,88 @@ if [ -n "$BENCH" ]; then
     ffmpeg -loglevel error -y -i "$f" -c:a flac "$OUT/$n.flac"
     echo "B64 $n"; base64 -i "$OUT/$n.flac" | fold -w 76; echo "END $n"
   done
+fi
+
+if [ -n "$NINST" ]; then
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+  echo "→ Seed-VC $SVC_SHA in $SVC_SRC"
+  if [ ! -d "$SVC_SRC/.git" ]; then
+    mkdir -p "$SVC_SRC"; git -C "$SVC_SRC" init -q
+    git -C "$SVC_SRC" fetch -q --depth 1 https://github.com/Plachtaa/seed-vc "$SVC_SHA"
+    git -C "$SVC_SRC" -c advice.detachedHead=false checkout -q FETCH_HEAD
+  fi
+  [ "$(git -C "$SVC_SRC" rev-parse HEAD)" = "$SVC_SHA" ] || { echo "✗ $SVC_SRC is not at $SVC_SHA: delete it and run again"; exit 1; }
+  head -2 "$SVC_SRC/LICENSE" | grep -q "GNU GENERAL PUBLIC LICENSE" || { echo "✗ LICENSE is not the GPL"; exit 1; }
+  echo "  ✓ pinned commit, GPL-3.0"
+  mkdir -p "$SVC_COLD/checkpoints" "$SVC_COLD/hf"
+  [ -L "$SVC_SRC/checkpoints" ] || { rm -rf "$SVC_SRC/checkpoints"; ln -s "$SVC_COLD/checkpoints" "$SVC_SRC/checkpoints"; }
+  echo "→ its venv (Python 3.10, torch 2.8, transformers 4.46.3 as its requirements say) in $SVC_VENV"
+  [ -x "$SVC_VENV/bin/python" ] || uv venv -q -p 3.10 "$SVC_VENV"
+  uv pip install -q --python "$SVC_VENV/bin/python" torch==2.8.0 torchaudio==2.8.0 numpy==1.26.4 scipy==1.13.1 \
+    librosa==0.10.2 "huggingface-hub>=0.28.1,<1.0" munch==4.0.0 einops==0.8.0 descript-audio-codec==1.0.0 pydub==0.25.1 \
+    transformers==4.46.3 soundfile pyyaml matplotlib onnxruntime tqdm
+  "$SVC_VENV/bin/python" -c 'import torch, transformers; print("  ✓ torch", torch.__version__, "mps", torch.backends.mps.is_available(), "· transformers", transformers.__version__)'
+  echo "→ checkpoints to the drive ($SVC_COLD), each repo's main checked against its pin"
+  echo "$SVC_PINS" | HF_HOME="$SVC_COLD/hf" HF_HUB_DISABLE_TELEMETRY=1 "$SVC_VENV/bin/python" -I -c '
+import sys
+from huggingface_hub import HfApi, hf_hub_download
+ck = sys.argv[1]
+for line in sys.stdin.read().split("\n"):
+    repo, pin, where, files = line.split()
+    sha = HfApi().model_info(repo).sha
+    if sha != pin:
+        sys.exit(f"✗ {repo} main is {sha}, not the pinned {pin}: check it, then move the pin")
+    for f in files.split(","):
+        hf_hub_download(repo, f, cache_dir=ck if where == "ckpt" else None)
+    print(f"  ✓ {repo} @ {pin[:7]}: {files}")
+' "$SVC_COLD/checkpoints"
+  echo "  $(du -sh "$SVC_COLD" | awk '{print $1}') in $SVC_COLD"
+  grep -q 'Seed-VC' "$VS_COLD/NOTICE" 2>/dev/null || cat >> "$VS_COLD/NOTICE" <<'N'
+Seed-VC (Plachtaa/seed-vc, code and Plachta/Seed-VC weights GPL-3.0) for voice conversion, with Whisper small (OpenAI,
+Apache-2.0), BigVGAN v2 22 kHz and 44 kHz (NVIDIA, MIT), CAM++ (FunASR / 3D-Speaker, Apache-2.0) and RMVPE (as shipped
+by RVC-Project, lj1995/VoiceConversionWebUI, MIT).
+N
+fi
+
+if [ -n "$NAT" ]; then
+  [ -x "$VENV/bin/python" ] || { echo "✗ not installed: run ./deploy/voicestudio.sh --install"; exit 1; }
+  [ -x "$SVC_VENV/bin/python" ] || { echo "✗ Seed-VC not installed: run ./deploy/voicestudio.sh --natural-install"; exit 1; }
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected"; exit 1; }
+  if curl -s -o /dev/null -m 2 "http://127.0.0.1:$PORT/health"; then echo "✗ something already answers on :$PORT"; exit 1; fi
+  OUT=$(mktemp -d "${TMPDIR:-/tmp}/voicestudio-natural.XXXXXX")
+  N="$ROOT/server/voice/voicestudio_natural.py"; B="$ROOT/server/voice/voicestudio_bench.py"
+  VSENV="OMNIVOICE_DATA_DIR=$VS_HOME/data OMNIVOICE_LOG_DIR=$MUX_HOME/logs/voicestudio OMNIVOICE_CACHE_DIR=$VS_COLD/cache HF_HOME=$VS_COLD/hf TORCH_HOME=$VS_COLD/torch XDG_CACHE_HOME=$VS_COLD/xdg OMNIVOICE_ANALYTICS_DISABLED=1 OMNIVOICE_DIAGNOSTICS_DISABLED=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_OFFLINE=1"
+  echo "→ her references from NST (nb.no, CC0), and a lively one from her own session"
+  "$VENV/bin/python" -I "$N" refs "$OUT" "$ROOT/server/voice/elin-sv188.json" "$ROOT/server/voice/elin-natural.json"
+  "$VENV/bin/python" -I "$N" plan "$OUT" "$ROOT/server/voice/elin-natural.json" "$VS_COLD/models" a
+  if grep -q '"id"' "$OUT/plan-mlx.json"; then
+    echo "→ A: VoxCPM2 on the spoken lines, and the designed source voices (mlx-audio, in-process)"
+    # shellcheck disable=SC2086
+    (cd "$SRC/backend" && env $VSENV BENCH_KEEP=1 "$VENV/bin/python" -I "$B" mlx "$OUT" "$OUT/plan-mlx.json" "$SRC/backend")
+  fi
+  if grep -q '"id"' "$OUT/plan-vs.json"; then
+    start_server "$BASE_WEIGHTS"
+    echo "→ A: CosyVoice 3 instruct / IndexTTS 2.5 emotion through /generate"
+    # shellcheck disable=SC2086
+    (cd "$SRC/backend" && env $VSENV BENCH_KEEP=1 "$VENV/bin/python" -I "$B" vs "$OUT" "$OUT/plan-vs.json" "http://127.0.0.1:$PORT" "$SRC/backend")
+    stop_server
+  fi
+  "$VENV/bin/python" -I "$N" plan "$OUT" "$ROOT/server/voice/elin-natural.json" "$VS_COLD/models" vc
+  if grep -q '"id"' "$OUT/plan-vc.json"; then
+    echo "→ VC: the designed voices to her timbre (Seed-VC, its own venv, offline)"
+    env HF_HOME="$SVC_COLD/hf" HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=1 \
+      PYTORCH_ENABLE_MPS_FALLBACK=1 "$SVC_VENV/bin/python" -I "$N" vc "$OUT" "$OUT/plan-vc.json" "$SVC_SRC" 2>&1 \
+      | grep -v -E 'FutureWarning|UserWarning|warnings.warn|^ *$' || true
+  fi
+  "$VENV/bin/python" -I "$N" plan "$OUT" "$ROOT/server/voice/elin-natural.json" "$VS_COLD/models" c
+  if grep -q '"id"' "$OUT/plan-mlx.json"; then
+    echo "→ C: VoxCPM2, her long reference + a converted chatty prompt to continue from"
+    # shellcheck disable=SC2086
+    (cd "$SRC/backend" && env $VSENV BENCH_KEEP=1 "$VENV/bin/python" -I "$B" mlx "$OUT" "$OUT/plan-mlx.json" "$SRC/backend")
+  fi
+  rm -f "$OUT"/ref-*.wav "$OUT"/plan-*.json "$OUT/refs.json"
+  echo "→ every take: AudioSeal (added where missing), checked, printed"
+  # shellcheck disable=SC2086
+  (cd "$SRC/backend" && env $VSENV "$VENV/bin/python" -I "$N" finish "$OUT" "$SRC/backend")
 fi
 echo "✓ voicestudio.sh done"
