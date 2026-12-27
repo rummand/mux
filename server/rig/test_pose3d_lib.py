@@ -270,7 +270,7 @@ class WalkLegs(unittest.TestCase):
     def test_a_walk_in_range_is_left_alone(self):
         fr = self._frames()
         before = [[list(p) for p in f] for f in fr]
-        got = P3.walk_legs(fr, knee_max=100, flex_max=80, ext_max=80)   # the synthetic walker crouches (knee 47–94°)
+        got = P3.walk_legs(fr, knee_max=100, flex_max=80, ext_max=80, lift_max=1.0)   # the synthetic walker crouches
         self.assertEqual(got["knee_held"], 0)
         self.assertEqual(got["hip_held"], 0)
         worst = max(ML.vlen(ML.vsub(a, b)) for fa, fb in zip(before, fr) for a, b in zip(fa, fb))
@@ -291,6 +291,19 @@ class WalkLegs(unittest.TestCase):
             for s in "lr":
                 self.assertLessEqual(self._knee(g, s), P3.WALK_KNEE_MAX + 0.5)
         self.assertGreater(fr[i][ML.MP["ankle_r"]][1] - fr[i][ML.MP["knee_r"]][1], 0.15, "the foot back below the knee")
+
+    def test_a_raised_foot_is_let_down(self):
+        fr = self._frames()
+        for g in fr[40:80]:                                  # a high step held for over a second: knee up, foot up
+            hip = g[ML.MP["hip_r"]]
+            g[ML.MP["knee_r"]] = [hip[0], hip[1] + 0.33, hip[2] - 0.25]
+            for nm, dy in (("ankle_r", 0.45), ("heel_r", 0.48), ("toe_r", 0.49)):
+                g[ML.MP[nm]] = [hip[0], hip[1] + dy, hip[2] - 0.1 + (0.12 if nm == "toe_r" else 0)]
+        got = P3.walk_legs(fr, knee_max=100, flex_max=80, ext_max=80)
+        self.assertGreater(got["lift_held"], 30)
+        for g in fr[40:80]:
+            rise = g[ML.MP["ankle_l"]][1] - g[ML.MP["ankle_r"]][1]
+            self.assertLess(rise, 0.2 * 0.9 + 0.03)
 
     def test_knee_and_hip_are_held(self):
         fr = self._frames()

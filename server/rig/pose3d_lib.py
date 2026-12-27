@@ -443,12 +443,16 @@ def hampel(xs, half=3, k=3.0):
     return out, hit
 
 
-def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_max=WALK_HIP_EXT_MAX):
+WALK_LIFT_MAX = 0.2   # legs: a walking ankle rises about 15–18 cm above the standing one, early in the swing
+
+
+def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_max=WALK_HIP_EXT_MAX, lift_max=WALK_LIFT_MAX):
     """The legs of a walk kept to what a walk does, on the 33 MediaPipe-style points (x right, y down, z away), in place,
     before the clip is built: first each leg point's offset from the joint above is cleared of single-frame spikes
     (Hampel, per coordinate), then the thigh's swing in the body's sagittal plane is held to `flex_max` forward and
     `ext_max` back, and the knee's bend to `knee_max` (a lifted lower leg is folded back down about the knee, the foot
-    with it). Returns counts: spikes replaced, frames held at the hip, frames held at the knee."""
+    with it), and an ankle more than `lift_max` legs above the other is let down (the knee straightened, then the
+    hip). Returns counts: spikes replaced, frames held at the hip, at the knee, and feet let down."""
     n = len(frames)
     fr = [[tuple(p) for p in f] for f in frames]
     spikes = 0
@@ -513,9 +517,44 @@ def walk_legs(frames, knee_max=WALK_KNEE_MAX, flex_max=WALK_HIP_FLEX_MAX, ext_ma
                     for j in (ank, heel, toe):
                         f[j] = _rotate_about(f[j], f[knee], ax, ang)
                     held_knee += 1
+    # a walking foot clears the floor by little: its ankle rises at most `lift_max` legs above the standing one's
+    held_lift = 0
+    for i, f in enumerate(fr):
+        down, lat, fwd = axes[i]
+        fwd = ML.vscale(fwd, sgn)
+        side_axis = ML.vnorm(_cross(down, fwd))
+        for s_, o_ in (("l", "r"), ("r", "l")):
+            hip, knee, ank, heel, toe = MP_LEG[s_]
+            oank = MP_LEG[o_][2]
+            leg = ML.vlen(ML.vsub(f[knee], f[hip])) + ML.vlen(ML.vsub(f[ank], f[knee]))
+            def rise():
+                return ML.vdot(ML.vsub(f[oank], f[ank]), down)      # how far this ankle is above the other
+            if rise() <= lift_max * leg:
+                continue
+            held_lift += 1
+            for _ in range(24):                                     # 5° at a time: straighten the knee, then the hip
+                if rise() <= lift_max * leg:
+                    break
+                th, sh = ML.vsub(f[knee], f[hip]), ML.vsub(f[ank], f[knee])
+                bend = math.degrees(math.acos(max(-1.0, min(1.0, ML.vdot(ML.vnorm(th), ML.vnorm(sh))))))
+                ax = _cross(th, sh)
+                if bend > 8 and ML.vlen(ax) > 1e-9:
+                    ax = ML.vnorm(ax)
+                    for j in (ank, heel, toe):
+                        f[j] = _rotate_about(f[j], f[knee], ax, -math.radians(5))
+                    continue
+                a = math.degrees(math.atan2(ML.vdot(th, fwd), ML.vdot(th, down)))
+                if abs(a) < 3:
+                    break
+                ang = -math.copysign(math.radians(min(5, abs(a))), a)
+                t1 = _rotate_about(ML.vadd(f[hip], down), f[hip], side_axis, 0.1)
+                if ML.vdot(ML.vsub(t1, f[hip]), fwd) < 0:
+                    ang = -ang
+                for j in (knee, ank, heel, toe):
+                    f[j] = _rotate_about(f[j], f[hip], side_axis, ang)
     for i in range(n):
         frames[i] = [list(p) for p in fr[i]]
-    return {"spikes": spikes, "hip_held": held_hip, "knee_held": held_knee}
+    return {"spikes": spikes, "hip_held": held_hip, "knee_held": held_knee, "lift_held": held_lift}
 
 
 def _up_rot(up):
