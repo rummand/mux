@@ -10,6 +10,8 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · Docs: the arms fix measured on the Mac (job 20261227-e8856f, walks 1–3 plus a side view). No step for the owner.
+
 - 2026-12-27 · (this commit) · Arms and toes: retarget now relaxes the arms per take (`motion_lib.relax_arms`). Each side's mean upper-arm angle out from the chest comes in to 5°, the forearm's to 6° beyond it, the mean elbow bend eases to 16°, and the wrist goes halfway back to straight; the swing itself is kept. Reason: a capture's arms are matched by direction, and Bandai's 20 cm shoulders hold them out on Elin's body. `toes_above_floor` turns a toe up where it would go through the floor. `--walks` now takes `ID@rate:view=side`. On the Mac: nothing (the scene server picks it up on its next reload).
 
 - 2026-12-27 · (this commit) · Runway walks: search for catwalk, runway or model walk now leads with Bandai Namco's feminine walks, `bandai-2-walk-feminine-003` first (ranked in `docs/motion.md` "Runway walks"). The scene server serves styled walks by id from `~/.mux/motion/library`. Tests use trimmed Bandai and 100STYLE fixtures (licences in `server/rig/fixtures/README.md`). On the Mac: nothing new beyond `./deploy/motion.sh --fetch-styles` (already run); restart the scene server when idle to pick up the routes (`./deploy/scene-render.sh --no-test`).

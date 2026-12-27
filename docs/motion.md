@@ -139,6 +139,26 @@ job 20261227-2ecb68.
 | 7 | `100style-crossover` | 1.5 | 0.66 m/s | Head down, an exaggerated scissor step. No. |
 | – | `cmu-142_18` (baseline) | 1.25 | 0.77 m/s | The rejected one. |
 
+**Arms (fixed the same day).** The owner: *"the arms are still fucked, we want to read the full body."* In every walk
+the arms hung out from the body with bent elbows and flicked wrists.
+
+- The cause was not the rest pose. A clip's limbs are matched by direction, and the test checks that to 0.01°.
+- The source itself holds its arms that way. Bandai's skeleton has 20 cm shoulders, and its feminine walk carries the
+  upper arm 11–13° out, the forearm ~35° further out and the elbow ~40° bent on average. Copied by direction onto
+  Elin's broader shoulders, the hands swing well away from her body.
+- `relax_arms` now works per side over the whole take, keeping each frame's swing:
+  - the mean upper-arm angle out from the chest comes in to 5°;
+  - the forearm's carrying angle comes in to 6°;
+  - the mean elbow bend eases to 16°, never past nearly straight;
+  - the wrist goes halfway back to straight.
+- An arm already closer in is left as it is (tested: an arms-down pose lands arms-down within 1°). `clear_arms` still
+  keeps the hands out of the hips.
+- `toes_above_floor` turns a toe up wherever it would go below its standing height, so no sole shows through the floor.
+- Rendered again on the Mac (job 20261227-e8856f): walks 1–3 plus a side view of #1. The arms now hang beside the
+  thighs and swing from the shoulder with a slight elbow bend. The back swing still turns the palm back a little.
+- The dark toes in the front view are not the floor cutting the foot. The side view shows every foot on the floor. They
+  are the sole of the landing foot, toes up at heel strike, facing the camera and in shadow.
+
 None of these is a true runway walk. A runway walk has a longer, more deliberate stride, a hip swing that comes from
 the step, and arms hanging straighter. The Bandai feminine walks are the nearest: natural, and done by professionals.
 Search for "catwalk", "runway" or "model walk" now lists the top four first, then CMU's.
