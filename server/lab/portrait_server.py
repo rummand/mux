@@ -233,10 +233,15 @@ def load():
     fd, path = tempfile.mkstemp(suffix=".yaml")
     os.close(fd)
     OmegaConf.save(cfg, path)
+    # PyTorch 2.6+ loads with weights_only=True by default; PersonaLive's .pth files and the base's .bin files are pinned
+    # downloads written before that, read here as their authors read them
+    torch_load = torch.load
+    torch.load = lambda f, *a, **k: torch_load(f, *a, **{"weights_only": False, **k})
     try:
         torch.set_grad_enabled(False)
         _pipe = PersonaLive(type("A", (), {"config_path": path})(), device=DEVICE)
     finally:
+        torch.load = torch_load
         os.unlink(path)
     return _pipe
 

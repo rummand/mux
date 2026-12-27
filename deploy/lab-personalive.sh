@@ -27,7 +27,11 @@ CODE_REV=e82e4eeb11601abab2751479f22cee4facdea762
 W_REPO=huaichang/PersonaLive
 W_REV=b247581c0361b8bee0aa7232eea6e3fdd6e38e60
 W="$M/personalive"
-BASE_REPO=lambdalabs/sd-image-variations-diffusers
+# Lambda Labs' own repo (lambdalabs/sd-image-variations-diffusers, PersonaLive's README) answers 401 on Hugging Face since
+# at least 2026-12-27 (gone or private); fusing/ is the Hugging Face team's diffusers copy of it, the same files PersonaLive
+# reads (unet config and weights, the CLIP image encoder). docs/personalive.md.
+BASE_REPO=fusing/sd-image-variations-diffusers
+BASE_REV=4ff37f5862b207ff400a343efcdb349de2007e8b
 BASE="$M/sd-image-variations-diffusers"
 VAE_REPO=stabilityai/sd-vae-ft-mse
 VAE_REV=31f26fdeee1355a5c34592e401dd41e45d25a493
@@ -64,13 +68,8 @@ if [ "$MODE" = --setup ]; then
 
   echo "→ weights to the external drive"
   h3_fetch "$W_REPO" "$W_REV" "$W" --include "pretrained_weights/personalive/*.pth" "README.md"
-  BASE_REV=$("$VENV/bin/python" -c 'import sys; from huggingface_hub import HfApi; print(HfApi().model_info(sys.argv[1]).sha)' "$BASE_REPO") \
-    || { echo "✗ $BASE_REPO can't be read: is it gated? Accept its terms on huggingface.co and hf auth login"; exit 1; }
-  echo "  $BASE_REPO @ $BASE_REV"
-  h3_fetch "$BASE_REPO" "$BASE_REV" "$BASE" --include "model_index.json" "unet/config.json" "unet/diffusion_pytorch_model.safetensors" \
-    "image_encoder/config.json" "image_encoder/model.safetensors" "README.md"
-  ls "$FETCHED"/unet/diffusion_pytorch_model.safetensors >/dev/null 2>&1 || \
-    h3_fetch "$BASE_REPO" "$BASE_REV" "$BASE" --include "unet/diffusion_pytorch_model.bin" "image_encoder/pytorch_model.bin"
+  h3_fetch "$BASE_REPO" "$BASE_REV" "$BASE" --include "model_index.json" "unet/config.json" "unet/diffusion_pytorch_model.bin" \
+    "image_encoder/config.json" "image_encoder/pytorch_model.bin"
   h3_fetch "$VAE_REPO" "$VAE_REV" "$VAE" --include "config.json" "diffusion_pytorch_model.safetensors" "README.md"
   lab_url_fetch "$YUNET_URL" "$YUNET_SHA" "$YUNET" face_detection_yunet_2023mar.onnx
   for d in "$W" "$BASE" "$VAE"; do [ -d "$d" ] && where="$d" || where="$COLD/$(basename "$d")"; printf '  %s: %s\n' "$(basename "$d")" "$(du -sh "$where" | awk '{print $1}')"; done
@@ -78,7 +77,7 @@ if [ "$MODE" = --setup ]; then
   cp "$CODE/LICENSE" "$WD/LICENSE-code" 2>/dev/null || true
   printf '%s\n' "PersonaLive weights by Zhiyuan Li, Chi-Man Pun, Chen Fang, Jue Wang, Xiaodong Cun (arXiv:2512.11253), https://huggingface.co/$W_REPO @ $W_REV." \
     "The repository says: released for academic research only (README, Disclaimer); its model card is tagged apache-2.0. Unchanged weights." \
-    "Base: $BASE_REPO @ $BASE_REV (CreativeML OpenRAIL-M), $VAE_REPO @ $VAE_REV (MIT). Served by mux's server/lab/portrait_server.py." > "$WD/NOTICE"
+    "Base: $BASE_REPO @ $BASE_REV (Lambda Labs' Stable Diffusion Image Variations, CreativeML OpenRAIL-M; the Hugging Face team's diffusers copy), $VAE_REPO @ $VAE_REV (MIT). Served by mux's server/lab/portrait_server.py." > "$WD/NOTICE"
   h3_folders "$MODEL_ID" "$W" "$BASE" "$VAE" "$YUNET"
 
   echo "→ the age check's key: tenant lab-checks on this Mac (route vision only, bodies not logged)"
