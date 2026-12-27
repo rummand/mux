@@ -8,21 +8,23 @@
 #                                        LoRAs stay off). Prints both lists.
 #   ./deploy/lora-training.sh --elin     Elin's LoRA end to end through this Mac's mux, as gateway-railway speaking for
 #                                        thread (a one-day key, revoked at the end): the training set from her reference
-#                                        (image-edit), face scores, the pick, POST /v1/loras/trainings, followed to the
-#                                        end. Then --prove. ELIN_BAR (default 0.45), ELIN_STEPS (default the recipe's).
-#   ./deploy/lora-training.sh --prove    the proof shots with Elin's LoRA (LORA=<id>, else the last --elin's), scored,
-#                                        the sheet's pictures printed back as base64 between PROOF-BEGIN/END.
+#                                        (image-edit), face scores, the pick, POST /v1/loras/trainings; returns once it is
+#                                        queued (--follow, then --prove). ELIN_BAR (default 0.45), ELIN_STEPS.
+#   ./deploy/lora-training.sh --train    the training from the last --elin's picked set (POST /v1/loras/trainings as thread); returns at once
+#   ./deploy/lora-training.sh --follow   the last training's status and its new samples (base64), once
+#   ./deploy/lora-training.sh --prove    the proof shots with Elin's LoRA (LORA=<id>, else the last training's; LORA=none for), scored,
+#                                        image-edit alone), PROVE_FACE_REF=1 adds her face crop to plate shots; the pictures printed back as base64 between PROOF-BEGIN/END.
 # --elin and --prove only call this Mac's mux over HTTP (as a tenant would) and score faces on the CPU: they change no
 # tree and restart nothing. The training itself runs inside mux, one at a time, holding the gpu lane.
-# mux-lane: gpu; --setup=download, --access=light, --elin=light, --prove=light
+# mux-lane: gpu; --setup=download, --access=light, --elin=light, --train=light, --follow=light, --prove=light
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"
 TH="$MUX_HOME/lora-training"
 VENV="$TH/venv"
 MODE=
-for a in "$@"; do case "$a" in --setup|--access|--elin|--prove) MODE="${a#--}" ;; *) echo "unknown flag $a"; exit 2 ;; esac; done
-[ -n "$MODE" ] || { echo "say --setup, --access, --elin or --prove"; exit 2; }
+case "${1:-}" in --setup|--access|--elin|--train|--follow|--prove) MODE="${1#--}"; [ $# -eq 1 ] || { echo "$1 takes no arguments"; exit 2; } ;;
+  *) echo "say --setup, --access, --elin, --train, --follow or --prove"; exit 2 ;; esac
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo "Run this on the Mac (Apple Silicon)."; exit 2; }
 . "$ROOT/deploy/h3/lib.sh"
 h3_setup
@@ -87,7 +89,7 @@ if [ "$MODE" = access ]; then
   exit 0
 fi
 
-# --elin / --prove: this Mac's mux as gateway-railway speaking for thread, with a one-day key revoked at the end
+# --elin / --train / --follow / --prove: this Mac's mux as gateway-railway speaking for thread, with a one-day key revoked at the end
 [ -x "$VENV/bin/python" ] || { echo "✗ run ./deploy/lora-training.sh --setup first"; exit 1; }
 curl -sf "$LOCAL/health" | js 'process.exit((j.features||[]).includes("lora-training")?0:1)' || { echo "✗ this Mac's mux has no lora-training yet: ./deploy/mux-update.sh --server"; exit 1; }
 WORK="$TH/elin"
@@ -110,12 +112,19 @@ if [ "$MODE" = elin ]; then
   echo "→ the pick: at or over $BAR"
   $C pick --bar "$BAR" --max 32
   echo "→ the training (POST /v1/loras/trainings as thread)"
-  $C train ${ELIN_STEPS:+--steps "$ELIN_STEPS"}
-  echo "SAMPLES-BEGIN"; for f in "$WORK"/samples/*.jpg; do [ -f "$f" ] || continue; echo "FILE $(basename "$f")"; base64 < "$f" | fold -w 160; done; echo "SAMPLES-END"
+fi
+samples() { echo "SAMPLES-BEGIN"; for f in "$WORK"/samples/*.jpg; do [ -f "$f" ] || continue; echo "FILE $(basename "$f")"; base64 < "$f" | fold -w 160; done; echo "SAMPLES-END"; }
+if [ "$MODE" = train ] || [ "$MODE" = elin ]; then
+  [ "$MODE" = elin ] || echo "→ the training (POST /v1/loras/trainings as thread)"
+  $C train --detach ${ELIN_STEPS:+--steps "$ELIN_STEPS"}
+  echo "✓ started: $(cat "$WORK/training.txt") (./deploy/lora-training.sh --follow)"; exit 0
+fi
+if [ "$MODE" = follow ]; then
+  $C train --once --existing "$(cat "$WORK/training.txt")"; samples; exit 0
 fi
 
 echo "→ the proof shots with her LoRA"
-$C prove --bar "$BAR" -n "${PROVE_N:-4}" ${LORA:+--lora "$LORA"} ${PROVE_ONLY:+--only "$PROVE_ONLY"}
+$C prove --bar "$BAR" -n "${PROVE_N:-4}" ${LORA:+--lora "$LORA"} ${PROVE_ONLY:+--only "$PROVE_ONLY"} ${PROVE_FACE_REF:+--face-ref}
 echo "PROOF-JSON-BEGIN"; cat "$WORK/proof.json"; echo; echo "PROOF-JSON-END"
 echo "PROOF-BEGIN"
 for f in "$WORK"/proof/*.jpg; do

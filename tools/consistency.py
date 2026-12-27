@@ -216,6 +216,8 @@ def cmd_train(a, mux: Mux, recipe: dict, work: Path):
         tid = j["id"]
         print(f"training {tid}: {j['images']} pictures, {j['steps']} steps", flush=True)
     (work / "training.txt").write_text(tid)
+    if a.detach:
+        return None
     last = None
     while True:
         j = mux.call("GET", f"/v1/loras/trainings/{tid}")
@@ -227,6 +229,8 @@ def cmd_train(a, mux: Mux, recipe: dict, work: Path):
             if not p.exists():
                 p.parent.mkdir(exist_ok=True)
                 p.write_bytes(mux.call("GET", s["url"]))
+        if a.once and j["status"] not in ("succeeded", "failed", "cancelled"):
+            return j
         if j["status"] in ("succeeded", "failed", "cancelled"):
             (work / "training.json").write_text(json.dumps(j, indent=1))
             if j["status"] != "succeeded":
@@ -240,7 +244,8 @@ def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
     lora_id = a.lora or json.loads((work / "training.json").read_text())["lora_id"]
     sc = scorer(a.models, ensure_ref(recipe, work))
     plates = {k: png(no_label(fetch(v))) for k, v in recipe.get("plates", {}).items()}
-    out = work / "proof"
+    face = png(refs(recipe)[0]) if a.face_ref else None
+    out = work / a.out
     out.mkdir(exist_ok=True)
     rows = []
     only = set(a.only.split(",")) if a.only else None
@@ -254,9 +259,12 @@ def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
                 path = out / f"{s['id']}-{seed}.jpg"
                 t = time.time()
                 if not path.exists():
-                    loras = [{"id": lora_id, "scale": s.get("lora_scale", a.scale)}]
+                    loras = None if lora_id == "none" else [{"id": lora_id, "scale": s.get("lora_scale", a.scale)}]
                     if s.get("plate"):
-                        data, model = mux.edit([plates[s["plate"]]], s["prompt"], s.get("size", "1344x768"), seed, recipe.get("edit_model", "image-edit"), loras, steps=recipe.get("proof_steps"))
+                        # the plate first (the set, exactly); with --face-ref her face crop second, the prompt saying so
+                        ims = [plates[s["plate"]]] + ([face] if face else [])
+                        prompt = s["prompt"] + (" Her face is exactly the woman's in the second picture." if face else "")
+                        data, model = mux.edit(ims, prompt, s.get("size", "1344x768"), seed, recipe.get("edit_model", "image-edit"), loras, steps=recipe.get("proof_steps"))
                     else:
                         data, model = mux.generate(s["prompt"], s.get("size", "832x1216"), seed, recipe.get("gen_model", "image"), loras, steps=recipe.get("proof_steps"))
                     save_jpg(data, path, 1344)
@@ -268,7 +276,7 @@ def cmd_prove(a, mux: Mux, recipe: dict, work: Path):
                 if r["score"] is not None and r["score"] >= a.bar:
                     break
             rows.append(best)
-    (work / "proof.json").write_text(json.dumps(rows, indent=1))
+    (work / f"{a.out}.json").write_text(json.dumps(rows, indent=1))
     ok = [r for r in rows if r["score"] is not None]
     print(f"proof: {len(rows)} pictures, mean {sum(r['score'] for r in ok) / max(1, len(ok)):.3f}, {sum(1 for r in ok if r['score'] >= a.bar)} at or over {a.bar}", flush=True)
 
@@ -288,10 +296,14 @@ def main():
     ap.add_argument("--max", type=int, default=32)
     ap.add_argument("--steps", type=int)
     ap.add_argument("--existing")
+    ap.add_argument("--detach", action="store_true", help="train: start it and return")
+    ap.add_argument("--once", action="store_true", help="train --existing: look once (status, new samples) and return")
     ap.add_argument("--lora")
     ap.add_argument("--scale", type=float, default=1.0)
     ap.add_argument("-n", type=int, default=4)
     ap.add_argument("--folder", default="candidates")
+    ap.add_argument("--face-ref", action="store_true", help="prove: give the plate shots her face crop as a second picture")
+    ap.add_argument("--out", default="proof", help="prove: the folder (and <out>.json) the pictures go in")
     a = ap.parse_args()
     recipe = json.loads(Path(a.recipe).read_text())
     work = Path(a.work); work.mkdir(parents=True, exist_ok=True)
