@@ -18,6 +18,7 @@
 #                                      walk_elin.json. The mp4, contact sheet, top-down trace and measure.json come back
 #                                      base64 (P<n>-MP4/-SHEET/-TOP/-MEASURE BEGIN/END). k=v sets a job key (engine=,
 #                                      samples=, size=, percent=)
+#   ./deploy/locomotion.sh --all [12|34|both] [k=v…]  --fetch, --build, --test and --prove in one job
 # Downloads go to the external drive (owner's rule); sources, databases and renders under ~/.mux/motion/locomotion.
 # Nothing here unloads or restarts a model or the gateway.
 set -eu
@@ -42,6 +43,9 @@ get() {  # get URL FILE: once, to the drive
 }
 
 case "${1:-}" in
+--all)
+  shift
+  sh "$0" --fetch && sh "$0" --build && sh "$0" --test && exec sh "$0" --prove "$@" ;;
 --fetch)
   drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
   D2="Bandai-Namco-Research-Motiondataset-2"
@@ -150,5 +154,5 @@ EOF
   echo "→ notes again (for the log's tail)"; for f in "$ALL"/*/notes.txt; do echo "  $f"; grep -E 'check|walk_path|planted|exit' "$f" | head -20; done
   exit 0 ;;
 *)
-  sed -n '2,25p' "$0"; exit 1 ;;
+  sed -n '2,26p' "$0"; exit 1 ;;
 esac
