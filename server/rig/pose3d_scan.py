@@ -23,7 +23,7 @@ def sample_ok(boxes, kp, sc, size):
     C = P3.COCO
     whole = sc[C["ankle_l"]] > 3 and sc[C["ankle_r"]] > 3 and sc[C["nose"]] > 3 and max(kp[C["ankle_l"]][1], kp[C["ankle_r"]][1]) < 0.985 * h
     frontal = kp[C["shoulder_l"]][0] > kp[C["shoulder_r"]][0] and sc[C["eye_l"]] > 3 and sc[C["eye_r"]] > 3
-    return single, whole, frontal, (hs[0] / h if hs else 0.0)
+    return bool(single), bool(whole), bool(frontal), float(hs[0] / h if hs else 0.0)
 
 
 def main(argv):
@@ -44,7 +44,7 @@ def main(argv):
             break
         if i % step == 0:
             size = (bgr.shape[1], bgr.shape[0])
-            boxes = [list(b) for b in det(bgr)]
+            boxes = [[float(x) for x in b] for b in det(bgr)]
             box = P3.pick_box(boxes, None, size) if boxes else None
             if box is None:
                 rows.append((i / fps, False, False, False, 0.0, False))
