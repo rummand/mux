@@ -88,8 +88,9 @@ case "${1:-}" in
   "$PY" -c "import torch, onnxruntime, insightface, diffusers, transformers; print('  torch', torch.__version__, 'mps', torch.backends.mps.is_available(), '| onnxruntime', onnxruntime.__version__, '| insightface', insightface.__version__, '| diffusers', diffusers.__version__, '| transformers', transformers.__version__)"
 
   echo "→ Audio2Face-3D v3.0 (NVIDIA Open Model License): the network and Claire's files"
-  h3_fetch "$A2F_REPO" "$A2F_REV" "$M/lipsync-a2f-3d-v3" --include "network.onnx" "network_info.json" "model.json" \
-    "README.md" "*_Claire.*" >/dev/null
+  h3_fetch "$A2F_REPO" "$A2F_REV" "$M/lipsync-a2f-3d-v3" network.onnx network_info.json model.json README.md \
+    model_config_Claire.json model_data_Claire.npz bs_skin_Claire.npz bs_skin_config_Claire.json bs_tongue_Claire.npz \
+    bs_tongue_config_Claire.json
   echo "  $(du -sh "$A2F" | cut -f1) in $A2F"
   [ "$(shasum -a 256 "$A2F/network.onnx" | cut -d' ' -f1)" = "$A2F_ONNX_SHA" ] || { echo "✗ network.onnx does not match its SHA-256"; exit 1; }
   echo "  network.onnx SHA-256 matches"
@@ -124,11 +125,10 @@ case "${1:-}" in
   echo "→ free: drive $(free_gb "$DRIVE") GB (about 5.5 GB needed)"
   [ "$(free_gb "$DRIVE")" -ge 8 ] || { echo "✗ under 8 GB free on the drive: LatentSync's 5 GB UNet would leave it nearly full"; exit 1; }
   echo "→ LatentSync 1.6 (CreativeML OpenRAIL++): the UNet and whisper-tiny"
-  h3_fetch "$LS_HF" "$LS_HF_REV" "$M/lipsync-latentsync-1.6" --include "latentsync_unet.pt" "whisper/tiny.pt" \
-    "README.md" "config.json"
+  h3_fetch "$LS_HF" "$LS_HF_REV" "$M/lipsync-latentsync-1.6" latentsync_unet.pt whisper/tiny.pt README.md config.json
   echo "  $(du -sh "$LSW" | cut -f1)"
   echo "→ sd-vae-ft-mse (MIT)"
-  h3_fetch "$VAE_REPO" "$VAE_REV" "$M/lipsync-sd-vae-ft-mse" --include "config.json" "diffusion_pytorch_model.safetensors"
+  h3_fetch "$VAE_REPO" "$VAE_REV" "$M/lipsync-sd-vae-ft-mse" config.json diffusion_pytorch_model.safetensors
   mkdir -p "$LSW/auxiliary/models"; [ -e "$LSW/auxiliary/models/buffalo_l" ] || ln -s "$IFACE/models/buffalo_l" "$LSW/auxiliary/models/buffalo_l"
   echo "  drive now: $(free_gb "$DRIVE") GB free"
   echo "✓ lipsync LatentSync setup"

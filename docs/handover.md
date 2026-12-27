@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · lipsync `--setup`: files named one by one (`hf download` ignores `--include` once a file is named, so network.onnx was skipped). No step for the owner.
 - 2026-12-27 · (this commit) · `deploy/cold-diagnose.sh` also shows who holds the Mac-wide video lock (`~/.mux/run/video-gpu.lock`) and each video server's queued and running jobs: a clip that waits queued at 0 % is waiting for it. **On the Mac:** nothing.
 - 2026-12-27 · (this commit) · rea-video: `--batch N…` runs `--run` and `--frames` for several picks in one job (the queue is shared); the package tar leaves macOS's `._` files out. Nothing for the owner.
 - 2026-12-27 · (this commit) · `deploy/video-h3-tiny.sh` checks the external drive's room (and downloads and converts) before building mere.run, so a drive without ~120 GB free stops it in seconds, not after a 15–30 min build. **On the Mac:** nothing new; H3-Tiny waits on room on the drive (32 GB free after MAGI-2).
