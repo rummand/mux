@@ -168,8 +168,7 @@ if CLIP:
     HEAD = {int(f): v for f, v in (job.get("head") or {}).items()}
     for f, fr in enumerate(frames, 1):
         if f in HEAD:
-            ML.add_head(T, fr, *HEAD[f], notes=notes, limits=job.get("limits", True),
-                                   human=job.get("humanize", True), seed=job.get("seed", 0))
+            ML.add_head(T, fr, *HEAD[f], notes=notes, limits=job.get("limits", True))
     if HEAD: say("head", len(HEAD), "frames turned; held", notes.get("head_held", 0))
     say("clip", clip.get("id", "?"), clip["frames"], "frames at", clip["fps"], "fps; scale", notes["scale"], "held", notes["held"],
         "slide removed (cm, worst)", notes["slide_cm"], "lifted", notes["lifted"], "slide after (cm)", ML.foot_slide(T, frames, clip))
