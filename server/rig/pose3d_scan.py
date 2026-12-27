@@ -1,4 +1,5 @@
-"""Where in a video one person walks toward the camera, whole and facing it: the stretch to learn a walk from
+"""Where in a video one person walks toward the camera, whole and facing it (in at least 85 % of the samples, with no
+cut in 90 % of the gaps, whole at both ends): the stretch to learn a walk from
 (deploy/pose3d.sh --yt-pick). Runs in the pose3d venv; reads a few frames a second with the person detector and RTMW.
 
   python pose3d_scan.py <video> <models dir> [--seconds 6] [--rate 3]
@@ -60,10 +61,12 @@ def main(argv):
     best = None
     for a in range(0, max(0, len(rows) - n) + 1):
         win = rows[a:a + n]
-        if len(win) < n or not all(r[1] and r[2] and r[3] for r in win) or not all(r[5] for r in win[1:]):
+        good = sum(1 for r in win if r[1] and r[2] and r[3])
+        cont = sum(1 for r in win[1:] if r[5])
+        if len(win) < n or good < 0.85 * n or cont < 0.9 * (n - 1) or not (win[0][2] and win[-1][2]):
             continue
         grow = win[-1][4] - win[0][4]                     # walking toward the camera: the person gets bigger
-        score = grow + 0.5 * sum(r[4] for r in win) / n
+        score = grow + 0.5 * sum(r[4] for r in win) / n + 0.5 * good / n
         if best is None or score > best["score"]:
             best = {"start": round(win[0][0], 2), "end": round(win[-1][0] + 1 / rate, 2), "score": round(score, 3),
                     "height_from": round(win[0][4], 2), "height_to": round(win[-1][4], 2)}

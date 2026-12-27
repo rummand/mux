@@ -11,7 +11,7 @@
 #   ./deploy/pose3d.sh --learn-test   our own render of cmu-142_18 from the front and the side with a still camera,
 #                                     learned back by both engines and measured against the capture (MEASURE lines);
 #                                     a sheet of the truth and the four learned walks on the Performer (SHEET-BEGIN/END)
-#   ./deploy/pose3d.sh --yt-pick WORDS  YouTube's first results for WORDS: a minute of each (≤ 480p, no sound) scanned
+#   ./deploy/pose3d.sh --yt-pick WORDS  YouTube's first 8 results for WORDS: a minute of each (≤ 480p, no sound) scanned
 #                                     for a stretch where one person walks toward the camera, whole and facing it;
 #                                     each video deleted after its scan; the best kept in a private file (never printed)
 #   ./deploy/pose3d.sh --yt-learn [ENGINE] the picked stretch learned through the scene server's route (the video
@@ -165,7 +165,7 @@ case "${1:-}" in
   shift; [ -x "$VENV/bin/python" ] || { echo "✗ run --setup first"; exit 1; }
   drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
   S="$COLD/motion/yt-scan"; rm -rf "$S"; mkdir -p "$S"; chmod 700 "$S"
-  "$WORKS/venv/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch5:$*" > "$S/search.json"
+  "$WORKS/venv/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch8:$*" > "$S/search.json"
   "$PY" -I -c "import json;j=json.load(open('$S/search.json'));[print(e['id'], int(e.get('duration') or 0)) for e in j.get('entries') or []]" > "$S/ids.txt"
   rm -f "$S/search.json"
   echo "  $(wc -l < "$S/ids.txt" | tr -d ' ') results"
@@ -176,7 +176,7 @@ case "${1:-}" in
     "$WORKS/venv/bin/yt-dlp" -q --no-warnings --ignore-config -f "bv*[height<=480][ext=mp4]/bv*[height<=480]" --download-sections "*$a-$b" \
       --force-keyframes-at-cuts -o "$S/v.%(ext)s" "https://www.youtube.com/watch?v=$id" >/dev/null 2>&1 </dev/null || { echo "  $n: no download"; rm -f "$S"/v.*; continue; }
     v=$(ls "$S"/v.* 2>/dev/null | head -1); [ -n "$v" ] || { echo "  $n: no video"; continue; }
-    R=$("$VENV/bin/python" -I "$ROOT/server/rig/pose3d_scan.py" "$v" "$MODELS" --seconds 6 2>/dev/null </dev/null | tail -1)
+    R=$("$VENV/bin/python" -I "$ROOT/server/rig/pose3d_scan.py" "$v" "$MODELS" --seconds 5 2>/dev/null </dev/null | tail -1)
     rm -f "$S"/v.*
     echo "  $n: $R"
     sc=$(printf %s "$R" | js 'console.log(j.best ? j.best.score : -1)' 2>/dev/null || echo -1)
