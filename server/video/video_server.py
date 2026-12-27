@@ -76,6 +76,7 @@ class Job:
         self.created = time.time()
         self.finished = None
         self.cancel = threading.Event()
+        self.waiting = None  # while queued behind another server's job: for whom (gpu_lock)
         self.req_seconds, self.req_size, self.req_fps = req["seconds"], req["size"], req["fps"]
         self.label_asked = req.get("label") is not None
         self.label_burned = False
@@ -86,6 +87,8 @@ class Job:
                "seconds": self.req_seconds, "size": self.req_size, "fps": self.req_fps, "created_at": int(self.created)}
         if self.error:
             out["error"] = self.error
+        if self.status == "queued" and getattr(self, "waiting", None):
+            out["waiting"] = self.waiting
         if self.label_asked:
             out["label_burned"] = self.status == "succeeded" and self.label_burned
         if getattr(self, "loras_applied", None):
@@ -637,13 +640,55 @@ def _run_on_device(job):
     return data
 
 
-@contextlib.contextmanager
-def gpu_lock(job, path=None):
-    """Hold the Mac-wide video lock while the job runs; wait (the job stays queued) while another server's job has it.
-    Yields False if the job was cancelled while it waited."""
+# How long a queued job waits for another server's job to let go of the Mac-wide lock before it fails in words (a stuck or
+# very long job elsewhere must not leave this one "queued, 0 %" for ever). 0 waits for ever.
+LOCK_WAIT_S = float(os.environ.get("MUX_VIDEO_LOCK_WAIT_S", "1200"))
+
+
+def lock_holder(path=None):
+    """Who holds the Mac-wide video lock, in words ("magi-2-preview's job video_… (pid 123) for 41 min"), or None. The
+    holder writes `<lock>.holder` when it takes the lock; a record whose process is gone says nothing."""
     path = path or GPU_LOCK
+    try:
+        with open(path + ".holder") as f:
+            h = json.load(f)
+        os.kill(int(h["pid"]), 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    mins = max(0, (time.time() - float(h.get("since") or time.time())) / 60)
+    return f"{h.get('server') or 'another video server'}'s job {h.get('job') or '?'} (pid {h['pid']}) for {mins:.0f} min"
+
+
+def _write_holder(path, job):
+    try:
+        tmp = f"{path}.holder.{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump({"pid": os.getpid(), "server": MODEL, "job": job.id, "since": time.time()}, f)
+        os.replace(tmp, path + ".holder")
+    except OSError:
+        pass
+
+
+def _clear_holder(path):
+    try:
+        with open(path + ".holder") as f:
+            if json.load(f).get("pid") != os.getpid():
+                return
+        os.remove(path + ".holder")
+    except (OSError, ValueError):
+        pass
+
+
+@contextlib.contextmanager
+def gpu_lock(job, path=None, wait_s=None):
+    """Hold the Mac-wide video lock while the job runs; wait (the job stays queued, its `waiting` says for whom) while
+    another server's job has it, for at most `wait_s` (LOCK_WAIT_S): then the job fails with type gpu_busy and the
+    holder named. Yields False if the job was cancelled or gave up while it waited."""
+    path = path or GPU_LOCK
+    wait_s = LOCK_WAIT_S if wait_s is None else wait_s
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    t0 = time.time()
     try:
         while True:
             try:
@@ -653,10 +698,21 @@ def gpu_lock(job, path=None):
                 if job.cancel.is_set() or job.status != "queued":
                     yield False
                     return
+                who = lock_holder(path) or "another video server's job"
+                job.waiting = f"waiting for the Mac's video GPU, held by {who}"
+                if wait_s and time.time() - t0 >= wait_s:
+                    print(f"job {job.id} gave up on the video lock after {wait_s:.0f} s", file=sys.stderr, flush=True)
+                    job.end("failed", {"type": "gpu_busy", "message": f"waited {wait_s / 60:.0f} min for the Mac's video GPU and gave up: "
+                                       f"it is held by {who}; try again when that job has ended"})
+                    yield False
+                    return
                 time.sleep(0.5)
+        job.waiting = None
+        _write_holder(path, job)
         try:
             yield True
         finally:
+            _clear_holder(path)
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)

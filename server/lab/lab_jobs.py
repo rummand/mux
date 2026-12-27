@@ -66,6 +66,18 @@ class Job:
         self.req = None   # the photos / the portrait go as soon as the job ends
 
 
+def lock_holder(path):
+    """Who holds the Mac-wide video lock, from `<lock>.holder` (video_server.lock_holder), or None."""
+    try:
+        with open(path + ".holder") as f:
+            h = json.load(f)
+        os.kill(int(h["pid"]), 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    mins = max(0, (time.time() - float(h.get("since") or time.time())) / 60)
+    return f"{h.get('server') or 'another video server'}'s job {h.get('job') or '?'} (pid {h['pid']}) for {mins:.0f} min"
+
+
 class Spec:
     """What a lab server is. Subclass and fill in."""
     model = "lab"
@@ -144,12 +156,16 @@ class Server:
 
     @contextlib.contextmanager
     def file_lock(self, job):
+        """The Mac-wide video lock, as video_server.gpu_lock: the holder is written to `<lock>.holder` so a job waiting
+        elsewhere can name it, and a job waits for it at most MUX_VIDEO_LOCK_WAIT_S (then fails with type gpu_busy)."""
         path = self.spec.gpu_lock_path
         if not path:
             yield True
             return
+        wait_s = float(os.environ.get("MUX_VIDEO_LOCK_WAIT_S", "1200"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        t0 = time.time()
         try:
             while True:
                 try:
@@ -159,11 +175,30 @@ class Server:
                     if job.cancel.is_set() or job.status != "queued":
                         yield False
                         return
-                    job.stage = "waiting for the GPU"
+                    who = lock_holder(path) or "another video server's job"
+                    job.stage = f"waiting for the GPU, held by {who}"
+                    if wait_s and time.time() - t0 >= wait_s:
+                        job.end("failed", {"type": "gpu_busy", "message": f"waited {wait_s / 60:.0f} min for the Mac's video GPU and gave up: "
+                                           f"it is held by {who}; try again when that job has ended"})
+                        yield False
+                        return
                     time.sleep(0.5)
+            try:
+                tmp = f"{path}.holder.{os.getpid()}"
+                with open(tmp, "w") as f:
+                    json.dump({"pid": os.getpid(), "server": self.spec.model, "job": job.id, "since": time.time()}, f)
+                os.replace(tmp, path + ".holder")
+            except OSError:
+                pass
             try:
                 yield True
             finally:
+                try:
+                    with open(path + ".holder") as f:
+                        if json.load(f).get("pid") == os.getpid():
+                            os.remove(path + ".holder")
+                except (OSError, ValueError):
+                    pass
                 fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
             os.close(fd)

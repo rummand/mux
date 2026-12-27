@@ -251,3 +251,27 @@ test("a folder does not go out when the drive would keep less than its reserve, 
     assert.ok(!existsSync(join(COLD, "org--Full-Drive-GGUF")), "nothing written to the drive");
   } finally { saveSettings({ coldDriveReserveGb: 0 }); }
 });
+
+test("a move in that stops moving forward is given up in words after STALL_MS, never left at 0 %; the next request starts afresh", async () => {
+  const p = makeFolder("org--Stuck-GGUF", 4);
+  upsertModel({ id: "cold-stuck", backend: "llamacpp", kind: "chat", path: join(p, "model.gguf") });
+  const m = getModel("cold-stuck")!;
+  await Promise.all(storage.moveModel("cold-stuck", "out").map((x) => x.promise));
+  saveSettings({ coldWaitInlineS: 0 });
+  try {
+    await assert.rejects(storage.ensureInternal(m), (e: InstanceType<typeof storage.StorageWait>) => e.type === "model_moving_in");
+    // The drive stops answering: no byte for longer than the stall limit (the clock is moved, not waited for)
+    storage.stallCheck(Date.now() + storage.STALL_MS + 60_000);
+    const st = storage.storageState(m);
+    assert.equal(st.state, "stuck", JSON.stringify(st));
+    assert.match(String((st as { error?: string }).error), /org--Stuck-GGUF stopped coming in from the external drive: no progress for \d+ min/);
+    await assert.rejects(storage.ensureInternal(m), (e: InstanceType<typeof storage.StorageWait>) => e.type === "storage_error" && /stopped coming in/.test(e.message));
+    await until(() => storage.moving().length === 0);
+    assert.ok(!existsSync(join(p, "model.gguf")), "the half copy never became the folder");
+    assert.match(storage.folders().find((f) => f.path === p)!.error ?? "", /stopped coming in/, "the reason stays on the folder");
+    saveSettings({ coldWaitInlineS: 600 });
+    await storage.ensureInternal(m);   // the drive answers again: a new request brings it in
+    assert.ok(existsSync(join(p, "model.gguf")));
+    assert.equal(storage.folders().find((f) => f.path === p)!.error, null);
+  } finally { saveSettings({ coldWaitInlineS: 600 }); }
+});

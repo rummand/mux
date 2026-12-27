@@ -70,10 +70,21 @@ moves out, and a copy out under way stops for one.
 ```
 
 - the drive not connected: **503 `storage_offline`**, `wait.reason: "storage_offline"`;
+- a move that stops moving forward (no byte, no phase) for **3 minutes** (`MUX_COLD_STALL_MS`) is given up in words
+  (2026-12-27): every request for it answers **503 `storage_error`** with the reason ("… stopped coming in from the
+  external drive: no progress for 3 min while copying (12.0 of 41.9 GB); the drive may have stopped answering"), the
+  status says `storage.state: "stuck"` with `error` and `wait.reason: "storage_error"`, and the folder keeps the reason
+  until a later move in succeeds. A request never waits "moving in, 0 %" for ever;
 - on a route, the router moves on to its next model while one comes in, as for any model that cannot take the request
   now; `wait` is only there when none could;
 - refused for want of memory or a slot (`memory_busy`, `memory_budget`, `queue_timeout`) while another tenant's
   requests run on the model: `wait.reason: "other_tenant"` with `others` (how many requests, never whose).
+
+A video job that is accepted but sits **queued at 0 %** is not cold storage: the video servers run one job at a time
+across the Mac (`~/.mux/run/video-gpu.lock`). Since 2026-12-27 such a job says whom it waits for in its status
+(`waiting: "waiting for the Mac's video GPU, held by magi-2-preview's job video_… (pid …) for 41 min"`, from the holder's
+`<lock>.holder` record) and fails as **`gpu_busy`** with the holder named after `MUX_VIDEO_LOCK_WAIT_S` (20 min).
+`./deploy/cold-diagnose.sh [model …]` prints both sides on the Mac: the folders and moves, and who holds the lock.
 
 `error.type` stays what it was (`all_models_failed` on a route) so a caller keyed on it keeps working; `error.wait` is
 the new part. The Railway gateway keeps a node's `wait` and Retry-After in its own reply.

@@ -71,6 +71,7 @@ export async function modelStatus(m: Model, tenant: string): Promise<ModelStatus
   let wait: ModelStatus["wait"] = null;
   const eta = typeof storage.eta_s === "number" ? Math.max(1, Math.min(600, storage.eta_s)) : undefined;
   if (storage.state === "unavailable") wait = { reason: "storage_offline" };
+  else if (storage.state === "stuck") wait = { reason: "storage_error", message: String(storage.error ?? "") };
   else if (storage.state === "moving_in") wait = { reason: "moving_in", progress: (storage.progress as number) ?? null, ...(eta ? { retry_after_s: eta } : {}) };
   else if (storage.state === "external") wait = { reason: "external", ...(eta ? { retry_after_s: eta } : {}) };
   else if (busyByOthers) wait = { reason: "other_tenant", others, retry_after_s: 5 };

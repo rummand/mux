@@ -140,6 +140,35 @@ assert call("GET", f"/v1/videos/{e['id']}/content")[0] == 404
 vs.KEEP_S = 3600
 ok("expiry: a finished video is gone (404) once it is past its keep")
 
+# ── the Mac-wide video lock: a job waiting for another server's job says for whom, and gives up in words ──────────────
+import fcntl, subprocess
+lock = os.environ["MUX_VIDEO_GPU_LOCK"]
+holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])   # "another video server", alive
+fd = os.open(lock, os.O_RDWR | os.O_CREAT)
+fcntl.flock(fd, fcntl.LOCK_EX)
+with open(lock + ".holder", "w") as f:
+    json.dump({"pid": holder.pid, "server": "magi-2-preview", "job": "video_other", "since": time.time() - 125}, f)
+vs.LOCK_WAIT_S = 1.5
+_, w, _ = call("POST", "/v1/videos/generations", BASE)
+time.sleep(0.8)
+q = call("GET", f"/v1/videos/{w['id']}")[1]
+assert q["status"] == "queued" and q["waiting"] == f"waiting for the Mac's video GPU, held by magi-2-preview's job video_other (pid {holder.pid}) for 2 min", q
+done = wait_for(w["id"], {"failed"}, 5)
+assert done["error"]["type"] == "gpu_busy" and "gave up" in done["error"]["message"] and "magi-2-preview" in done["error"]["message"], done
+assert "waiting" not in done
+holder.kill(); holder.wait()
+assert vs.lock_holder() is None, "a holder whose process is gone names nobody"
+vs.LOCK_WAIT_S = 30
+_, w2, _ = call("POST", "/v1/videos/generations", BASE)
+time.sleep(0.5)
+assert call("GET", f"/v1/videos/{w2['id']}")[1]["waiting"] == "waiting for the Mac's video GPU, held by another video server's job"
+fcntl.flock(fd, fcntl.LOCK_UN)
+os.close(fd)
+assert wait_for(w2["id"], {"succeeded"})["status"] == "succeeded"
+assert not os.path.exists(lock + ".holder"), "the holder record goes with the lock"
+vs.LOCK_WAIT_S = 1200
+ok("video lock: a queued job names who holds the Mac's GPU, fails as gpu_busy after LOCK_WAIT_S, runs once it is free")
+
 # ── validation ───────────────────────────────────────────────────────────────────────────────────────────────────
 bad = [
     ({"seconds": 0}, "seconds"), ({"seconds": 11}, "seconds"), ({"seconds": "5"}, "seconds"),

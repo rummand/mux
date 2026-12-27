@@ -193,6 +193,10 @@ export interface Move {
   path: string; dir: "in" | "out"; total: number; done: number; startedAt: number | null; queuedAt: number;
   /** Only a copy to the drive can be stopped (the folder is still in place); a delete or a copy in cannot. */
   abort: boolean; phase: "queued" | "copying" | "checking" | "removing";
+  /** When it last moved forward (started, a phase, a chunk): the stall watch's clock. */
+  lastProgress: number;
+  /** Why it was given up for stuck, in words: set by the stall watch, and every request for it hears this at once. */
+  stalled?: string;
   promise: Promise<void>; resolve: () => void; reject: (e: Error) => void;
 }
 const moves = new Map<string, Move>();
@@ -240,7 +244,7 @@ function enqueue(path: string, dir: "in" | "out", total: number): Move {
   let resolve!: () => void, reject!: (e: Error) => void;
   const promise = new Promise<void>((a, b) => { resolve = a; reject = b; });
   promise.catch(() => undefined);
-  const mv: Move = { path, dir, total, done: 0, startedAt: null, queuedAt: now(), abort: false, phase: "queued", promise, resolve, reject };
+  const mv: Move = { path, dir, total, done: 0, startedAt: null, queuedAt: now(), abort: false, phase: "queued", lastProgress: now(), promise, resolve, reject };
   moves.set(path, mv);
   if (dir === "in") {
     // In goes before every out; a copy out under way stops so the drive is free for it
@@ -257,13 +261,14 @@ async function pump() {
   const mv = queue.shift();
   if (!mv) return;
   running = mv;
-  mv.startedAt = now();
+  mv.startedAt = mv.lastProgress = now();
   try {
     if (mv.dir === "in") await doIn(mv); else await doOut(mv);
     mv.resolve();
   } catch (e) {
     const err = e as Error;
-    if (!(err instanceof Aborted)) {
+    if (mv.stalled) { /* the stall watch said why, and has told the waiters */ }
+    else if (!(err instanceof Aborted)) {
       const f = folder(mv.path);
       if (f) { f.error = `${mv.dir === "in" ? "coming in" : "going out"}: ${err.message}`.slice(0, 500); save(f); }
       event("warn", "storage", `${basename(mv.path)} ${mv.dir === "in" ? "could not come in from" : "could not go out to"} the drive: ${err.message}`);
@@ -296,9 +301,10 @@ async function doOut(mv: Move) {
     const room = freeGb(coldRoot()), keep = settings().coldDriveReserveGb;
     if (room < t.bytes / GB + keep) throw new Error(`the drive has ${room.toFixed(0)} GB free; ${(t.bytes / GB).toFixed(0)} GB with ${keep} GB kept free does not fit`);
     mv.phase = "copying";
+    mv.lastProgress = now();
     const part = `${cold}.partial`;
     await fsp.rm(part, { recursive: true, force: true });
-    await copyTree(src, part, (n) => { mv.done += n; }, () => mv.abort);
+    await copyTree(src, part, (n) => { mv.done += n; mv.lastProgress = now(); }, () => mv.abort);
     const diff = manifestDiff(here, await manifest(part));
     if (diff) { await fsp.rm(part, { recursive: true, force: true }); throw new Error(`the copy on the drive does not match (${diff})`); }
     await fsp.rm(cold, { recursive: true, force: true });
@@ -327,9 +333,11 @@ async function doIn(mv: Move) {
   mv.total = t.bytes;
   await makeRoom(t.bytes, f.path);
   mv.phase = "copying";
+  mv.lastProgress = now();
   const part = `${f.path}.partial-in`;
   await fsp.rm(part, { recursive: true, force: true });
-  await copyTree(cold, part, (n) => { mv.done += n; }, () => false);
+  // A move in can be stopped only by the stall watch (stallCheck): nothing else wants a half copy in
+  await copyTree(cold, part, (n) => { mv.done += n; mv.lastProgress = now(); }, () => mv.abort);
   const diff = manifestDiff(there, await manifest(part));
   if (diff) { await fsp.rm(part, { recursive: true, force: true }); throw new Error(`the copy on the internal disk does not match the drive's (${diff})`); }
   if (existsSync(f.path)) await fsp.rm(f.path, { recursive: true, force: true }); // a leftover of an interrupted delete
@@ -361,6 +369,29 @@ async function makeRoom(bytes: number, forPath: string) {
   if (freeGb() < need) throw new Error(`the internal disk has ${freeGb().toFixed(0)} GB free; ${need.toFixed(0)} GB is needed (with the ${settings().diskReserveGb} GB reserve)`);
 }
 
+/**
+ * The stall watch (2026-12-27): a move that has not moved forward for STALL_MS (a drive that stopped answering, a copy
+ * that hangs) is given up in words, so a request never waits "moving in, 0 %" for ever. Its waiters are told why at once,
+ * the folder keeps the reason as its error (the status shows it), a copy in stops at its next chunk, and the moves queued
+ * behind it are told what they wait behind. A file call that never returns cannot be cancelled from Node; the next move
+ * starts when it does, and until then every request for these folders hears the reason rather than waiting.
+ */
+export const STALL_MS = Number(process.env.MUX_COLD_STALL_MS) || 180_000;
+export function stallCheck(at = now()) {
+  const mv = running;
+  if (!mv || mv.stalled || at - mv.lastProgress < STALL_MS) return;
+  const mins = Math.round((at - mv.lastProgress) / 60_000);
+  const what = mv.dir === "in" ? "coming in from" : "going out to";
+  mv.stalled = `${basename(mv.path)} stopped ${what} the external drive: no progress for ${mins || 1} min while ${mv.phase} `
+    + `(${(mv.done / GB).toFixed(1)} of ${(mv.total / GB).toFixed(1)} GB); the drive may have stopped answering (check it is connected and mounted)`;
+  mv.abort = true;
+  const f = folder(mv.path);
+  if (f) { f.error = mv.stalled.slice(0, 500); save(f); }
+  event("warn", "storage", mv.stalled);
+  mv.reject(new Error(mv.stalled));
+  for (const q of queue) if (q.dir === "in") { q.stalled = `${basename(q.path)} waits behind ${basename(mv.path)}, which is stuck: ${mv.stalled}`; q.reject(new Error(q.stalled)); }
+}
+
 // ── what a request does ───────────────────────────────────────────────────────────────────────────────────────────
 
 export class StorageWait extends Error {
@@ -386,6 +417,12 @@ export async function ensureInternal(m: Model): Promise<void> {
     throw new StorageWait(`${m.id} is on the external drive (${coldRoot()}), which is not connected to the Mac`, "storage_offline");
   }
   const mvs = out.map((f) => enqueue(f.path, "in", f.bytes));
+  const stuck = mvs.find((x) => x.stalled);
+  if (stuck) {
+    // Given up: a later request starts afresh once the stuck move has let go of the queue
+    if (moves.get(stuck.path) === stuck && queue.includes(stuck)) { queue.splice(queue.indexOf(stuck), 1); moves.delete(stuck.path); }
+    throw new StorageWait(`${m.id} could not come in from the external drive: ${stuck.stalled}`, "storage_error");
+  }
   const eta = Math.max(...mvs.map(etaOf));
   if (eta <= settings().coldWaitInlineS) {
     try { await Promise.all(mvs.map((x) => x.promise)); return; }
@@ -415,6 +452,8 @@ export function storageState(m: Model) {
   const outs = fs.filter((f) => moves.get(f.path)?.dir === "out");
   const ext = fs.filter((f) => f.state === "external");
   const error = fs.map((f) => f.error).find(Boolean) ?? null;
+  const stuck = ins.map((f) => moves.get(f.path)!.stalled).find(Boolean);
+  if (stuck) return { state: "stuck" as const, bytes, folders: fs.length, error: stuck };
   if (ins.length) {
     const p = progressOf(fs);
     const eta = Math.max(...ins.map((f) => etaOf(moves.get(f.path)!)));
@@ -529,6 +568,7 @@ export function startStorage() {
   if (config.role === "gateway") return;
   setTimeout(() => void tick().catch((e) => event("warn", "storage", (e as Error).message)), 60_000).unref();
   setInterval(() => void tick().catch((e) => event("warn", "storage", (e as Error).message)), 5 * 60_000).unref();
+  setInterval(() => stallCheck(), 15_000).unref();
 }
 
 export const resetStorageForTests = () => { queue.length = 0; moves.clear(); running = null; db.exec("DELETE FROM cold_folders"); };
