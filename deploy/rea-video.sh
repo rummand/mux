@@ -20,6 +20,7 @@
 #   ./deploy/rea-video.sh --batch N…   --run N then --frames N for each, in one job
 #   ./deploy/rea-video.sh --clean      every work folder, frame and the picks file deleted
 # No Gemini, no capsule-cinema, no agent CLI readers: their keys and switches are cleared before every run.
+# mux-lane: gpu; --pick=light; --run=light; --batch=light; --frames=light; --clean=light (only --setup installs; the rest is CPU work in its own venv plus calls to the resident vision model, nothing built, loaded or restarted)
 # Nothing about a video (id, title, channel) is printed; downloads and work go to the external drive (owner's rule).
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

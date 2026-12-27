@@ -10,6 +10,7 @@ the file merges with git's `union` driver (`.gitattributes`), so keep each Log e
 
 ## Log
 
+- 2026-12-27 · (this commit) · rea-video declares its lanes: `--setup` gpu, every other mode light (CPU in its own venv and calls to the resident `vision` model; nothing built, loaded or restarted). Nothing for the owner.
 - 2026-12-27 · (this commit) · **Thread Lab**: PersonaLive's weights fetched by name (hf reads names after `--include` as files), and refused up front when the drive has under 12 GB free. **On the Mac:** `./deploy/lab-personalive.sh --download` once the drive has ~11 GB free (it had 6 GB at 2026-12-27 15:00 UTC).
 - 2026-12-27 · (this commit) · `deploy/restart-mux.sh [--video]`: build mux and restart it with no request in flight; with `--video`, also restart each idle video/lab model server (one with a job is left alone and named). **On the Mac:** nothing; run by the session through ops for the commit before.
 - 2026-12-27 · (this commit) · lipsync `--setup`: files named one by one (`hf download` ignores `--include` once a file is named, so network.onnx was skipped). No step for the owner.
