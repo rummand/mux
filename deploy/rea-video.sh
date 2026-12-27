@@ -115,9 +115,17 @@ EOF
   ID=$(js "const p=j[$N-1]; if(!p) process.exit(3); console.log(p.id)" < "$PICKS") || { echo "✗ no pick $N"; exit 1; }
   W="$WORK/$N"; rm -rf "$W"; mkdir -p "$W"; chmod 700 "$W"
   echo "→ download (≤ 720p)"
-  "$YTDLP" -q --no-warnings --ignore-config --no-playlist --no-embed-metadata --no-write-info-json \
-    -f "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]/b" \
-    --merge-output-format mp4 -o "$W/v.%(ext)s" "https://www.youtube.com/watch?v=$ID" >/dev/null 2>&1 </dev/null || { echo "✗ no download"; rm -rf "$W"; exit 1; }
+  # with sound first (beats, pacing); then the video alone, the form the pose work downloads reliably
+  for F in "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b[height<=720]" \
+           "bv*[height<=720][ext=mp4]/bv*[height<=720]"; do
+    "$YTDLP" -q --no-warnings --ignore-config --no-playlist --no-write-info-json -f "$F" --merge-output-format mp4 \
+      -o "$W/v.%(ext)s" "https://www.youtube.com/watch?v=$ID" >"$W/dl.txt" 2>&1 </dev/null && break
+    # the reason, with the video's id and any address cut out
+    tail -2 "$W/dl.txt" | sed -e "s/$ID/<id>/g" -e 's#https\{0,1\}://[^ ]*#<url>#g' | cut -c1-200 | sed 's/^/  yt-dlp: /'
+    rm -f "$W"/v.*
+  done
+  rm -f "$W/dl.txt"
+  ls "$W"/v.* >/dev/null 2>&1 || { echo "✗ no download"; rm -rf "$W"; exit 1; }
   V=$(ls "$W"/v.* 2>/dev/null | head -1); [ -n "$V" ] || { echo "✗ no video"; exit 1; }
   ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate -show_entries format=duration -of csv=p=0 "$V" | tr '\n' ' ' | sed 's/^/  /'; echo
   KEY_ID=
