@@ -5,7 +5,7 @@ only, never the closed Pro build**) on the Mac Studio as a voice backend behind 
 fictional character) with Qwen3-TTS VoiceDesign. This step is a **local-only test**: no mux model, no route, no tenant,
 no launchd agent, no Railway. Whether and how it becomes a mux route is for the Thread proposal to decide.
 
-Script: `deploy/voicestudio.sh` (`--install`, `--test`, `--put-ref`, `--clone`). Clients: `server/voice/voicestudio_elin.py` (designed voices), `server/voice/voicestudio_clone.py` (cloned voices).
+Script: `deploy/voicestudio.sh` (`--install`, `--test`, `--put-ref`, `--clone`, `--bench-install`, `--bench`). Clients: `server/voice/voicestudio_elin.py` (designed voices), `server/voice/voicestudio_clone.py` (cloned voices), `server/voice/voicestudio_bench.py` + `elin-sv188.json` (every engine on the owner's pick).
 
 ## Vetting (before anything ran)
 
@@ -47,10 +47,13 @@ VoiceStudio's own records are `backend/config/model_licenses.json`. What matters
 | Qwen3-TTS 12Hz 1.7B Base (cloning) — mlx-community bf16 conversion | Apache-2.0 | **yes** (Elin, cloned) |
 | AudioSeal (Meta) watermark | MIT | yes, marks every take |
 | mlx-audio (Blaizzy) | MIT | yes (the engine) |
-| OmniVoice (k2-fsa), VoiceStudio's default | code Apache-2.0; **weights CC BY-NC**; its audio tokenizer carries Boson Higgs Audio 2 and Meta Llama 3 community terms | no (not downloaded) |
-| IndexTTS 2.5 (bilibili) | "other" (bilibili IndexTTS licence; read before use) | no |
-| CosyVoice 3 0.5B (FunAudioLLM) | Apache-2.0 | no |
-| VoxCPM2 (OpenBMB) | Apache-2.0 | no |
+| OmniVoice (k2-fsa), VoiceStudio's default — mlx-community bf16 conversion (`8fb0b75`) | code Apache-2.0; **weights CC BY-NC** (README: "due to constraints from its training data (e.g., Emilia)"); its audio tokenizer carries Boson Higgs Audio 2 and Meta Llama 3 community terms. Allowed under the owner's research rule; if output is ever sold, ask the owner first | **yes** (bench; best-2) |
+| IndexTTS 2.5 (bilibili), VoiceStudio's installer (source `bf2e967`, weights `d0aa86e`) | **bilibili Model Use License Agreement** (read 2026-12-27): worldwide, non-exclusive, royalty-free; a separate licence only above 100 M monthly users or RMB 1 bn revenue (§2.2); keep notices and a copy of the agreement with every copy (§3.4b); outputs may not train other models except IndexTTS itself or non-commercial models (§3.4c); a published derivative carries the disclaimer of §4.1a; no high-risk use (§4.2); BigVGAN v2 (NVIDIA, MIT) and w2v-BERT 2.0 (Meta, MIT) inside | installed on the drive; **not run** (VoiceStudio wants its terms accepted locally first; see below) |
+| Fun-CosyVoice3 0.5B-2512 (FunAudioLLM), VoiceStudio's installer (source `074ca6d`, weights `29e01c4`) | Apache-2.0 | **yes** (bench) |
+| VoxCPM2 (OpenBMB) — mlx-community bf16 conversion (`a7fb80d`) | Apache-2.0 | **yes** (bench; **best-1**) |
+| Chatterbox Multilingual V3 (Resemble AI) — mlx-community conversion (`0356577`) + S3TokenizerV2 (`e0c9886`) | MIT | yes (bench) |
+| SpeechBrain ECAPA-TDNN `spkrec-ecapa-voxceleb` (measuring only, off the Mac) | Apache-2.0 | yes (similarity) |
+| faster-whisper `medium.en` (Systran CTranslate2 of OpenAI Whisper; measuring only) | MIT | yes (word error rate) |
 | Kokoro 82M | Apache-2.0 | no (mux already serves it via Nexus) |
 | Fish Audio Drama 3 | Fish Audio Community License | no |
 
@@ -137,6 +140,114 @@ calmer, ask for `speed` < 1. **What we learned:** a pitch/formant change removes
 every changed take must be marked again before it leaves; done here, and any later pipeline must do the same. How much
 Swedish or Norwegian accent survives in the English was not measured (no accent classifier); the owner judges by ear.
 Spares if none fits: NST speaker 905 (Swedish, Västra sydsverige, 30), NVCC's five women (Norwegian, 48 kHz, CC0).
+
+## Elin's voice: NST speaker 188, every engine (2026-12-27)
+
+Owner picked `sv-nst-f188` and said: *"Swedish original needs to sound exactly the same in English."* So: **no pitch or
+formant change**, the clone as the engine makes it, her Swedish accent carried as far as the engine carries it. Every
+take keeps VoiceStudio's AudioSeal mark (checked on every take, and again on the MP3s).
+
+### References
+
+From the same NST session (`se15x188-11081999-1453`, read sentences only, flags clean), streamed from nb.no until that
+session's folder had passed (≈450 MB read, nothing else kept; only file name, transcript and quality flags read from
+the metadata, never her personal fields). Each sentence: mean removed, trimmed (35 dB), 10 ms fades, levelled to the
+same active level; joined with 0.3 s pauses; the whole to −20 LUFS (peak ≤ 0.89, no clipping); **16 kHz kept** (the
+source rate). The cuts and gains are in `server/voice/elin-sv188.json`, and `--bench` rebuilds the clips on the Mac
+from nb.no bit for bit (md5 checked: short `637fe8d1…`, mid `33bbfc30…`, long `cd250274…`).
+
+| Reference | Sentences | Length |
+| --- | --- | --- |
+| short ("best") | 3, chosen by speaker-embedding closeness to her held-out centroid and SNR | 12.0 s |
+| mid | short + 3 more | 24.4 s |
+| long | 9 | 46.5 s |
+
+**Held out** for measuring: 12 other sentences of hers (50.8 s), never in any reference. **Ceiling**: one of her own
+real Swedish sentences against the centroid of the other eleven: cosine **0.90** mean (0.87 min); two of her sentences
+against each other: 0.83 mean. Her own prosody (held-out, pYIN): median pitch **190 Hz**, p10–p90 170–247 Hz (7.0
+semitones); articulation rate **5.0 syllables/s** (pauses ≥ 150 ms left out; 4.9 with them), 2.7 Swedish words/s.
+
+Bandwidth extension (16 → 24/48 kHz) was **not run**: VoiceStudio has none, and the similarity measure (ECAPA works at
+16 kHz) cannot see the band above 8 kHz, so no measured gain was possible; see "what limits similarity".
+
+### Engines and modes (jobs 20261227-be9790 and 20261227-432cc6; 3–5 seeds each on line 1, one on line 2)
+
+Line 1: "Okay, so this is the one I've been waiting for. Feel this fabric — it's so soft. Let me try it on." Line 2:
+"I wasn't sure about the color at first, but in this light it looks almost like the sea back home. Do you think it's
+too long? Maybe if I roll the sleeves up a little, it would work with my boots."
+
+- Qwen3-TTS 1.7B Base (mlx-audio): ICL (clip + its transcript) and x-vector only (clip, no transcript), each reference.
+- VoxCPM2 (mlx-audio, 48 kHz): reference mode; *combined* mode (a reference clip plus a prompt clip with its words to
+  continue from), with the short clip as the prompt and the short, mid or long clip as the reference.
+- OmniVoice (mlx-audio): clip + transcript, short and mid.
+- Chatterbox Multilingual V3 (mlx-audio, `lang_code=en`, exaggeration 0.5, cfg 0.5 and 0.3; it reads ≤ 10 s of the clip).
+- CosyVoice 3 (VoiceStudio's sidecar via `/generate`, `effect_preset=raw`, no denoise): zero-shot (clip + transcript)
+  short/mid/long, and cross-lingual (clip only).
+- IndexTTS 2.5: installed by VoiceStudio's installer, but `/generate` answered 403 `model_licence_required` (VoiceStudio
+  wants its terms accepted in Model Catalogue). Accepting them from the script was refused by the agent's permission
+  system, so it was **not measured**. To include it: accept the IndexTTS 2.5 terms in VoiceStudio's Model Catalogue on the
+  Mac (terms summarised above), then `BENCH_ONLY=idx-short ./deploy/voicestudio.sh --bench`.
+
+The mlx-audio engines run in VoiceStudio's locked venv (mlx-audio 0.5.0) in-process, so modes `/generate` does not offer
+(x-vector, VoxCPM2's combined mode) could be tried; each such take is marked with VoiceStudio's own `embed_watermark`.
+
+### Results (sorted by similarity; sim = ECAPA cosine to her held-out centroid, ceiling 0.90)
+
+| config | takes | sim (mean) | min–max | intellig. | f0 med | f0 range st | syl/s | >8 kHz dB | peak | clip | wm |
+| voxcpm-comb-long | 4 | 0.859 | 0.85–0.87 | 100.0% | 209 | 7.0 | 4.17 | -17 | 0.99 | 0.0e+00 | yes |
+| cosy-zs-mid | 4 | 0.856 | 0.85–0.86 | 86.1% | 201 | 6.6 | 5.70 | -32 | 1.00 | 1.5e-05 | yes |
+| omni-mid | 4 | 0.828 | 0.79–0.85 | 95.7% | 221 | 9.4 | 4.37 | -36 | 0.80 | 0.0e+00 | yes |
+| voxcpm-comb-mid | 4 | 0.826 | 0.79–0.86 | 99.4% | 206 | 6.3 | 4.34 | -17 | 0.99 | 0.0e+00 | yes |
+| voxcpm-comb-short | 7 | 0.822 | 0.80–0.85 | 99.7% | 211 | 8.1 | 4.18 | -18 | 0.99 | 0.0e+00 | yes |
+| voxcpm-ref-long | 7 | 0.817 | 0.77–0.87 | 97.9% | 204 | 6.9 | 4.69 | -17 | 1.00 | 4.2e-06 | yes |
+| omni-short | 7 | 0.813 | 0.76–0.85 | 100.0% | 218 | 12.5 | 4.47 | -36 | 0.95 | 0.0e+00 | yes |
+| qwen-icl-long | 4 | 0.806 | 0.74–0.85 | 100.0% | 199 | 7.5 | 4.47 | -31 | 0.68 | 0.0e+00 | yes |
+| cosy-zs-short | 7 | 0.805 | 0.72–0.85 | 97.9% | 205 | 7.8 | 4.68 | -32 | 1.00 | 4.3e-06 | yes |
+| qwen-icl-mid | 4 | 0.782 | 0.71–0.84 | 98.2% | 188 | 5.6 | 4.86 | -34 | 0.83 | 0.0e+00 | yes |
+| voxcpm-ref-mid | 4 | 0.778 | 0.70–0.82 | 100.0% | 204 | 7.5 | 4.73 | -15 | 1.00 | 6.5e-06 | yes |
+| cbx-short-cfg3 | 4 | 0.719 | 0.67–0.77 | 98.8% | 210 | 7.7 | 5.05 | -40 | 0.99 | 0.0e+00 | yes |
+| voxcpm-ref-short | 4 | 0.674 | 0.61–0.74 | 99.4% | 206 | 5.8 | 4.39 | -15 | 0.93 | 0.0e+00 | yes |
+| cbx-short | 4 | 0.668 | 0.63–0.72 | 100.0% | 217 | 8.0 | 5.70 | -38 | 0.91 | 0.0e+00 | yes |
+| cosy-zs-long | 4 | 0.645 | 0.61–0.68 | 98.2% | 184 | 19.4 | 3.42 | -34 | 1.00 | 5.2e-06 | yes |
+| qwen-xvec-long | 4 | 0.633 | 0.52–0.73 | 100.0% | 194 | 6.6 | 4.12 | -64 | 0.87 | 0.0e+00 | yes |
+| cosy-cross-short | 4 | 0.626 | 0.57–0.66 | 97.0% | 205 | 12.8 | 3.95 | -33 | 1.00 | 5.2e-06 | yes |
+| qwen-xvec-short | 4 | 0.571 | 0.49–0.68 | 100.0% | 199 | 8.6 | 4.59 | -65 | 0.85 | 0.0e+00 | yes |
+| qwen-icl-short | 4 | 0.423 | 0.05–0.84 | 99.4% | 194 | 6.9 | 4.94 | -70 | 0.85 | 0.0e+00 | yes |
+
+Intelligibility = 1 − word error rate (faster-whisper medium.en, case and punctuation ignored, "ok" = "okay"). syl/s =
+articulation rate (her 5.0). ">8 kHz dB" = share of energy above 8 kHz (her source has none).
+
+### Choice
+
+1. **VoxCPM2, combined mode, long reference + short prompt** (`voxcpm-comb-long`): highest mean similarity **0.859**
+   (0.85–0.87 over 4 takes, the steadiest), 100 % intelligible, pitch 192–221 Hz, 7.0 semitones of range like hers,
+   3.9–4.4 syl/s, full band at 48 kHz. Take: seed 2701 (line 1 0.853 at 192 Hz, her pitch; line 2 0.872).
+2. **OmniVoice, mid reference** (`omni-mid`): 0.828 mean, 95.7 % intelligible (one line-2 take dropped a sentence); take
+   seed 42 (0.854, every word, 202 Hz). Weights CC BY-NC (fine under the research rule).
+
+CosyVoice 3 with the mid reference reached the same similarity (0.856) but failed the 95 % bar (86 %: it dropped "Okay"
+and a sentence, and rushed line 2 to 8 syl/s); with the 46 s clip it fell to 0.65 (CosyVoice wants prompts under ~30 s).
+Qwen3 Base was best with the long clip (0.81); with the 12 s clip it was unstable (one seed collapsed to another voice,
+0.05) and x-vector mode was far off (0.57–0.63). Chatterbox: 0.67–0.72.
+
+**Pace:** the chosen clones are not faster than her. By syllables, her read Swedish is 5.0 syl/s; the configurations'
+medians are 4.1–4.9 syl/s, except CosyVoice-mid and Chatterbox (5.1–5.7); the earlier "brisk 3.9 words/s" came from counting English words, which are shorter than
+Swedish ones. No speed change was made.
+
+### What limits similarity
+
+- **Cross-language.** The ceiling (0.90) is Swedish against Swedish; the clones speak English, and speaker embeddings
+  carry some language. The best clone (0.86–0.87) is close to that ceiling.
+- **The 16 kHz, 1999 head-worn source.** Nothing above 8 kHz: the engines that copy the clip's spectrum (Qwen, CosyVoice,
+  OmniVoice, Chatterbox) give dull tops (−31 to −40 dB above 8 kHz; Qwen x-vector −64), VoxCPM2 makes its own top band
+  (−17 dB). The similarity measure works at 16 kHz and cannot judge that band; the ear can.
+- **Read speech.** Her clips are read-aloud dictation sentences; the clones inherit that reading prosody.
+- **Seeds.** Single takes vary ±0.05; pick takes by measurement, as here.
+- **Accent** was not measured (no accent classifier); judge by ear.
+
+Files (agent scratchpad): `best-1-voxcpm2.mp3`, `best-1-voxcpm2-line2.mp3`, `best-2-omnivoice.mp3`,
+`original-sv188-swedish.mp3` (the 12 s reference, her real voice, not watermarked). MP3s 192 kb/s at about −18 LUFS by a
+plain gain, peak ≤ 0.94, no clipping, AudioSeal detected 1.00 on each clone MP3.
 
 ## AI-speech labelling (proposal, not built)
 
