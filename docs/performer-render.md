@@ -74,10 +74,78 @@ POST /v1/scenes/performances/{id}/cancel → { id, status }
   below 19 %, all above 14 %), on the body and every proxy (eyes, teeth, tongue, brows, lashes), keyed every frame:
   R = Rz(yaw) · Rx(−pitch) · Ry(roll). Chosen over MPFB's default rig (a ~160-bone MakeHuman skeleton whose weights
   would also have to be bound to each proxy) because it is a few dozen lines, needs no rigging step, keeps the shoulders
-  still and leaves the face units alone (shape keys come before the armature). It does not bend the spine; a full-body
-  Performer will need MPFB's rig.
+  still and leaves the face units alone (shape keys come before the armature). It does not bend the spine; a take with
+  a body uses the game_engine skeleton instead (below).
 - Nothing of a take is logged: not its tracks, not its values. The keys live in the job's `job.json`, deleted when
   Blender ends; the frames are deleted once the mp4 is made; the mp4 is kept 1 hour.
+
+## Full-body acting takes: face and body together (2026-12-27)
+
+The owner said go: *one take carries both*, so Thread's Act it can send a full-body acting take (the catwalk while
+smiling) to LTX. A take may add a body and a body shape to its face tracks:
+
+```
+POST /v1/scenes/performances
+{ take: {
+    fps, seconds, tracks: { <ARKit>…, "head.yaw|pitch|roll"…, "gaze.x|y"… },   // as above; optional with a body
+    body: { motion: "cmu-142_18" | "learned-<16 hex>",    // an id from GET /v1/scenes/motions (docs/motion.md)
+            start?: seconds into the motion,               // learned clips; a CMU id without start is cut to its
+                                                           //   straightest walking stretch long enough for the take
+            rate?: 0.5–2 (default 1),                      // played this much faster
+            on_spot?: false }                              // true: the travel taken out (sway and bob kept), as
+        | { clip: { format: "mux.motion/1", … }, on_spot? },  //   Thread's inPlace preview; the feet then glide
+    body_shape?: { macros: { gender, age, muscle, weight, height, proportions, cupsize, firmness: 0..1,
+                             race: { african, asian, caucasian } },     // weights, normalised
+                   targets: { shoulders, chest, waist, hips, thighs, calves, upperArms, neck, upperLegLength,
+                              lowerLegLength, upperArmLength, lowerArmLength, neckHeight: -1..1 } } },
+  size: "1344x768",           // default with a body
+  framing: "full-body",       // default with a body | "medium" (hips up) | "head-and-shoulders" | "face"
+  quality: "final" | "draft" }
+→ the same job, status, video and cancel as above; stats add body: {motion, rate, on_spot, start?}
+```
+
+- **What Thread sends: the motion's id (with start, rate, on_spot), not its baked body keys.** Thread already stores
+  them on the take (`take.motion: {id, start, rate}`, `inPlace`). mux owns the retarget, so the render gets every
+  bone of the real capture. Thread's baked keys (hipsY, spine bend, twist and side, hand and foot targets) are IK goals
+  that would need Thread's own solver re-written in Blender. A take that carries them as tracks gets a 400:
+  `take.tracks.hipsY is one of Thread's body keys: send the motion itself as take.body {motion, start, rate, on_spot}`.
+  A body Thread has made itself (not from the library) goes as `body.clip` in `mux.motion/1`.
+- **In the render** (`render_walk.py`, MPFB's MakeHuman with the game_engine skeleton, the body Thread's Performer
+  uses):
+  - The clip drives the skeleton (`motion_lib.retarget`: joint limits, clean feet, arms clear of the hips).
+  - The ARKit tracks drive the faceunits01 shapes on the full body and on its eyes, teeth and tongue, with the same
+    gain as the head render.
+  - `head.*` turns add to the clip's own neck and head (`motion_lib.add_head`). They are turned in the chest's frame
+    (so a yaw is a look to her left whichever way she walks), shared 40 % neck and 60 % head, then held to the
+    Performer's neck and head range.
+  - Gaze moves the eyes as above.
+  - A take with face tracks fails, saying so, if the faceunits01 pack is missing; it never renders a still face.
+- **The body's shape**: `body_shape` is applied as MakeHuman's macro dials, then its region targets (body fit's
+  lengths and girths, `body_model.TARGETS`), before the skeleton is fitted, so the bones follow the fitted body.
+  - Names are as `export_body.py` and Thread's body dials use them: macros by MakeHuman's names, targets by body fit's
+    handle names. The old fit names (shoulder, upperleg, lowerleg, upperarm, lowerarm, neck) are not accepted; they
+    are shoulders, upperLegLength, lowerLegLength, upperArmLength, lowerArmLength, neckHeight.
+  - An age under 18 (0.34375) is a 400, never raised quietly.
+  - Without `body_shape` she is MPFB's default body: the same one `face-rig.sh --export-body` exports with no job.
+  - `body_shape` without a body is a 400; the head-and-shoulders Performer keeps its own body.
+- **Framing with a body**:
+  - `full-body`: a 35 mm dolly 4 m in front, following the hips.
+  - `medium`: 50 mm, 1.15 m of her in view (about the hips up), following the chest.
+  - `head-and-shoulders`: 85 mm, 0.55 m, following the neck.
+  - `face`: 85 mm, 0.34 m, following the head.
+  - Each camera is level and smoothed over half a second.
+  - `full-body` and `medium` without a body are 400s.
+- **Checks** (`performance_lib.validate`, before anything runs, 400 naming the field):
+  - `take.body.on_spot must be true or false`
+  - `take.body_shape.macros.age is under 18 years`
+  - `take.body_shape.targets.upperleg is not a target: …`
+  - `take.body_shape.macros.height must be from 0 to 1`
+  - `framing medium goes with take.body`
+  - Every face track check above still applies.
+- **Memory, queue, cancel and watchdog** are the scene server's, as for every take.
+- **Deploy and try**: `./deploy/motion.sh --act [framing=medium] [size=…] [quality=draft]` reloads the scene server
+  (once no job runs) and renders `server/rig/fixtures/act_catwalk_smile.json` through this Mac's mux. The env
+  `ACT_BODY_SHAPE` (a body shape's JSON, never printed) shapes the body.
 
 ## Measured on the Mac
 

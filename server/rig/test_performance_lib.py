@@ -60,6 +60,8 @@ class Validate(unittest.TestCase):
             (ask(size="big"), "size must be"),
             (ask(framing="waist"), "framing must be one of"),
             (ask(framing="full-body"), "full-body goes with take.body"),
+            (ask(framing="medium"), "medium goes with take.body"),
+            (ask({"spineBend": [[0, 5]]}), "take.tracks.spineBend is one of Thread's body keys"),
             (ask(quality="ultra"), "quality must be one of"),
         ]
         for body, words in cases:
@@ -158,6 +160,50 @@ class Gain(unittest.TestCase):
         self.assertEqual(PL.shape_value("tongueOut", 1), 3.0)
         self.assertEqual((PL.slider_top("jawOpen"), PL.slider_top("tongueOut")), (2.0, 3.0))
         self.assertTrue(math.isclose(PL.GAIN, 1.6))
+
+
+class Body(unittest.TestCase):
+    def take(self, **kw):
+        t = {"fps": 24, "seconds": 2, "body": {"motion": "cmu-142_18", "rate": 1.25},
+             "tracks": {"mouthSmileLeft": [[0, 0.2], [2, 0.8]], "head.yaw": [[0, 0], [2, -10]]}}
+        t.update(kw)
+        return {"take": t}
+
+    def test_face_and_body_together(self):
+        r = PL.validate(self.take(body_shape={"macros": {"gender": 0, "age": 0.51, "race": {"caucasian": 2}}, "targets": {"neckHeight": 0.02}}))
+        self.assertEqual((r["framing"], r["size"]), ("full-body", [1344, 768]))
+        self.assertEqual(r["body"], {"motion": "cmu-142_18", "rate": 1.25, "on_spot": False})
+        self.assertEqual(r["body_shape"]["macros"]["race"], {"african": 0.0, "asian": 0.0, "caucasian": 1.0})
+        spec = PL.body_job_spec(r, "/tmp/x", {"frames": 48})
+        self.assertEqual((len(spec["keys"]), len(spec["head"])), (48, 48))
+        self.assertAlmostEqual(spec["head"]["48"][0], -10 * 47 / 48, places=3)   # frame i is at (i - 1) / fps
+        self.assertEqual((spec["macros"]["gender"], spec["targets"]), (0.0, {"neckHeight": 0.02}))
+        self.assertEqual((spec["lens"], spec["camera_distance"]), (35, 4.0))
+        for fr in ("medium", "head-and-shoulders", "face"):
+            spec = PL.body_job_spec(PL.validate({**self.take(), "framing": fr}), "/tmp/x", {})
+            self.assertIn(spec["aim"], ("spine_03", "neck_01", "head"))
+        spec = PL.body_job_spec(PL.validate(self.take(tracks={})), "/tmp/x", {})
+        self.assertNotIn("keys", spec)
+        self.assertEqual((spec["macros"], spec["targets"]), ({}, {}), "no shape: the default body")
+
+    def test_shape_checks(self):
+        for shape, words in (({"macros": {"age": 0.3}}, "under 18"), ({"macros": {"height": 1.2}}, "macros.height must be from 0 to 1"),
+                             ({"macros": {"tall": 1}}, "macros.tall is not a dial"), ({"targets": {"hips": 2}}, "targets.hips must be from -1 to 1"),
+                             ({"targets": {"shoulder": 0.1}}, "targets.shoulder is not a target"), ({"pose": {}}, "body_shape.pose"),
+                             ({"macros": {"race": {"martian": 1}}}, "macros.race")):
+            with self.assertRaises(PL.BadInput) as c:
+                PL.validate(self.take(body_shape=shape))
+            self.assertIn(words, str(c.exception))
+
+    def test_names_match_body_model(self):
+        try:
+            import body_model as BM
+        except ImportError:
+            self.skipTest("numpy is not here")
+        self.assertEqual(PL.SHAPE_MACROS, BM.MACROS)
+        self.assertEqual(PL.SHAPE_RACES, BM.RACES)
+        self.assertEqual(set(PL.SHAPE_TARGETS), set(BM.TARGETS))
+        self.assertEqual(PL.AGE_FLOOR, BM.AGE_FLOOR)
 
 
 if __name__ == "__main__":

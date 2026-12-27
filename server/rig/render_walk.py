@@ -5,9 +5,14 @@
 # and stays inside the Performer's joint limits: feet planted on one line (two-bone IK solved here, knees bend forward),
 # hips sway and drop toward the swing side, shoulders counter-turn, arms swing opposite the legs, the head looks ahead.
 # Clay render with Eevee, like render_performance.py. Usage: Blender -b --python render_walk.py -- job.json
+# With a clip (job "clip": motion_lib's mux.motion/1) the clip drives the skeleton instead (docs/motion.md); a
+# performance take with a body (performance_lib.body_job_spec) adds "keys" {frame: {arkit: weight}} for the face's
+# ARKit shapes (MPFB's faceunits01, on the body and its eyes, teeth, tongue), "head" {frame: [yaw, pitch, roll]}
+# added to the clip's neck and head, "targets" {region target: -1..1} on top of "macros", "on_spot" and "framing".
 import bpy, sys, os, glob, json, math
 from importlib import import_module
 from mathutils import Vector, Matrix, Quaternion
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 def say(*a): print("MUX", *a, flush=True)
 job = json.load(open(sys.argv[sys.argv.index("--") + 1]))
 OUT = job["out"]; FPS = int(job.get("fps", 24)); SECONDS = float(job.get("seconds", 5)); N = int(round(FPS * SECONDS))
@@ -27,19 +32,36 @@ for k, v in (job.get("macros") or {}).items():
     else: md[k] = v
 say("macros", json.dumps(md))
 h = HS.create_human(macro_detail_dict=md)
+# region targets (body fit's lengths and girths) before the rig, so the skeleton is fitted to the shaped body
+TARGETS = job.get("targets") or {}
+if TARGETS:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import body_model as BM
+    tdir = os.path.join(LS.get_mpfb_data(), "targets")
+    for name, v in TARGETS.items():
+        if not v: continue
+        rel = BM.TARGETS[name][1 if v > 0 else 0]
+        TS.load_target(h, os.path.join(tdir, rel + ".target.gz"), weight=abs(float(v)), name=os.path.basename(rel))
+    say("targets", json.dumps(TARGETS))
 rig = HS.add_builtin_rig(h, "game_engine")
 ud = LS.get_user_data()
 def proxy(sub, kind, want):
     hits = sorted(glob.glob(os.path.join(ud, sub, "**", "*.mhclo"), recursive=True))
     pick = next((x for x in hits if want in os.path.basename(x)), None)
     if pick: HS.add_mhclo_asset(pick, h, asset_type=kind, subdiv_levels=0); return os.path.basename(pick)
-for sub, kind, want in (("eyes", "Eyes", "high-poly"), ("eyebrows", "Eyebrows", "eyebrow001"), ("eyelashes", "Eyelashes", "eyelashes01")):
+FACE_KEYS = {int(f): v for f, v in (job.get("keys") or {}).items()}
+for sub, kind, want in (("eyes", "Eyes", "high-poly"), ("eyebrows", "Eyebrows", "eyebrow001"), ("eyelashes", "Eyelashes", "eyelashes01")) + (
+        (("teeth", "Teeth", "teeth_base"), ("tongue", "Tongue", "tongue01")) if FACE_KEYS else ()):
     proxy(sub, kind, want)
 hair = None
 for want in job.get("hair", ["bun", "ponytail"]):
     hair = proxy("hair", "Hair", want)
     if hair: break
 say("hair", hair or "none")
+if FACE_KEYS:                                              # the 52 ARKit face shapes, on the body and moved to its proxies
+    FS = import_module(M + ".services.faceservice").FaceService
+    FS.load_targets(h, load_microsoft_visemes=False, load_meta_visemes=False, load_arkit_faceunits=True)
+    FS.interpolate_targets(h)
 
 # --- materials, room, camera, lights ---------------------------------------------------------------------------------
 def mat(name, rgb, rough=0.6):
@@ -47,9 +69,11 @@ def mat(name, rgb, rough=0.6):
     b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (*rgb, 1); b.inputs["Roughness"].default_value = rough
     return m
 clay, dark, room = mat("clay", (0.42, 0.42, 0.42)), mat("dark", (0.06, 0.06, 0.06), 0.4), mat("room", (0.30, 0.30, 0.31), 0.8)
+teeth_m, tongue_m = mat("teeth", (0.7, 0.7, 0.68), 0.35), mat("tongue", (0.36, 0.3, 0.3), 0.5)
 for o in [o for o in bpy.data.objects if o.type == "MESH"]:
     n = o.name.lower()
-    o.data.materials.clear(); o.data.materials.append(dark if any(k in n for k in ("eye", "high-poly", "brow", "lash")) else clay)
+    o.data.materials.clear()
+    o.data.materials.append(teeth_m if "teeth" in n else tongue_m if "tongue" in n else dark if any(k in n for k in ("eye", "high-poly", "brow", "lash")) else clay)
 def box(name, x, y, z, sx, sy, sz, m=room):
     bpy.ops.mesh.primitive_cube_add(size=1, location=(x, y, z)); o = bpy.context.object; o.name = name
     o.scale = (sx, sy, sz); o.data.materials.append(m); return o
@@ -134,9 +158,16 @@ if CLIP:
     import motion_lib as ML
     clip = json.load(open(CLIP)) if isinstance(CLIP, str) else CLIP
     ML.check_clip(clip, "clip")
+    if job.get("on_spot"):
+        clip = ML.on_spot(clip)
     rest = {b.name: {"parent": b.parent.name if b.parent else None, "head": list(AW @ b.head_local), "tail": list(AW @ b.tail_local),
                      "matrix": [list(r) for r in (AW.to_3x3() @ b.matrix_local.to_3x3())]} for b in bones}
-    T, frames, notes = ML.retarget(clip, rest, feet=job.get("clean_feet", True), limits=job.get("limits", True))
+    T, frames, notes = ML.retarget(clip, rest, feet=job.get("clean_feet", not job.get("on_spot")), limits=job.get("limits", True))
+    HEAD = {int(f): v for f, v in (job.get("head") or {}).items()}
+    for f, fr in enumerate(frames, 1):
+        if f in HEAD:
+            ML.add_head(T, fr, *HEAD[f], notes=notes, limits=job.get("limits", True))
+    if HEAD: say("head", len(HEAD), "frames turned; held", notes.get("head_held", 0))
     say("clip", clip.get("id", "?"), clip["frames"], "frames at", clip["fps"], "fps; scale", notes["scale"], "held", notes["held"],
         "slide removed (cm, worst)", notes["slide_cm"], "lifted", notes["lifted"], "slide after (cm)", ML.foot_slide(T, frames, clip))
     if clip["fps"] != FPS:
@@ -148,6 +179,15 @@ if CLIP:
         return [sum(v[max(0, i - k):i + k + 1]) / len(v[max(0, i - k):i + k + 1]) for i in range(len(v))]
     ys, xs = smooth(ys, FPS // 2), smooth(xs, FPS)
     scn.frame_end = N
+    AIM = job.get("aim")                                  # a closer framing: the camera follows a bone's head, level
+    if AIM:
+        heads = [T.fk(fr["rot"], fr["pelvis"])[AIM] for fr in frames[:N]]
+        ax, ay, az = (smooth([p[i] for p in heads], FPS // 2) for i in range(3))
+        az = [z + float(job.get("aim_dz", 0)) for z in az]
+        cd.sensor_fit = "VERTICAL"; cd.sensor_height = 24
+        dist = float(job["view_m"]) * cd.lens / 24
+        cam.rotation_euler = (math.radians(90), 0, 0)
+        say("framing", job.get("framing"), "aim", AIM, "distance %.2f m" % dist)
     for f in range(1, N + 1):
         fr = frames[f - 1]
         lp = ML.local_pose(T, fr["rot"], fr["pelvis"])
@@ -159,6 +199,8 @@ if CLIP:
             cam.location = (cam_d + 1.0, ys[f - 1], cam_z)
             for o in bpy.data.objects:                    # through the glass side: no frames or curtains in the way
                 if o.name.startswith(("mullion", "curtain", "sill")): o.hide_render = True
+        elif AIM:
+            cam.location = (ax[f - 1], ay[f - 1] - dist, az[f - 1])
         else:
             cam.location = (xs[f - 1], ys[f - 1] - cam_d, cam_z)
         cam.keyframe_insert("location", frame=f)
@@ -198,10 +240,33 @@ else:
 for o in meshes:
     for m in o.modifiers:
         if m.type == "ARMATURE": m.show_viewport = True
+if FACE_KEYS:                                              # the face, keyed every frame with the Performer's gain
+    import performance_lib as PL
+    gain = float(job.get("gain", PL.GAIN)); used = sorted({u for w in FACE_KEYS.values() for u in w})
+    hit = 0
+    def find(o, u):                                        # MPFB may prefix a unit's name (as render_performance.py finds it)
+        a = u.lower()
+        for kb in o.data.shape_keys.key_blocks:
+            n = kb.name.lower()
+            if n == a or n.endswith("-" + a) or n.endswith(a): return kb
+        return None
+    for o in [o for o in bpy.data.objects if o.type == "MESH" and o.data.shape_keys]:
+        for u in used:
+            kb = find(o, u)
+            if kb is None: continue
+            kb.slider_max = PL.slider_top(u); hit += 1
+            for f in sorted(FACE_KEYS):
+                if f > scn.frame_end: break
+                kb.value = PL.shape_value(u, FACE_KEYS[f].get(u, 0.0), gain); kb.keyframe_insert("value", frame=f)
+    say("face", len(used), "units keyed on", hit, "shape keys")
+    if used and not hit:
+        raise RuntimeError("the face has no ARKit shapes: install MakeHuman's faceunits01 pack (deploy/face-rig.sh --render once)")
 
 r = scn.render
 if job.get("engine") == "workbench":                      # a quick look (no materials), for checking a retarget
     r.engine = "BLENDER_WORKBENCH"; scn.display.shading.light = "STUDIO"; scn.display.shading.color_type = "SINGLE"
+elif job.get("engine") == "cycles":                       # a check on a machine with no GPU (few samples, the CPU)
+    r.engine = "CYCLES"; scn.cycles.device = "CPU"; scn.cycles.samples = int(job.get("samples", 16))
 else:
     try: r.engine = "BLENDER_EEVEE_NEXT"
     except TypeError: r.engine = "BLENDER_EEVEE"

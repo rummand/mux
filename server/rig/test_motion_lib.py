@@ -280,6 +280,42 @@ class Retarget(unittest.TestCase):
             self.assertLess(M.vlen(M.vsub(H2[n], H[n])), 1e-6, n)
 
 
+class Acting(unittest.TestCase):
+    def test_on_spot_takes_the_travel_out(self):
+        c = M.clip_from_bvh(M.parse_bvh(BVH_TEXT), fps=30)
+        o = M.on_spot(c)
+        self.assertLess(M.vlen(M.vsub(o["hips"][-1][:2] + (0,), o["hips"][0][:2] + (0,))), 1e-9)
+        self.assertGreater(M.vlen(M.vsub(c["hips"][-1][:2] + (0,), c["hips"][0][:2] + (0,))), 1.0)
+        self.assertEqual([p[2] for p in o["hips"]], [p[2] for p in c["hips"]], "the bob stays")
+
+    def test_head_turn_adds_to_the_clip_and_is_held(self):
+        c = M.clip_from_bvh(M.parse_bvh(BVH_TEXT), fps=30)
+        T, frames, _ = M.retarget(c, REST)
+        fr = frames[10]
+        fwd = lambda W: M.qrot(W["head"], M.qrot(M.qconj(T.R["head"]), (0, -1, 0)))  # noqa: E731
+        before = fwd(fr["rot"])
+        M.add_head(T, fr, 30, 0, 0)
+        after = fwd(fr["rot"])
+        # a yaw of 30 turns the face about 30 degrees to her left (+x), split between neck and head
+        turn = math.degrees(math.atan2(after[0], -after[1]) - math.atan2(before[0], -before[1]))
+        self.assertAlmostEqual(turn, 30, delta=4)
+        fr2 = frames[11]
+        b2 = fwd(fr2["rot"])
+        notes = {}
+        M.add_head(T, fr2, 0, 0, 89, notes)   # a roll far past the neck and head's range is held
+        self.assertGreater(notes.get("head_held", 0), 0)
+        a2 = fwd(fr2["rot"])
+        self.assertLess(angle(a2, b2), 60)
+
+    def test_head_quat_matches_performance_lib(self):
+        import performance_lib as PL
+        q = M.head_quat(20, 10, -5)
+        m = PL.head_matrix(20, 10, -5)
+        for v in ((1, 0, 0), (0, 1, 0), (0, 0, 1)):
+            want = tuple(sum(m[i][k] * v[k] for k in range(3)) for i in range(3))
+            self.assertTrue(close(M.qrot(q, v), want, 1e-9))
+
+
 def landmarks_from_bvh(b, rest_frames=None):
     """World landmarks as MediaPipe would give them for the CMU walk (hips-centred, x right, y down, z away)."""
     out = []

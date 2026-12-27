@@ -1086,6 +1086,55 @@ def clean_feet(t, clip, frames, s, notes, blend=4):
                 notes["lifted"] += 1
 
 
+def on_spot(clip):
+    """The clip with its travel taken out: the straight line from the first frame's hips to the last's is subtracted
+    from the hips and the feet (sway and bob stay), as Thread's own preview does (motionClip.ts, inPlace). The feet
+    then glide back under her like a treadmill's, so clean_feet is off for such a clip."""
+    n = clip["frames"]
+    if n < 2:
+        return clip
+    a, z = clip["hips"][0], clip["hips"][-1]
+    sub = lambda p, i: (p[0] - (a[0] + (z[0] - a[0]) * i / (n - 1)), p[1] - (a[1] + (z[1] - a[1]) * i / (n - 1)), p[2])  # noqa: E731
+    out = dict(clip)
+    out["hips"] = [sub(p, i) for i, p in enumerate(clip["hips"])]
+    out["feet"] = {k: [sub(p, i) for i, p in enumerate(v)] for k, v in clip["feet"].items()}
+    return out
+
+
+HEAD_NECK_SHARE = 0.4   # of a head turn, what the neck takes (the rest is the head's own)
+
+
+def head_quat(yaw, pitch, roll):
+    """A Performer head turn (performance_lib's directions) as a quaternion in canonical axes (z up, facing -y,
+    left +x): yaw about z, then pitch (+ chin up) about x, then roll about y, the same as performance_lib.head_matrix."""
+    return qnorm(qmul(qmul(qaxis((0, 0, 1), yaw), qaxis((1, 0, 0), -pitch)), qaxis((0, 1, 0), roll)))
+
+
+def add_head(t, fr, yaw, pitch, roll, notes=None, limits=True):
+    """A take's head.* turn added on top of a body clip's own neck and head: turned in the chest's frame (so a yaw is
+    a look to her left whichever way she walks), shared between neck_01 and head, then held to the Performer's range."""
+    W = fr["rot"]
+    if not (yaw or pitch or roll) or "head" not in W or "neck_01" not in W or "spine_03" not in W:
+        return
+    C = qmul(W["spine_03"], qconj(t.R["spine_03"]))          # the chest's turn from rest
+    R = qmul(qmul(C, head_quat(yaw, pitch, roll)), qconj(C))  # the head turn, in the world, as the chest sees it
+    Rn = qslerp((1.0, 0.0, 0.0, 0.0), R, HEAD_NECK_SHARE)
+    W["neck_01"] = qnorm(qmul(Rn, W["neck_01"]))
+    W["head"] = qnorm(qmul(R, W["head"]))
+    if limits:
+        for b in ("neck_01", "head"):
+            p = CANON_PARENT[b]
+            rel = qmul(qconj(qmul(W[p], qconj(t.R[p]))), qmul(W[b], qconj(t.R[b])))
+            rel2, held = limit_joint(b, rel)
+            if held:
+                head_world = W["head"]
+                W[b] = qmul(qmul(qmul(W[p], qconj(t.R[p])), rel2), t.R[b])
+                if b == "neck_01":
+                    W["head"] = head_world   # the head keeps where it looks; its own limit is checked next
+                if notes is not None:
+                    notes["head_held"] = notes.get("head_held", 0) + 1
+
+
 def local_pose(t, W, pelvis_head):
     """Blender pose-bone values: {bone: (quaternion, location)}; location only for the pelvis."""
     out = {}

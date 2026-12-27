@@ -6,10 +6,13 @@ A take is {fps, seconds, tracks: {control: [[t_seconds, value, ease?], ...]}}. C
 (arkit52.txt, 0..1), head.yaw / head.pitch / head.roll (degrees, ±45) and gaze.x / gaze.y (-1..1). Each track is
 sampled on every frame; the ease on a key shapes the way from that key to the next.
 
-A take may carry body motion: take.body = {motion: "<id>", start?: seconds, rate?: 0.5..2} (a clip from the motion
-library, server/scene/motions.py) or {clip: {mux.motion/1}} (motion_lib.py's format, e.g. one learned from a video).
-With a body the whole Performer is rendered walking in a room (render_walk.py, framing "full-body", default size
-1344x768); face tracks don't ride on a body render yet, so a take has one or the other.
+A take may carry body motion: take.body = {motion: "<id>", start?: seconds, rate?: 0.5..2, on_spot?: bool} (a clip
+from the motion library, server/scene/motions.py) or {clip: {mux.motion/1}, on_spot?} (motion_lib.py's format, e.g.
+one learned from a video). With a body the whole Performer is rendered in a room (render_walk.py; framing "full-body"
+by default, or "medium", "head-and-shoulders", "face" with a camera that follows her head; default size 1344x768).
+Face tracks ride on a body: the ARKit units drive the full body's face shapes, head.* turns add to the clip's own
+neck and head (held to her range), gaze moves the eyes. take.body_shape = {macros, targets} shapes her (MakeHuman's
+macro dials and region targets, as body fit gives them; age under 18 refused); without it she is the default body.
 
 Directions (as the camera sees the Performer, which faces the camera):
   head.yaw   + turns the face to the character's left (the picture's right)
@@ -26,7 +29,17 @@ HEAD = ("head.yaw", "head.pitch", "head.roll")
 GAZE = ("gaze.x", "gaze.y")
 CONTROLS = ARKIT + HEAD + GAZE
 EASES = ("linear", "easeIn", "easeOut", "easeInOut", "hold")
-FRAMINGS = ("head-and-shoulders", "face", "full-body")
+FRAMINGS = ("head-and-shoulders", "face", "full-body", "medium")
+BODY_FRAMINGS = ("full-body", "medium")        # only with a body: the head-only Performer has no legs to show
+# Thread's own body keys (motionStore.ts MOTION_CONTROLS): mux takes the motion itself (take.body) and retargets it
+THREAD_BODY_KEYS = ("hipsY", "spineBend", "spineTwist", "spineSide") + tuple(
+    f"{k}{a}" for k in ("handLeft", "handRight", "footLeft", "footRight") for a in "XYZ")
+# body_model.py's names (it needs numpy; these are checked against it by test_performance_lib.py)
+SHAPE_MACROS = ("gender", "age", "muscle", "weight", "height", "proportions", "cupsize", "firmness")
+SHAPE_RACES = ("african", "asian", "caucasian")
+SHAPE_TARGETS = ("shoulders", "chest", "waist", "hips", "thighs", "calves", "upperArms", "neck", "upperLegLength",
+                 "lowerLegLength", "upperArmLength", "lowerArmLength", "neckHeight")
+AGE_FLOOR = 0.34375                            # MakeHuman's age dial for 18 years: a younger body is refused
 QUALITIES = ("draft", "final")
 HEAD_MAX_DEG = 45.0
 MAX_KEYS_PER_TRACK = 600
@@ -137,6 +150,9 @@ def validate(b):
         raise BadInput("take.tracks must be an object {control: [[t_seconds, value, ease?], ...]}")
     clean, total = {}, 0
     for name, keys in tracks.items():
+        if name in THREAD_BODY_KEYS:
+            raise BadInput(f"take.tracks.{name} is one of Thread's body keys: send the motion itself as take.body "
+                           "{motion, start, rate, on_spot} and mux retargets it")
         if name not in CONTROLS:
             raise BadInput(f"take.tracks.{name} is not a control: the 52 ARKit names (e.g. jawOpen, eyeBlinkLeft), "
                            f"{', '.join(HEAD)}, {', '.join(GAZE)}")
@@ -145,14 +161,15 @@ def validate(b):
     if total > MAX_KEYS:
         raise BadInput(f"take.tracks: at most {MAX_KEYS} keys in all")
     body = validate_body(take.get("body"))
-    if body and clean:
-        raise BadInput("take.tracks and take.body: a body render doesn't carry face tracks yet; send one or the other")
+    shape = validate_shape(take.get("body_shape"))
+    if shape and not body:
+        raise BadInput("take.body_shape goes with take.body: the head-and-shoulders Performer keeps its own body")
     w, h = parse_size(b.get("size", "1344x768" if body else "768x1344"))
     framing = b.get("framing", "full-body" if body else "head-and-shoulders")
     if framing not in FRAMINGS:
         raise BadInput(f"framing must be one of {', '.join(FRAMINGS)}")
-    if (framing == "full-body") != bool(body):
-        raise BadInput("framing full-body goes with take.body (and only with it)")
+    if framing in BODY_FRAMINGS and not body:
+        raise BadInput(f"framing {framing} goes with take.body")
     quality = b.get("quality", "final")
     if quality not in QUALITIES:
         raise BadInput(f"quality must be one of {', '.join(QUALITIES)}")
@@ -160,7 +177,51 @@ def validate(b):
            "size": [w, h], "framing": framing, "quality": quality}
     if body:
         out["body"] = body
+    if shape:
+        out["body_shape"] = shape
     return out
+
+
+def validate_shape(sh):
+    """take.body_shape → {macros, targets}, checked by name and range; an age under 18 is refused, never raised."""
+    if sh is None:
+        return None
+    if not isinstance(sh, dict):
+        raise BadInput("take.body_shape must be {macros: {...}, targets: {...}}")
+    unknown = set(sh) - {"macros", "targets"}
+    if unknown:
+        raise BadInput(f"take.body_shape.{sorted(unknown)[0]} is not a field: macros or targets")
+    macros, targets = sh.get("macros") or {}, sh.get("targets") or {}
+    if not isinstance(macros, dict) or not isinstance(targets, dict):
+        raise BadInput("take.body_shape.macros and .targets must be objects")
+    out_m, out_t = {}, {}
+    for k, v in macros.items():
+        f = f"take.body_shape.macros.{k}"
+        if k == "race":
+            if not isinstance(v, dict) or set(v) - set(SHAPE_RACES):
+                raise BadInput(f"{f} must be {{african, asian, caucasian}} weights")
+            r = {x: _num(v.get(x, 0), f"{f}.{x}") for x in SHAPE_RACES}
+            if any(x < 0 for x in r.values()) or sum(r.values()) <= 0:
+                raise BadInput(f"{f}: weights from 0, not all 0")
+            out_m["race"] = {x: r[x] / sum(r.values()) for x in SHAPE_RACES}
+            continue
+        if k not in SHAPE_MACROS:
+            raise BadInput(f"{f} is not a dial: {', '.join(SHAPE_MACROS)}, race")
+        x = _num(v, f)
+        if not 0 <= x <= 1:
+            raise BadInput(f"{f} must be from 0 to 1")
+        out_m[k] = x
+    if out_m.get("age", 0.5) < AGE_FLOOR - 1e-9:
+        raise BadInput(f"take.body_shape.macros.age is under 18 years ({AGE_FLOOR}): refused")
+    for k, v in targets.items():
+        f = f"take.body_shape.targets.{k}"
+        if k not in SHAPE_TARGETS:
+            raise BadInput(f"{f} is not a target: {', '.join(SHAPE_TARGETS)}")
+        x = _num(v, f)
+        if not -1 <= x <= 1:
+            raise BadInput(f"{f} must be from -1 to 1")
+        out_t[k] = x
+    return {"macros": out_m, "targets": out_t}
 
 
 def validate_body(body):
@@ -169,9 +230,12 @@ def validate_body(body):
         return None
     if not isinstance(body, dict):
         raise BadInput("take.body must be {motion: id, start?, rate?} or {clip: {format: 'mux.motion/1', ...}}")
-    unknown = set(body) - {"motion", "start", "rate", "clip"}
+    unknown = set(body) - {"motion", "start", "rate", "clip", "on_spot"}
     if unknown:
-        raise BadInput(f"take.body.{sorted(unknown)[0]} is not a field: motion, start, rate or clip")
+        raise BadInput(f"take.body.{sorted(unknown)[0]} is not a field: motion, start, rate, on_spot or clip")
+    on_spot = body.get("on_spot", False)
+    if not isinstance(on_spot, bool):
+        raise BadInput("take.body.on_spot must be true or false")
     if ("motion" in body) == ("clip" in body):
         raise BadInput("take.body needs one of motion (an id from GET /v1/scenes/motions) or clip")
     if "clip" in body:
@@ -179,11 +243,11 @@ def validate_body(body):
             raise BadInput("take.body.clip must be a mux.motion/1 clip object")
         if "start" in body or "rate" in body:
             raise BadInput("take.body.start and rate go with motion, not clip")
-        return {"clip": body["clip"]}
+        return {"clip": body["clip"], "on_spot": on_spot}
     m = body["motion"]
     if not isinstance(m, str) or not 1 <= len(m) <= 64:
         raise BadInput("take.body.motion must be a motion id, e.g. cmu-142_18")
-    out = {"motion": m, "rate": 1.0}
+    out = {"motion": m, "rate": 1.0, "on_spot": on_spot}
     if body.get("start") is not None:
         out["start"] = _num(body["start"], "take.body.start")
         if not 0 <= out["start"] <= 3600:
@@ -274,15 +338,30 @@ def job_spec(req, out_dir):
     return spec
 
 
-WALK_MACROS = {"gender": 0.0, "age": 0.5, "muscle": 0.5, "weight": 0.42, "height": 0.78, "proportions": 0.8,
-               "cupsize": 0.45, "firmness": 0.6, "race": {"african": 0.0, "asian": 0.0, "caucasian": 1.0}}
+# Where the camera stands for each framing of a body take: lens (mm, 24 mm sensor high), how much of her shows from
+# top to bottom (m), and what it centres on (full-body follows the pelvis; else a bone's head plus aim_dz metres up)
+BODY_CAMERA = {"full-body": {"lens": 35, "camera_distance": 4.0, "camera_height": 1.0, "camera_tilt": 1.5},
+               "medium": {"lens": 50, "view_m": 1.15, "aim": "spine_03", "aim_dz": 0.12},
+               "head-and-shoulders": {"lens": 85, "view_m": 0.55, "aim": "neck_01", "aim_dz": 0.06},
+               "face": {"lens": 85, "view_m": 0.34, "aim": "head", "aim_dz": 0.09}}
 
 
 def body_job_spec(req, out_dir, clip):
-    """What render_walk.py reads for a take with a body: the clip, the room, a dolly camera following the hips."""
-    return {"fps": req["fps"], "seconds": req["seconds"], "size": "x".join(map(str, req["size"])), "clip": clip,
-            "lens": 35, "camera_distance": 4.0, "camera_height": 1.0, "camera_tilt": 1.5, "hair": ["bun", "ponytail"],
-            "samples": EEVEE_SAMPLES[req["quality"]], "macros": WALK_MACROS, "out": out_dir}
+    """What render_walk.py reads for a take with a body: the clip, the room, a camera for the framing, the face keys
+    and head turns per frame (Blender frames from 1) and the body's shape."""
+    face, head = frames(req)
+    spec = {"fps": req["fps"], "seconds": req["seconds"], "size": "x".join(map(str, req["size"])), "clip": clip,
+            "framing": req["framing"], **BODY_CAMERA[req["framing"]], "hair": ["bun", "ponytail"],
+            "samples": EEVEE_SAMPLES[req["quality"]], "out": out_dir, "on_spot": bool(req["body"].get("on_spot")),
+            "gain": GAIN}
+    shape = req.get("body_shape") or {}
+    spec["macros"] = shape.get("macros") or {}
+    spec["targets"] = shape.get("targets") or {}
+    if req["tracks"]:
+        spec["keys"] = {str(i + 1): w for i, w in enumerate(face)}
+    if head is not None:
+        spec["head"] = {str(i + 1): a for i, a in enumerate(head)}
+    return spec
 
 
 def head_matrix(yaw, pitch, roll):

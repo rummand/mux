@@ -711,13 +711,37 @@ class Motions(unittest.TestCase):
             else:
                 self.assertEqual(st, 400, (body, e))
                 self.assertIn(words, e["error"]["message"])
-        st, e, _ = call("POST", "/v1/scenes/performances", {"take": {"fps": 12, "seconds": 1, "body": {"motion": "cmu-35_01"},
-                                                                     "tracks": {"jawOpen": [[0, 1]]}}})
-        self.assertEqual(st, 400)
-        self.assertIn("one or the other", e["error"]["message"])
+        for take, words in (({"tracks": {"hipsY": [[0, 0.1]]}}, "take.tracks.hipsY is one of Thread's body keys"),
+                            ({"body_shape": {"macros": {"age": 0.2}}}, "take.body_shape.macros.age is under 18"),
+                            ({"body_shape": {"targets": {"upperleg": 0.1}}}, "take.body_shape.targets.upperleg is not a target"),
+                            ({"body": {"motion": "cmu-35_01", "on_spot": "yes"}}, "take.body.on_spot")):
+            t = {"fps": 12, "seconds": 1, "body": {"motion": "cmu-35_01"}, **take}
+            st, e, _ = call("POST", "/v1/scenes/performances", {"take": t})
+            self.assertEqual(st, 400, (take, e))
+            self.assertIn(words, e["error"]["message"])
         st, e, _ = call("POST", "/v1/scenes/performances", {**TAKE, "framing": "full-body"})
-        self.assertIn("full-body", e["error"]["message"])
+        self.assertIn("full-body goes with take.body", e["error"]["message"])
+        st, e, _ = call("POST", "/v1/scenes/performances", {"take": {**TAKE["take"], "body_shape": {"macros": {"gender": 0}}}, "framing": "face"})
+        self.assertIn("body_shape goes with take.body", e["error"]["message"])
 
+    def test_a_take_with_face_and_body_together(self):
+        take = {"fps": 12, "seconds": 1, "body": {"motion": "cmu-35_01", "rate": 1.2, "on_spot": True},
+                "body_shape": {"macros": {"gender": 0.0, "height": 0.62, "age": 0.51}, "targets": {"lowerLegLength": -0.08}},
+                "tracks": {"mouthSmileLeft": [[0, 0], [1, 0.8]], "head.yaw": [[0, 0], [1, -14]], "gaze.x": [[0, 0.5]]}}
+        st, j, _ = call("POST", "/v1/scenes/performances", {"take": take, "framing": "medium", "quality": "draft"})
+        self.assertEqual(st, 202, j)
+        done = wait(j["id"])
+        self.assertEqual(done["status"], "succeeded", done)
+        self.assertEqual((done["stats"]["framing"], done["stats"]["frames"]), ("medium", 12))
+        self.assertTrue(done["stats"]["body"]["on_spot"])
+        seen = json.load(open(os.path.join(S.WORK, j["id"]) + ".seen.json"))
+        self.assertEqual((len(seen["keys"]), len(seen["head"])), (12, 12))
+        self.assertAlmostEqual(seen["keys"]["12"]["mouthSmileLeft"], 0.8 * 11 / 12, places=4)
+        self.assertEqual(seen["keys"]["1"]["eyeLookOutLeft"], 0.5, "gaze goes to the eye units")
+        self.assertAlmostEqual(seen["head"]["12"][0], -14 * 11 / 12, places=3)
+        self.assertEqual((seen["macros"]["height"], seen["targets"], seen["on_spot"]), (0.62, {"lowerLegLength": -0.08}, True))
+        self.assertEqual((seen["aim"], seen["lens"]), ("spine_03", 50))
+        self.assertNotIn("mouthSmileLeft", err.getvalue(), "the take is never logged")
 
 if __name__ == "__main__":
     unittest.main()

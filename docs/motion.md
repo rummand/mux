@@ -46,14 +46,17 @@ GET  /v1/scenes/motions/learn/{id} → {id, status, progress, error?, stats?: {m
 POST /v1/scenes/motions/learn/{id}/cancel → {id, status}
 POST /v1/scenes/motions/youtube-search {q, limit? 1–20 (default 8)}
      → {object: "list", data: [{id, title, channel, duration, url, thumbnail}]}
-POST /v1/scenes/performances {take: {fps, seconds, body: {motion: id, start?, rate? 0.5–2} | {clip}}, size?, quality?}
-     → the existing performance job. With a body, the whole Performer walks the motion in the room (render_walk.py),
-       with framing "full-body" and a default size of 1344x768.
+POST /v1/scenes/performances {take: {fps, seconds, tracks?, body: {motion: id, start?, rate? 0.5–2, on_spot?} | {clip},
+     body_shape?: {macros, targets}}, size?, framing?, quality?}
+     → the existing performance job. With a body, the whole Performer plays the motion in the room (render_walk.py), with
+       the face tracks on her face; framing "full-body" (default), "medium", "head-and-shoulders" or "face"; default size
+       1344x768. docs/performer-render.md has the full contract.
 ```
 
 Some limits:
 
-- A take carries either face tracks or a body, not both yet (400).
+- A take carries face tracks and a body together, plus a body shape (since 2026-12-27; `docs/performer-render.md`,
+  "Full-body acting takes").
 - A learned clip is kept in `~/.mux/motion/learned` until someone deletes it.
 - Learning is a job like the others: one at a time, in the same queue, with the memory gate (`MUX_MOTION_NEED_GB`,
   3), cancel and the watchdog.

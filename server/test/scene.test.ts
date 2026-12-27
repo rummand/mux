@@ -366,6 +366,12 @@ test("performances: create, poll, the clip and cancel, from the Railway gateway 
     assert.deepEqual(sent.take, TAKE.take, "the take goes on untouched");
     assert.equal(sent.framing, "face");
     assert.equal(sent.model, "blender-test");
+    // a full-body acting take: face tracks, a body motion and a body shape together, passed on untouched
+    const ACT = { take: { ...TAKE.take, body: { motion: "cmu-142_18", rate: 1.25, on_spot: false }, body_shape: { macros: { gender: 0, height: 0.62 }, targets: { lowerLegLength: -0.08 } } }, size: "1344x768", framing: "full-body", quality: "final" };
+    const act = await gw.inject({ method: "POST", url: "/v1/scenes/performances", headers: thread, payload: ACT });
+    assert.equal(act.statusCode, 202, act.body);
+    assert.deepEqual(up.state.created.at(-1)!.take, ACT.take);
+    assert.equal(up.state.created.at(-1)!.framing, "full-body");
 
     const poll = await gw.inject({ method: "GET", url: `/v1/scenes/performances/${job.id}`, headers: thread });
     assert.equal(poll.statusCode, 200, poll.body);

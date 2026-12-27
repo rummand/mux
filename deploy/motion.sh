@@ -18,6 +18,12 @@
 #                                        scene server reloaded once no job runs (the /v1/scenes/motions routes); then
 #                                        a test: the newest --walk render learned back into a clip (counts and a side
 #                                        by side sheet in the log). --railway: then Railway mux (deploy/scene-render.sh)
+#   ./deploy/motion.sh --act [k=v…]       a full-body acting take through this Mac's mux (POST /v1/scenes/performances):
+#                                        server/rig/fixtures/act_catwalk_smile.json (cmu-142_18 at rate 1.25, smiling,
+#                                        a glance away and back to the camera), shaped by the env ACT_BODY_SHAPE (JSON
+#                                        {macros, targets}; never printed) if set; k=v sets framing=, size=, quality=,
+#                                        seconds=; reloads the scene server first (when no job runs); the mp4 and a
+#                                        contact sheet come back base64 like --walk
 #   ./deploy/motion.sh --youtube WORDS   YouTube's search for a few words through the venv's yt-dlp (no download)
 # Downloads go to the external drive (owner's rule); converted clips and renders under ~/.mux/motion. Nothing about a
 # clip or a video is logged beyond counts. --walk, --fetch and --search never unload or restart anything.
@@ -188,10 +194,42 @@ EOF
   curl -s -m 60 -X POST -H "content-type: application/json" -d '{"q":"runway catwalk","limit":3}' "http://127.0.0.1:8319/v1/scenes/motions/youtube-search" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('data') or [])) + ' results' if 'data' in j else '  ✗ ' + str(j.get('error')))"
   echo "✓ motions: /v1/scenes/motions on this Mac's mux (route scene-render, the scene server on :8319)"
   exit 0 ;;
+--act)
+  shift
+  [ "$(uname -s)" = Darwin ] || { echo "Run this on the Mac."; exit 2; }
+  . "$MUX_HOME/mux.env"
+  MUX="http://127.0.0.1:${MUX_PORT:-7070}"
+  api() { curl -sf -X "$1" -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" ${3:+-d "$3"} "$MUX/api/admin$2"; }
+  js() { node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);$1})"; }
+  echo "→ the scene server, reloaded with this tree once no job runs (the take's checks live in it)"
+  i=0
+  until curl -sf "http://127.0.0.1:8319/v1/models" 2>/dev/null | js 'process.exit(j.data[0].loaded?1:0)'; do
+    curl -sf -o /dev/null "http://127.0.0.1:8319/health" || break
+    i=$((i + 1)); [ $i -lt 600 ] || { echo "  a job still runs after 10 minutes: reloading anyway"; break; }; sleep 1
+  done
+  "$ROOT/deploy/scene-render.sh" --no-test 2>&1 | tail -1 | sed 's/^/  /'
+  echo "→ the take"
+  T="$WORKS/act-$(date +%Y%m%d-%H%M%S)"; mkdir -p "$T"
+  "$PY" -I "$ROOT/server/rig/act_take.py" make "$ROOT/server/rig/fixtures/act_catwalk_smile.json" "$T/take.json" "$@"
+  api PUT /tenants/scene-check '{"name":"scene check (deploy/scene-render.sh)","status":"active","default_route":"auto"}' >/dev/null
+  KEYJSON=$(api POST /tenants/scene-check/keys '{"name":"motion.sh --act","expiresInDays":1}')
+  KEY_ID=$(printf %s "$KEYJSON" | js 'console.log(j.record.id)')
+  KEYFILE=$(mktemp "$MUX_HOME/.act-key.XXXXXX"); chmod 600 "$KEYFILE"
+  printf %s "$KEYJSON" | js 'process.stdout.write(j.key)' > "$KEYFILE"
+  t0=$(date +%s); OK=1
+  "$PY" -I "$ROOT/server/rig/act_take.py" run "$MUX/v1" "$KEYFILE" "$T" || OK=
+  rm -f "$KEYFILE"; api DELETE "/keys/$KEY_ID" >/dev/null || true
+  rm -f "$T/take.json"
+  [ -n "$OK" ] || { echo "✗ the acting take did not render: see above"; tail -5 "$MUX_HOME/logs/scene-render.log" | sed 's/^/  log: /'; exit 1; }
+  echo "  $(( $(date +%s) - t0 )) s; $(du -k "$T/act.mp4" | cut -f1) kB; swap now: $(sysctl -n vm.swapusage | awk '{print $6}')"
+  ffmpeg -v error -y -i "$T/act.mp4" -vf "select='not(mod(n\,10))',scale=448:-2,tile=4x3" -frames:v 1 "$T/sheet.jpg"
+  echo "B64-BEGIN"; base64 < "$T/act.mp4" | fold -w 160; echo "B64-END"
+  echo "SHEET-BEGIN"; base64 < "$T/sheet.jpg" | fold -w 160; echo "SHEET-END"
+  exit 0 ;;
 --youtube)
   shift
   "$WORKS/venv/bin/yt-dlp" --flat-playlist -J --no-warnings --ignore-config "ytsearch8:$*" | "$PY" -I -c "import json,sys;j=json.load(sys.stdin);print('  ' + str(len(j.get('entries') or [])) + ' results')"
   exit 0 ;;
 *)
-  sed -n '2,28p' "$0"; exit 2 ;;
+  sed -n '2,33p' "$0"; exit 2 ;;
 esac
