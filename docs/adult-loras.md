@@ -113,4 +113,11 @@ adult sets; `deploy/addons/*.pins` carry no adult LoRAs.
 
 ## Measured on this Mac
 
-Filled in from the first `--test` run below.
+- 2026-12-27, `--install` (job 20261227-770b11, gpu lane, waited for the image server to finish another agent's work
+  before restarting it): mux rebuilt at 80b24c8; tenant `owner` made (`image`, `image-edit`, `+adult-loras`, no key);
+  both LoRAs fetched with the Civitai key and **ready**: `klein-party-time` 353 MB, `klein-nsfw-fixes` 176 MB, both told
+  as family `flux2` (so Klein Fixes' header is klein 4B too) and `adult: true`; files on the drive
+  (`~/.mux/loras → /Volumes/PortableSSD/mux-cold/loras`). Only `owner` has `+adult-loras`.
+- **Not yet run:** `--test` (the first pictures, time with the LoRAs baked into the q4 weights, the label on the
+  picture, the two refusals on the Mac). The code paths are covered by `test/loras-klein-adult.test.ts` and
+  `test_image_loras.py` (stand-in servers), not by a picture.
