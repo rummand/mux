@@ -72,6 +72,10 @@ in doubt, leave it out*. What was done, in order:
 7. **The test** (8 new settings, scale 1.0): ArcFace vs image 7 averages 0.35 (0.22 without the LoRA); 5 of 8 pass the age
    rule. The two close-ups and one half-length read 32–36 on InsightFace, with smooth skin and no freckles: a set without
    close-ups teaches a face only at a distance. Next set: add close-ups that read 24, then retrain.
+8. **v2** (`lt_401aeec83b81` → `lora_0bfd028d5f2b91cb`): the 16 plus 6 close-ups cropped from her own approved pictures
+   (face ≥ 0.50, Lanczos upscale only, no restorer), rank 24, 1500 steps. Face vs image 7 averages 0.45 at scale 1.0–1.2
+   (v1 0.35); the close-up café portrait now reads 29. Recommended over v1: scale 1.2 for portraits, 1.0 for full length.
+   Still smooth skin and no freckles; a laugh ages her.
 
 Licences of what was used: FLUX.2 [klein] 4B (Apache-2.0), InsightFace buffalo_l models (non-commercial research; the
 owner's rule allows it), HyperSwap 1c (ResearchRAIL-MS), GFPGAN 1.4 (Apache-2.0), MediaPipe Pose Landmarker (Apache-2.0),

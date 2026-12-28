@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-28 · (this commit) · Elin LoRA v2 `lora_0bfd028d5f2b91cb` (16 + 6 close-up crops, rank 24, 1500 steps): face vs #7 0.45 (v1 0.35), recommended at scale 1.0–1.2; docs/consistency.md. **On the Mac:** nothing to run.
 - 2026-12-27 · (this commit) · Elin's LoRA trained: `lora_cb8cbf2023455234` (16 pictures, 1200 steps). At scale 1.0, 5 of 8 test pictures pass (face vs #7 0.35, 0.22 without it); close-ups read about 30+. The next set needs close-ups (docs/consistency.md). **On the Mac:** nothing to run.
 - 2026-12-27 · `deploy/klein-adult.sh --test`: the picture path now goes to the `js` helper through the environment (`js` takes no arguments, so `process.argv[1]` was undefined and the first run, job 20261227-6faf01, stopped at the first picture). Run: `./deploy/klein-adult.sh --test`.
 - 2026-12-27 · (this commit) · klein-adult installed on the Mac (`--install`, job 20261227-770b11): both LoRAs ready (flux2, adult), on the drive, tenant `owner` made with +adult-loras and no key. **Still to run:** `./deploy/klein-adult.sh --test` (light lane; four test pictures of an invented adult woman, printed as JPEGs in the job log) — not run from the coding session. docs/adult-loras.md.
