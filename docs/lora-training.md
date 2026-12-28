@@ -240,7 +240,7 @@ where the face holds and the pictures are not yet overcooked, `POST …/checkpoi
 ## Licences
 
 - mflux 0.24.0: MIT. FLUX.2 [klein] 4B: Apache-2.0 (the LoRA is used with it). mflux-community's q4 weights: Apache-2.0.
-- FLUX.2 [klein] **Base 4B**: Apache-2.0 (BFL's `LICENSE.md` @ a3b4f48, SHA-256 `6896f2ec…ee27`, put beside the
+- FLUX.2 [klein] **Base 4B**: Apache-2.0 (BFL's `LICENSE.md` @ a3b4f48, SHA-256 `ca02bc51…af1fe`, git blob `0afa7632`, put beside the
   weights with a NOTICE); mflux-community's bf16 conversion keeps it. A LoRA trained on it may be used and shared under
   Apache-2.0's terms (keep the notice).
 - FLUX.2 [klein] **Base 9B** and **klein 9B**: **FLUX Non-Commercial License v2.1** (BFL; the same file as FLUX.2 [dev]'s,

@@ -106,7 +106,7 @@ if [ "$MODE" = setup-base ]; then
   if [ -z "${SETUP_BASE:-}" ] || [ "${SETUP_BASE:-}" = 4b ]; then
     fetch flux2-klein-base-4b mflux-community/flux-2-klein-base-4b-mflux-bf16 4bd950744e23b76059848d78bcaaf702b919bda2 flux-2-klein-base-4b-mflux-bf16
     # BFL's own licence for the Base 4B (Apache-2.0, ungated), beside the weights
-    LIC=6896f2ec03a060d7e9eaf639e78e5ea4ebffbea51733ccf5163036a5fd8cee27
+    LIC=ca02bc51900ab07789d1b70283329e7137f5af98f5161c23a1c81fc38a4af1fe
     if [ "$(shasum -a 256 "$FETCHED/LICENSE.md" 2>/dev/null | awk '{print $1}')" != "$LIC" ]; then
       rm -f "$FETCHED/LICENSE.md"
       hf download black-forest-labs/FLUX.2-klein-base-4B LICENSE.md --revision a3b4f4849157f664bdbc776fd7453c2783562f4d --local-dir "$TH/lic" >/dev/null 2>&1 \
