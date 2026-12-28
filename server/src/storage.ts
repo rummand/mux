@@ -55,7 +55,9 @@ function save(f: Folder) {
 /** Folders never moved, whatever names them: shared caches. */
 const SHARED = new Set(["hf", "torch", "imported", "tmp"]);
 
-const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+// A path not there (yet: weights downloaded to the drive, PUT /storage/folders before they come in) resolves through its
+// nearest existing parent, so a models folder reached through a link still compares with it
+const real = (p: string): string => { try { return realpathSync(p); } catch { const d = dirname(p); return d === p ? p : join(real(d), basename(p)); } };
 
 /** Where `p` is under the models folder, as path segments (both sides with symlinks resolved), or null outside it. */
 function under(p: string): string[] | null {

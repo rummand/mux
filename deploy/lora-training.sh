@@ -98,7 +98,10 @@ if [ "$MODE" = setup-base ]; then
     else h3_fetch "$repo" "$rev" "$dir"; fi
     h3_sha_check "$FETCHED" "$SUMS/$4.sha256"
     echo "  $(du -sh "$FETCHED/" | awk '{print $1}') in $FETCHED"
-    h3_folders "$id" "$dir"
+    # cold storage told the folder (its answer shown when it refuses)
+    out=$(curl -s -X PUT -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" -d "{\"model\":\"$id\",\"paths\":[\"$dir\"]}" -w '\n%{http_code}' "$MUX/storage/folders")
+    [ "$(printf '%s' "$out" | tail -n 1)" = 200 ] || { echo "✗ cold storage refused the folder of $id: $(printf '%s' "$out" | head -n 1 | cut -c1-300)"; exit 1; }
+    echo "  cold storage: $id is $(basename "$dir") ($(printf '%s' "$out" | head -n 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.folders.map(f=>f.state).join(", "))})'))"
   }
   if [ -z "${SETUP_BASE:-}" ] || [ "${SETUP_BASE:-}" = 4b ]; then
     fetch flux2-klein-base-4b mflux-community/flux-2-klein-base-4b-mflux-bf16 4bd950744e23b76059848d78bcaaf702b919bda2 flux-2-klein-base-4b-mflux-bf16
