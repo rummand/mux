@@ -91,17 +91,17 @@ if [ "$MODE" = setup-base ]; then
   SUMS="$ROOT/deploy/lora-training"
   # fetch ID REPO REV FOLDER: pinned, to the drive (or finished where it is), every file's SHA-256 checked
   fetch() {
-    id=$1 repo=$2 rev=$3 dir="$M/$4"
-    echo "→ $id: $repo @ $(printf %.7s "$rev")"
-    if ls "$dir"/.mux-sha-ok-* >/dev/null 2>&1; then FETCHED="$dir"; echo "  on the internal disk, checked before"
+    fid=$1 frepo=$2 frev=$3 tgt="$M/$4"   # not dir/repo/rev: h3_fetch and h3_sha_check set those
+    echo "→ $fid: $frepo @ $(printf %.7s "$frev")"
+    if ls "$tgt"/.mux-sha-ok-* >/dev/null 2>&1; then FETCHED="$tgt"; echo "  on the internal disk, checked before"
     elif ls "$COLD/$4"/.mux-sha-ok-* >/dev/null 2>&1; then FETCHED="$COLD/$4"; echo "  on the external drive, checked before"
-    else h3_fetch "$repo" "$rev" "$dir"; fi
+    else h3_fetch "$frepo" "$frev" "$tgt"; fi
     h3_sha_check "$FETCHED" "$SUMS/$4.sha256"
     echo "  $(du -sh "$FETCHED/" | awk '{print $1}') in $FETCHED"
     # cold storage told the folder (its answer shown when it refuses)
-    out=$(curl -s -X PUT -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" -d "{\"model\":\"$id\",\"paths\":[\"$dir\"]}" -w '\n%{http_code}' "$MUX/storage/folders")
-    [ "$(printf '%s' "$out" | tail -n 1)" = 200 ] || { echo "✗ cold storage refused the folder of $id: $(printf '%s' "$out" | head -n 1 | cut -c1-300)"; exit 1; }
-    echo "  cold storage: $id is $(basename "$dir") ($(printf '%s' "$out" | head -n 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.folders.map(f=>f.state).join(", "))})'))"
+    out=$(curl -s -X PUT -H "Authorization: Bearer $MUX_ADMIN_TOKEN" -H "content-type: application/json" -d "{\"model\":\"$fid\",\"paths\":[\"$tgt\"]}" -w '\n%{http_code}' "$MUX/storage/folders")
+    [ "$(printf '%s' "$out" | tail -n 1)" = 200 ] || { echo "✗ cold storage refused the folder of $fid: $(printf '%s' "$out" | head -n 1 | cut -c1-300)"; exit 1; }
+    echo "  cold storage: $fid is $(basename "$tgt") ($(printf '%s' "$out" | head -n 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);console.log(j.folders.map(f=>f.state).join(", "))})'))"
   }
   if [ -z "${SETUP_BASE:-}" ] || [ "${SETUP_BASE:-}" = 4b ]; then
     fetch flux2-klein-base-4b mflux-community/flux-2-klein-base-4b-mflux-bf16 4bd950744e23b76059848d78bcaaf702b919bda2 flux-2-klein-base-4b-mflux-bf16
