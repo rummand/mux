@@ -172,7 +172,13 @@ if [ "$MODE" = --test ]; then
   A="$ROOT/docs/face/bloom-face.jpg" B="$ROOT/docs/face/bloom-blink.jpg" P="$ROOT/docs/identity/tryon-person.jpg" Q="$ROOT/docs/identity/tryon-person-b.jpg"
   T=$(mktemp -d /tmp/mux-faces.XXXXXX)
   KEY_ID=
-  cleanup() { [ -n "$KEY_ID" ] && api DELETE "/keys/$KEY_ID" >/dev/null 2>&1; KEY_ID=; rm -rf "$T"; }
+  # DELETE goes without a JSON content type (Fastify refuses an empty JSON body), and a failure here never fails the test
+  cleanup() {
+    if [ -n "$KEY_ID" ]; then
+      curl -sf -X DELETE -H "Authorization: Bearer $MUX_ADMIN_TOKEN" "$MUX/keys/$KEY_ID" >/dev/null 2>&1 || echo "  (the test key was not revoked: it expires within a day)"
+    fi
+    KEY_ID=; rm -rf "${T:?}"
+  }
   trap cleanup EXIT
   node -e 'const fs=require("fs");const b=p=>fs.readFileSync(p).toString("base64");const [a,bl,p,q,out]=process.argv.slice(1);fs.writeFileSync(out,JSON.stringify({reference:[b(a)],candidates:[b(bl),b(q),b(p)]}))' "$A" "$B" "$P" "$Q" "$T/pairs.json"
   show() { js 'const c=j.candidates;if(!c){console.log("  ✗ "+JSON.stringify(j.error||j).slice(0,300));process.exit(1)}
