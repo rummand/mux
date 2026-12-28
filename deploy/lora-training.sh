@@ -161,7 +161,13 @@ WORK="$TH/elin"
 mkdir -p "$WORK"
 T=$(mktemp -d /tmp/mux-elin.XXXXXX)
 KEY_ID=
-revoke() { [ -n "$KEY_ID" ] && api DELETE "/keys/$KEY_ID" >/dev/null 2>&1; KEY_ID=; rm -rf "$T"; }
+# no content-type on the DELETE: Fastify refuses an empty JSON body (400), which left every one-day key to expire on its own
+revoke() {
+  if [ -n "$KEY_ID" ]; then
+    curl -sf -X DELETE -H "Authorization: Bearer $MUX_ADMIN_TOKEN" "$MUX/keys/$KEY_ID" >/dev/null 2>&1 || echo "  (the one-day key $KEY_ID could not be revoked; it expires within a day)"
+  fi
+  KEY_ID=; rm -rf "$T"
+}
 trap revoke EXIT
 api POST /tenants/gateway-railway/keys '{"name":"lora-training.sh --elin (one day)","expiresInDays":1}' > "$T/key.json"
 KEY_ID=$(js 'console.log(j.record.id)' < "$T/key.json")
