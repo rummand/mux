@@ -3,6 +3,17 @@
 #   ./deploy/lora-training.sh --setup    the trainer's venv (~/.mux/lora-training/venv: mflux 0.24.0, insightface,
 #                                        onnxruntime, opencv) and InsightFace buffalo_l on the external drive (linked in),
 #                                        then a check that the base weights and the face models load. No restart.
+#   ./deploy/lora-training.sh --setup-base   the undistilled FLUX.2 [klein] Base weights LoRAs are trained on (BFL's advice;
+#                                        docs/lora-training.md *Base*), to the external drive (h3_fetch), pinned and checked
+#                                        by SHA-256: Base 4B bf16 (16 GB, Apache-2.0), Base 9B bf16 (33.5 GB, FLUX
+#                                        Non-Commercial v2.1) and the distilled klein 9B at 8 bits (17.9 GB) that 9B LoRAs
+#                                        are served on; cold storage told their folders. No restart (then ./deploy/images.sh
+#                                        --q4 --keep serves klein 9B on image-9b / image-edit-9b). SETUP_BASE=4b|9b: one.
+#   ./deploy/lora-training.sh --smoke    a short training on the Base 4B through this Mac's mux, of 10 pictures of a
+#                                        teapot made by the image route (no person): 200 steps at 512 px, checkpoints and
+#                                        samples every 100, then checkpoint 100 picked and both LoRAs used on the route
+#                                        image; the samples and pictures printed back (base64). SMOKE_BASE (flux2-klein-
+#                                        base-4b), SMOKE_KEEP=1 keeps its LoRAs.
 #   ./deploy/lora-training.sh --access   the routes Thread needs: on this Mac, gateway-railway may use lora-training and the
 #                                        image-edit routes; on Railway, thread too (only where a list restricts; adult
 #                                        LoRAs stay off). Prints both lists.
@@ -16,15 +27,15 @@
 #                                        image-edit alone), PROVE_FACE_REF=1 adds her face crop to plate shots; the pictures printed back as base64 between PROOF-BEGIN/END.
 # --elin and --prove only call this Mac's mux over HTTP (as a tenant would) and score faces on the CPU: they change no
 # tree and restart nothing. The training itself runs inside mux, one at a time, holding the gpu lane.
-# mux-lane: gpu; --setup=download, --access=light, --elin=light, --train=light, --follow=light, --prove=light
+# mux-lane: gpu; --setup=download, --setup-base=download, --smoke=light, --access=light, --elin=light, --train=light, --follow=light, --prove=light
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MUX_HOME="$HOME/.mux"
 TH="$MUX_HOME/lora-training"
 VENV="$TH/venv"
 MODE=
-case "${1:-}" in --setup|--access|--elin|--train|--follow|--prove) MODE="${1#--}"; [ $# -eq 1 ] || { echo "$1 takes no arguments"; exit 2; } ;;
-  *) echo "say --setup, --access, --elin, --train, --follow or --prove"; exit 2 ;; esac
+case "${1:-}" in --setup|--setup-base|--smoke|--access|--elin|--train|--follow|--prove) MODE="${1#--}"; [ $# -eq 1 ] || { echo "$1 takes no arguments"; exit 2; } ;;
+  *) echo "say --setup, --setup-base, --smoke, --access, --elin, --train, --follow or --prove"; exit 2 ;; esac
 [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || { echo "Run this on the Mac (Apple Silicon)."; exit 2; }
 . "$ROOT/deploy/h3/lib.sh"
 h3_setup
@@ -74,6 +85,53 @@ app = face_score.load_app('$TH/insightface'); print('  buffalo_l loaded:', ', '.
   exit 0
 fi
 
+if [ "$MODE" = setup-base ]; then
+  [ -x "$VENV/bin/python" ] || { echo "✗ run ./deploy/lora-training.sh --setup first (the trainer's venv)"; exit 1; }
+  drive_online || { echo "✗ the external drive ($DRIVE) is not connected: every download goes to it"; exit 1; }
+  SUMS="$ROOT/deploy/lora-training"
+  # fetch ID REPO REV FOLDER: pinned, to the drive (or finished where it is), every file's SHA-256 checked
+  fetch() {
+    id=$1 repo=$2 rev=$3 dir="$M/$4"
+    echo "→ $id: $repo @ $(printf %.7s "$rev")"
+    if ls "$dir"/.mux-sha-ok-* >/dev/null 2>&1; then FETCHED="$dir"; echo "  on the internal disk, checked before"
+    elif ls "$COLD/$4"/.mux-sha-ok-* >/dev/null 2>&1; then FETCHED="$COLD/$4"; echo "  on the external drive, checked before"
+    else h3_fetch "$repo" "$rev" "$dir"; fi
+    h3_sha_check "$FETCHED" "$SUMS/$4.sha256"
+    echo "  $(du -sh "$FETCHED/" | awk '{print $1}') in $FETCHED"
+    h3_folders "$id" "$dir"
+  }
+  if [ -z "${SETUP_BASE:-}" ] || [ "${SETUP_BASE:-}" = 4b ]; then
+    fetch flux2-klein-base-4b mflux-community/flux-2-klein-base-4b-mflux-bf16 4bd950744e23b76059848d78bcaaf702b919bda2 flux-2-klein-base-4b-mflux-bf16
+    # BFL's own licence for the Base 4B (Apache-2.0, ungated), beside the weights
+    LIC=6896f2ec03a060d7e9eaf639e78e5ea4ebffbea51733ccf5163036a5fd8cee27
+    if [ "$(shasum -a 256 "$FETCHED/LICENSE.md" 2>/dev/null | awk '{print $1}')" != "$LIC" ]; then
+      curl -sfL -m 120 -o "$FETCHED/LICENSE.md" "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/LICENSE.md"
+      [ "$(shasum -a 256 "$FETCHED/LICENSE.md" | awk '{print $1}')" = "$LIC" ] || { echo "✗ the Base 4B's LICENSE.md is not the Apache-2.0 text that was read"; exit 1; }
+    fi
+    printf '%s\n' "FLUX.2 [klein] Base 4B by Black Forest Labs Inc., Apache-2.0 (LICENSE.md). These are mflux-community's MLX bf16" \
+      "weights (mflux-community/flux-2-klein-base-4b-mflux-bf16), not an official release. mux trains LoRAs on them (docs/lora-training.md)." > "$FETCHED/NOTICE"
+    echo "  licence: Apache-2.0 (LICENSE.md beside the weights)"
+  fi
+  if [ -z "${SETUP_BASE:-}" ] || [ "${SETUP_BASE:-}" = 9b ]; then
+    fetch flux2-klein-base-9b mflux-community/flux-2-klein-base-9b-mflux-bf16 d78b4b0a147a0d484cb7354caba380708f8bd2e6 flux-2-klein-base-9b-mflux-bf16
+    B9="$FETCHED"
+    fetch flux2-klein-9b-q8 mflux-community/flux2-klein-9b-mflux-q8 9d2042db8ff36cb27b0a86960a1fbe8433f7464b flux2-klein-9b-mflux-q8
+    # The FLUX Non-Commercial License v2.1 sits in BFL's gated repositories: fetched when this Mac's Hub login has
+    # accepted it, else the NOTICE names it (its terms: docs/lora-training.md, docs/image-edit.md)
+    for d in "$B9" "$FETCHED"; do
+      [ -f "$d/LICENSE.md" ] || hf download black-forest-labs/FLUX.2-klein-9B LICENSE.md --local-dir "$d" >/dev/null 2>&1 \
+        || echo "  (BFL's LICENSE.md not fetched for $(basename "$d"): accept the licence on huggingface.co/black-forest-labs/FLUX.2-klein-9B to have it beside the weights)"
+      printf '%s\n' "FLUX.2 [klein] 9B (Base and distilled) by Black Forest Labs Inc., under the FLUX Non-Commercial License v2.1:" \
+        "non-commercial use only (mux is research, not commercial: owner, 2026-11-17). Copyright Black Forest Labs Inc." \
+        "IN NO EVENT SHALL BLACK FOREST LABS INC. BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM USE OF THIS MODEL." \
+        "These are mflux-community's MLX conversions, not an official release. docs/lora-training.md." > "$d/NOTICE"
+    done
+    echo "  licence: FLUX Non-Commercial License v2.1 (NOTICE beside the weights)"
+  fi
+  echo "✓ the Base weights are on this Mac (cold storage brings them in for a training). Next: ./deploy/images.sh --q4 --keep (klein 9B on image-9b)"
+  exit 0
+fi
+
 if [ "$MODE" = access ]; then
   echo "→ this Mac: gateway-railway"
   api GET /tenants | js 'for (const t of j) if (t.id === "gateway-railway") { const plain = t.allowed.filter(x => !x.startsWith("+")); console.log("  allowed now: " + (t.allowed.length ? t.allowed.join(", ") : "(no list: every route that is not opt-in)")); if (plain.length) { const add = ["lora-training","image-edit","image-edit-hq","image-edit-qwen"].filter(r => !t.allowed.includes(r)); if (add.length) require("fs").writeFileSync(process.argv[1], JSON.stringify({ allowed: [...t.allowed, ...add] })) } }' "$TH/gw-tenant.json"
@@ -103,6 +161,68 @@ KEY_ID=$(js 'console.log(j.record.id)' < "$T/key.json")
 printf 'Authorization: Bearer %s\n' "$(js 'console.log(j.key)' < "$T/key.json")" > "$T/auth"; chmod 600 "$T/auth"; rm -f "$T/key.json"
 C="$VENV/bin/python -I $ROOT/tools/consistency.py --recipe $ROOT/deploy/consistency/elin.json --work $WORK --api $LOCAL --auth $T/auth --as thread --models $TH/insightface"
 BAR="${ELIN_BAR:-0.45}"
+
+if [ "$MODE" = smoke ]; then
+  SB="${SMOKE_BASE:-flux2-klein-base-4b}"
+  H="x-mux-lora-tenant: mux-smoke"
+  call() { curl -sf -m "${3:-600}" -H @"$T/auth" -H "$H" -H "content-type: application/json" ${2:+-d @"$2"} "$LOCAL$1"; }
+  echo "→ the bases this mux trains"
+  call /v1/loras/trainings/bases | js 'for (const b of j.data) console.log("  " + b.id.padEnd(22) + b.kind.padEnd(10) + b.family.padEnd(9) + " weights " + JSON.stringify(b.weights) + " on " + b.serves_on + " · " + b.licence)'
+  echo "→ 10 pictures of a teapot from the image route (klein 4B, 768 px; no person)"
+  i=0
+  for scene in "on a wooden kitchen table, morning light" "on a stone windowsill, overcast light" "on a red checked tablecloth, close-up" \
+    "on a shelf beside books, warm lamp light" "in a garden on a metal table, sunlight" "on a white studio background, product photo" \
+    "on a stove top, steam rising" "on a picnic blanket in a meadow" "on a marble counter, top-down view" "on a cafe table by a rainy window"; do
+    printf '{"model":"image","prompt":"a small cobalt-blue enamel teapot with a bamboo handle %s, photograph","size":"768x768","seed":%d}' "$scene" "$((100 + i))" > "$T/gen.json"
+    call /v1/images/generations "$T/gen.json" | js 'require("fs").writeFileSync(process.argv[1], j.data[0].b64_json)' "$T/p$i.b64"
+    i=$((i + 1))
+  done
+  node -e 'const fs=require("fs"),d=process.argv[1],base=process.argv[2];const images=[];for(let i=0;i<10;i++)images.push({b64:fs.readFileSync(d+"/p"+i+".b64","utf8"),caption:"muxsmoke teapot, a small cobalt-blue enamel teapot with a bamboo handle, photograph"});
+    fs.writeFileSync(d+"/train.json",JSON.stringify({base,name:"mux smoke teapot",trigger:"muxsmoke teapot",subject:"object",images,auto_caption:false,steps:200,rank:16,resolution:512,checkpoint_every:100,sample_every:100,sample_steps:20,sample_prompts:["muxsmoke teapot on a wooden table, photograph"]}))' "$T" "$SB"
+  echo "→ POST /v1/loras/trainings ($SB, 200 steps, 512 px, checkpoints and samples every 100, Base samples at 20 steps CFG 4)"
+  call /v1/loras/trainings "$T/train.json" > "$T/t.json"
+  TID=$(js 'console.log(j.id)' < "$T/t.json"); echo "  $TID"
+  S=$(date +%s); last=
+  while :; do
+    call "/v1/loras/trainings/$TID" "" 60 > "$T/t.json"
+    line=$(js 'const l=j.loss.at(-1);console.log(j.status+" step "+j.step+"/"+j.steps+(l?" loss "+l.loss:"")+(j.waiting_for?" · waiting for "+j.waiting_for:"")+" · checkpoints "+j.checkpoints.map(k=>k.step).join(",")+" · samples "+j.samples.length)' < "$T/t.json")
+    [ "$line" = "$last" ] || { echo "  $(( $(date +%s) - S )) s: $line"; last=$line; }
+    st=$(js 'console.log(j.status)' < "$T/t.json")
+    case "$st" in succeeded|failed|cancelled) break ;; esac
+    [ $(( $(date +%s) - S )) -lt 5400 ] || { echo "✗ not done in 90 minutes (left running: $TID)"; exit 1; }
+    sleep 20
+  done
+  [ "$st" = succeeded ] || { echo "✗ $st: $(js 'console.log(JSON.stringify(j.error))' < "$T/t.json")"; exit 1; }
+  FINAL=$(js 'console.log(j.lora_id)' < "$T/t.json")
+  echo "→ pick checkpoint 100 (POST /v1/loras/trainings/$TID/checkpoints/100)"
+  echo '{}' > "$T/empty.json"
+  call "/v1/loras/trainings/$TID/checkpoints/100" "$T/empty.json" > "$T/pick.json"
+  PICK=$(js 'console.log(j.lora_id)' < "$T/pick.json")
+  js 'console.log("  "+j.lora_id+" · "+j.lora.name+" · family "+j.lora.family+" · routes "+j.lora.routes.join(","))' < "$T/pick.json"
+  echo "SAMPLES-BEGIN"
+  js 'for (const s of j.samples) console.log(s.step+" "+s.model+" "+s.steps+" "+s.guidance+" "+s.url)' < "$T/t.json" | while read -r step model steps g url; do
+    call "$url" "" 60 > "$T/s.jpg"
+    echo "FILE step${step}-${model}-${steps}steps-cfg${g}.jpg"; base64 < "$T/s.jpg" | fold -w 160
+  done
+  echo "SAMPLES-END"
+  echo "→ the LoRAs on the route image (klein 4B, 4 steps): none, checkpoint 100, the last"
+  echo "PROOF-BEGIN"
+  for l in none "$PICK" "$FINAL"; do
+    if [ "$l" = none ]; then printf '{"model":"image","prompt":"muxsmoke teapot on a wooden table, photograph","size":"512x512","seed":7}' > "$T/g.json"
+    else printf '{"model":"image","prompt":"muxsmoke teapot on a wooden table, photograph","size":"512x512","seed":7,"loras":[{"id":"%s","scale":1}]}' "$l" > "$T/g.json"; fi
+    call /v1/images/generations "$T/g.json" > "$T/g.out"
+    echo "  $l: loras_applied $(js 'console.log(JSON.stringify(j.loras_applied||null))' < "$T/g.out")" >&2
+    js 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"))' "$T/g.png" < "$T/g.out"
+    sips -s format jpeg -s formatOptions 80 "$T/g.png" --out "$T/g.jpg" >/dev/null 2>&1
+    echo "FILE route-image-$l.jpg"; base64 < "$T/g.jpg" | fold -w 160
+  done
+  echo "PROOF-END"
+  if [ -z "${SMOKE_KEEP:-}" ]; then
+    for l in "$PICK" "$FINAL"; do curl -sf -X DELETE -H @"$T/auth" -H "$H" "$LOCAL/v1/loras/$l" >/dev/null && echo "  deleted the smoke LoRA $l"; done
+  fi
+  echo "✓ smoke: $TID trained $SB, kept checkpoints and samples, and its LoRAs applied on the route image"
+  exit 0
+fi
 
 if [ "$MODE" = elin ]; then
   echo "→ the training set: one picture per shot of the recipe, from her reference (image-edit)"

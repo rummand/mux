@@ -34,13 +34,13 @@ on 2026-12-23 (headers only, by range request):
 | Family | Tell | Checked on |
 |---|---|---|
 | `flux2` — FLUX.2 [klein] 4B → routes `image`, `image-edit` | double blocks (`double_blocks` / `transformer_blocks`) ≤ 5, single blocks ≤ 20, q/k/v input 3072 wide, and something only FLUX.2 has: `to_qkv_mlp_proj`, `double_stream_modulation_*`, an MLP 18432 wide, a 7680-wide text input, or metadata naming flux2/klein | `Limbicnation/pixel-art-lora` (diffusers and ComfyUI files), `kphil01/flux.2-klein-4b-sim-to-real` (ai-toolkit, BFL names, `ss_base_model_version: flux2_klein_4b`), `rhinoc/xpixel-flux2` |
+| `flux2-9b` — FLUX.2 [klein] 9B → routes `image-9b`, `image-edit-9b` (2026-12-28, for LoRAs trained on the klein Base 9B, docs/lora-training.md) | as `flux2`, but 4096 wide, ≤ 8 double and ≤ 24 single blocks, an MLP 24576 wide or a 12288-wide text input | mux's own Base 9B trainings; shaped after `dx8152/Flux2-Klein-9B-Consistency` |
 | `flux3` — FLUX 3 Image Klein → route `image-edit-hq` | `mode_blocks.*` / `content_mode_blocks.*` / `txt_mode_blocks.*`, ≤ 28 single blocks, 3072 wide, or metadata naming flux3 | `liseolb9-eng/web2n-flux3-klein-lora`, `SimpleTuner/flux-3-klein-image-photo-aesthetics-distilled-assisted-1024` |
 | `ltx2` — LTX-2.3 → route `video-hq` | `transformer_blocks.N.attn1/attn2…` (48 blocks, 4096 wide); `model_version` 2.3.x when the metadata gives one, another version refused | `Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control` (`model_version: 2.3.0`) |
 | `hunyuan15` — HunyuanVideo 1.5 → route `video-hunyuan` (2026-12-25) | Tencent's / ComfyUI's / musubi's `double_blocks.N.img_attn_q` … `txt_mlp.fc2` (or kohya's `lora_unet_double_blocks_N_…`), or diffusers' `transformer_blocks.N.attn.add_q_proj` … with no single blocks; ≤ 54 blocks, 2048 wide | shaped after MrReclusive666's HyV 1.5 LoRAs (Civitai; stand-ins only, docs/video-hunyuan.md) |
 | `wan22` — Wan 2.2 A14B → route `video-wan` (2026-12-25) | `blocks.N.self_attn\|cross_attn.q\|k\|v\|o`, `blocks.N.ffn.0\|2`, 5120 wide, ≤ 40 blocks; kohya names refused (mlx-video would not apply them). A file per expert, `<id>-high` / `<id>-low`, the partner added by mux | `lightx2v/Wan2.2-Lightning`, `lopi999/Wan2.2-I2V_General-NSFW-LoRA` (docs/video-wan.md) |
 
-Refused as `family_unsupported`: FLUX.1 (19/38 blocks, MLP 12288), FLUX.2 klein 9B (4096 wide, checked on
-`dx8152/Flux2-Klein-9B-Consistency`) and dev, LTX versions other than 2.3, SD/SDXL text-encoder LoRAs, anything else.
+Refused as `family_unsupported`: FLUX.1 (19/38 blocks, MLP 12288), FLUX.2 dev (6144 wide), LTX versions other than 2.3, SD/SDXL text-encoder LoRAs, anything else.
 **A limit of a header-only check:** Lightricks' LTX-2 19B LoRAs have the same names and shapes as LTX-2.3's and no
 `model_version`, so they pass as `ltx2`; nothing in the file tells them apart.
 

@@ -31,6 +31,12 @@ cancelled, progress 0–1, step, steps, seconds}; GET /v1/images/jobs/{id}/conte
 same lock as every other image (a second is a 503 at once); a finished job is kept an hour, then forgotten. Prompts and
 pictures are never logged.
 
+A fourth, FLUX.2 [klein] 9B (Black Forest Labs, distilled, 4 steps; FLUX Non-Commercial License v2.1: allowed, we are
+research; docs/lora-training.md), for LoRAs trained on the klein Base 9B, on the same terms (one model in memory, the
+same lock, cache cap and idle let-go): MUX_IMAGE_9B_MODEL (the name it answers as, e.g. flux2-klein-9b-q8),
+MUX_IMAGE_9B_MODEL_PATH (mflux-community's pre-quantised 8-bit weights, deploy/lora-training.sh --setup-base),
+MUX_IMAGE_9B_STEPS (4). A request whose `model` is that name, `image-9b` or `image-edit-9b` gets it.
+
 A pre-quantised local copy instead of the Hugging Face cache: MUX_IMAGE_MODEL_PATH (a directory of mflux weights, e.g.
 ~/.mux/models/flux2-klein-4b-mflux-q4, 4.6 GB, from deploy/images.sh --q4), MUX_IMAGE_BASE_MODEL the architecture it
 is (flux2-klein-4b), MUX_IMAGE_MODEL the name it answers as (flux2-klein-4b-q4). Its quantisation is in the weights.
@@ -96,6 +102,16 @@ QWEN_MIN_FREE_GB = float(os.environ.get("MUX_IMAGE_QWEN_MIN_FREE_GB", "30"))
 QWEN_REF_RES = int(os.environ.get("MUX_IMAGE_QWEN_REF_RES", "1024"))
 
 
+# The fourth model (none unless MUX_IMAGE_9B_MODEL is set): FLUX.2 klein 9B, distilled, 4 steps.
+K9_MODEL = os.environ.get("MUX_IMAGE_9B_MODEL", "").strip()
+K9_BASE_MODEL = os.environ.get("MUX_IMAGE_9B_BASE_MODEL", "flux2-klein-9b")
+K9_MODEL_PATH = os.path.expanduser(os.environ.get("MUX_IMAGE_9B_MODEL_PATH", "")) or None
+K9_STEPS = int(os.environ.get("MUX_IMAGE_9B_STEPS", "4"))
+K9_NAMES = {"image-9b", "image-edit-9b"} | ({K9_MODEL} if K9_MODEL else set())
+# Free memory klein 9B at 8 bits needs before it loads (~18 GB of weights and a margin; once loaded, MIN_FREE_GB)
+K9_MIN_FREE_GB = float(os.environ.get("MUX_IMAGE_9B_MIN_FREE_GB", "24"))
+
+
 def family(base):
     """mflux's model family for an architecture name: qwen21 (Qwen-Image-2.1), flux3 (FLUX 3 Image Klein) or flux2."""
     b = str(base)
@@ -109,8 +125,11 @@ if HQ_MODEL:
     SPECS[HQ_MODEL] = {"base": HQ_BASE_MODEL, "path": HQ_MODEL_PATH, "quantize": None if HQ_MODEL_PATH else 8, "steps": HQ_STEPS}
 if QWEN_MODEL:
     SPECS[QWEN_MODEL] = {"base": QWEN_BASE_MODEL, "path": QWEN_MODEL_PATH, "quantize": None if QWEN_MODEL_PATH else 8, "steps": QWEN_STEPS}
+if K9_MODEL:
+    SPECS[K9_MODEL] = {"base": K9_BASE_MODEL, "path": K9_MODEL_PATH, "quantize": None if K9_MODEL_PATH else 8, "steps": K9_STEPS}
 # Free memory each slow model needs before it loads (once loaded, MIN_FREE_GB as for the fast one).
-NEED_GB = {**({HQ_MODEL: HQ_MIN_FREE_GB} if HQ_MODEL else {}), **({QWEN_MODEL: QWEN_MIN_FREE_GB} if QWEN_MODEL else {})}
+NEED_GB = {**({HQ_MODEL: HQ_MIN_FREE_GB} if HQ_MODEL else {}), **({QWEN_MODEL: QWEN_MIN_FREE_GB} if QWEN_MODEL else {}),
+           **({K9_MODEL: K9_MIN_FREE_GB} if K9_MODEL else {})}
 
 
 def pick(requested):
@@ -120,6 +139,8 @@ def pick(requested):
         return HQ_MODEL
     if QWEN_MODEL and r in QWEN_NAMES:
         return QWEN_MODEL
+    if K9_MODEL and r in K9_NAMES:
+        return K9_MODEL
     return MODEL
 
 

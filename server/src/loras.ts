@@ -21,7 +21,7 @@ import { mayUse, type Tenant } from "./tenants.js";
  * `gateway-railway:thread`; from anyone else the header is ignored.
  */
 
-export type LoraFamily = "flux2" | "flux3" | "ltx2" | "wan22" | "hunyuan15";
+export type LoraFamily = "flux2" | "flux2-9b" | "flux3" | "ltx2" | "wan22" | "hunyuan15";
 export type LoraKind = "style" | "character" | "camera" | "speed" | "other";
 /** `adult`: the families an adult LoRA may be for (owner, 2026-12-25; LTX-2.3 too: "We don't care we are in development
  * mode", against Lightricks' Acceptable Use Policy, which bars sexually explicit output: docs/video-hq.md). */
@@ -29,6 +29,9 @@ export const LORA_FAMILIES: Record<LoraFamily, { name: string; routes: string[];
   // FLUX.2 klein 4B takes adult LoRAs since 2026-12-27 (owner: "an adult LoRA for klein, run alongside her own LoRA"):
   // the image server burns the AI label into every picture made with one, and an edit needs `image_source` (docs/adult-loras.md)
   flux2: { name: "FLUX.2 [klein] 4B", routes: ["image", "image-edit"], adult: true },
+  // FLUX.2 klein 9B (2026-12-28, for LoRAs trained on its Base: docs/lora-training.md): the distilled 9B at 8 bits on the
+  // image server, routes image-9b / image-edit-9b. FLUX Non-Commercial License v2.1 (allowed: we are research). No adult LoRAs.
+  "flux2-9b": { name: "FLUX.2 [klein] 9B", routes: ["image-9b", "image-edit-9b"] },
   flux3: { name: "FLUX 3 Image Klein", routes: ["image-edit-hq"] },
   ltx2: { name: "LTX-2.3", routes: ["video-hq"], adult: true },
   wan22: { name: "Wan 2.2 A14B", routes: ["video-wan"], adult: true },
@@ -220,7 +223,9 @@ export function readHeader(path: string): SafetensorsHeader {
  * - FLUX.2 [klein] 4B: double (`double_blocks` / `transformer_blocks`, at most 5) and single blocks (`single_blocks` /
  *   `single_transformer_blocks`, at most 20), width 3072, and something only FLUX.2 has (`to_qkv_mlp_proj`, the
  *   `double_stream_modulation_*`, an MLP 18432 wide, a 7680-wide text input) or metadata naming it. FLUX.1 (19 and 38
- *   blocks, MLP 12288) and FLUX.2 klein 9B / dev (4096 / 6144 wide) are refused: mux does not serve them.
+ *   blocks, MLP 12288) and FLUX.2 dev (6144 wide) are refused: mux does not serve them.
+ * - FLUX.2 [klein] 9B (since 2026-12-28): the same names, width 4096, at most 8 double and 24 single blocks, an MLP
+ *   24576 wide, a 12288-wide text input (mflux 0.24's flux2-klein-9b config).
  */
 export function detectFamily(h: SafetensorsHeader): LoraFamily {
   const keys = Object.keys(h.tensors).map((k) => k.replace(/^(base_model\.model\.|model\.diffusion_model\.|diffusion_model\.|transformer\.|lora_unet_|lycoris_)/, ""));
@@ -288,10 +293,16 @@ export function detectFamily(h: SafetensorsHeader): LoraFamily {
     const flux2Mark = [...keys, ...norm].some((k) => /to_qkv_mlp_proj|double_stream_modulation|single_stream_modulation|linear_in|linear_out/.test(k))
       || outs.has(18432) || Object.entries(h.tensors).some(([k, t]) => /context_embedder|txt_in/.test(k) && /lora_A|lora_down/.test(k) && t.shape[1] === 7680)
       || /flux[-_.]?2|klein/.test(hint);
-    if (/flux[-_.]?1|flux[-_.]?dev|flux[-_.]?schnell/.test(hint) || outs.has(12288)) throw unsupported("a FLUX.1 LoRA");
-    if (width !== null && width !== 3072) throw unsupported(`a FLUX.2 LoRA ${width} wide (klein 9B and dev are not served; klein 4B is 3072)`);
+    if (/flux[-_.]?1|flux[-_.]?dev|flux[-_.]?schnell/.test(hint) || (outs.has(12288) && width !== 4096)) throw unsupported("a FLUX.1 LoRA");
+    const flux2Mark9 = flux2Mark || outs.has(24576) || Object.entries(h.tensors).some(([k, t]) => /context_embedder|txt_in/.test(k) && /lora_A|lora_down/.test(k) && t.shape[1] === 12288);
+    if (width === 4096) {
+      if (doubles > 8 || singles > 24) throw unsupported(`a FLUX.2 LoRA 4096 wide for ${doubles} double and ${singles} single blocks (klein 9B has 8 and 24)`);
+      if (!flux2Mark9) throw unsupported("a FLUX LoRA 4096 wide with nothing that says FLUX.2 (no FLUX.2-only layer, no metadata naming it)");
+      return "flux2-9b";
+    }
+    if (width !== null && width !== 3072) throw unsupported(`a FLUX.2 LoRA ${width} wide (dev is not served; klein 4B is 3072, klein 9B 4096)`);
     if (doubles > 5 || singles > 20) throw unsupported(`a FLUX LoRA for ${doubles} double and ${singles} single blocks (FLUX.2 klein 4B has 5 and 20; FLUX.1 has 19 and 38)`);
-    if (!flux2Mark && /9b/.test(hint)) throw unsupported("a FLUX.2 klein 9B LoRA");
+    if (!flux2Mark && /9b/.test(hint)) throw unsupported("a FLUX.2 klein 9B LoRA with no width to check");
     if (!flux2Mark) throw unsupported("a FLUX LoRA with nothing that says FLUX.2 (no FLUX.2-only layer, no metadata naming it)");
     return "flux2";
   }
@@ -642,6 +653,7 @@ export function modelLoraFamily(m: Pick<Model, "id" | "upstream_model" | "caps">
   if (typeof c === "string" && c in LORA_FAMILIES) return c as LoraFamily;
   const n = (m.upstream_model || m.id).replace(/^.*\//, "").toLowerCase();
   if (/^flux2-klein-4b/.test(n)) return "flux2";
+  if (/^flux2-klein-9b/.test(n)) return "flux2-9b";
   if (/^flux3-image-klein/.test(n)) return "flux3";
   if (/^ltx-2\.3/.test(n)) return "ltx2";
   if (/^wan2\.2-a14b/.test(n)) return "wan22";

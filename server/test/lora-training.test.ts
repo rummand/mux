@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
@@ -29,18 +29,28 @@ if (process.env.STUB_MODE === "minor") { out({ t: "fail", type: "minor_suspected
 if (process.env.STUB_MODE === "crash") process.exit(1);
 out({ t: "checked", captions: caps });
 out({ t: "stage", stage: "training" });
-for (let s = 10; s <= cfg.steps; s += 10) out({ t: "step", step: s, steps: cfg.steps, loss: 0.5 - s / 1000 });
-fs.writeFileSync(path.join(dir, "samples", "s000200-0.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
-out({ t: "sample", step: 200, index: 0, file: "s000200-0.jpg" });
+// a LoRA in mflux's names: klein 4B is 3072 wide with 5 + 20 blocks, klein 9B 4096 with 8 + 24
+const nine = /9b/.test(cfg.mflux_model), w = nine ? 4096 : 3072;
 const tensors = {}; let off = 0;
 const add = (k, shape) => { const n = shape.reduce((a, b) => a * b, 1) * 2; tensors[k] = { dtype: "BF16", shape, data_offsets: [off, off + n] }; off += n; };
-for (let b = 0; b < 5; b++) for (const m of ["to_q", "to_k", "to_v"]) { add("transformer.transformer_blocks." + b + ".attn." + m + ".lora_A.weight", [cfg.rank, 3072]); add("transformer.transformer_blocks." + b + ".attn." + m + ".lora_B.weight", [3072, cfg.rank]); }
-for (let b = 0; b < 20; b++) { add("transformer.single_transformer_blocks." + b + ".attn.to_qkv_mlp_proj.lora_A.weight", [cfg.rank, 3072]); add("transformer.single_transformer_blocks." + b + ".attn.to_qkv_mlp_proj.lora_B.weight", [27648, cfg.rank]); }
-const head = Buffer.from(JSON.stringify({ __metadata__: { model: "flux2-klein-4b", mflux_version: "0.24.0" }, ...tensors }));
+for (let b = 0; b < (nine ? 8 : 5); b++) for (const m of ["to_q", "to_k", "to_v"]) { add("transformer.transformer_blocks." + b + ".attn." + m + ".lora_A.weight", [cfg.rank, w]); add("transformer.transformer_blocks." + b + ".attn." + m + ".lora_B.weight", [w, cfg.rank]); }
+for (let b = 0; b < (nine ? 24 : 20); b++) { add("transformer.single_transformer_blocks." + b + ".attn.to_qkv_mlp_proj.lora_A.weight", [cfg.rank, w]); add("transformer.single_transformer_blocks." + b + ".attn.to_qkv_mlp_proj.lora_B.weight", [w * 9, cfg.rank]); }
+const head = Buffer.from(JSON.stringify({ __metadata__: { model: cfg.mflux_model, mflux_version: "0.24.0" }, ...tensors }));
 const len = Buffer.alloc(8); len.writeBigUInt64LE(BigInt(head.length));
+const lora = Buffer.concat([len, head, Buffer.alloc(off)]);
+fs.mkdirSync(path.join(dir, "out"), { recursive: true });
+const jpg = (name, o) => { fs.writeFileSync(path.join(dir, "samples", name), Buffer.from([0xff, 0xd8, 0xff, 0xd9])); out({ t: "sample", file: name, ...o }); };
+for (let s = 10; s <= cfg.steps; s += 10) {
+  out({ t: "step", step: s, steps: cfg.steps, loss: 0.5 - s / 1000 });
+  const S = String(s).padStart(6, "0");
+  if (s % cfg.checkpoint_every === 0 || s === cfg.steps) { fs.writeFileSync(path.join(dir, "out", "ckpt-s" + S + ".safetensors"), lora); out({ t: "checkpoint", step: s, file: "ckpt-s" + S + ".safetensors", bytes: lora.length }); }
+  if (s % cfg.sample_every === 0) {
+    if (cfg.kind === "base") jpg("s" + S + "-b0.jpg", { step: s, index: 0, model: "base", steps: cfg.sample_steps, guidance: cfg.sample_guidance, seed: 7 });
+    jpg("s" + S + "-d0.jpg", { step: s, index: 0, model: "distilled", steps: 4, guidance: 1, seed: 7 });
+  }
+}
 const file = path.join(dir, "out", "lora.safetensors");
-fs.mkdirSync(path.dirname(file), { recursive: true });
-fs.writeFileSync(file, Buffer.concat([len, head, Buffer.alloc(off)]));
+fs.writeFileSync(file, lora);
 out({ t: "done", lora: file });
 `;
 
@@ -54,6 +64,7 @@ test("LoRA training: the contract's checks, who may train, a whole run, failures
   const work = mkdtempSync(join(tmpdir(), "mux-train-"));
   const weights = join(work, "klein"); mkdirSync(weights);
   process.env.MUX_LORA_TRAIN_FLUX2_PATH = weights;
+  for (const k of ["MUX_LORA_TRAIN_BASE_4B_PATH", "MUX_LORA_TRAIN_BASE_9B_PATH", "MUX_LORA_TRAIN_FLUX2_9B_SERVE_PATH"]) { process.env[k] = join(work, k); mkdirSync(process.env[k]!); }
   const stub = join(work, "stub.cjs"); writeFileSync(stub, STUB);
 
   const { upsertRoute, upsertModel } = await import("../src/models.js");
@@ -77,7 +88,8 @@ test("LoRA training: the contract's checks, who may train, a whole run, failures
   let mode = "";
   let gpu: string | null = null;
   T.setTrainerCommand(({ dir }) => ({ cmd: "/bin/sh", args: ["-c", `STUB_MODE=${mode} exec "${process.execPath}" "${stub}" --dir "${dir}"`] }));
-  T.setGates({ gpuBusy: () => gpu, room: async () => ({ ok: true, why: "" }), freeGb: async () => 64 });
+  const broughtIn: string[] = [];
+  T.setGates({ gpuBusy: () => gpu, room: async () => ({ ok: true, why: "" }), freeGb: async () => 64, bringIn: async (w) => { broughtIn.push(w.model_id); } });
   const captioned: string[] = [];
   T.setCaptioner(async (_img, _ext, trigger) => { captioned.push(trigger); return `${trigger}, half-length, cream knit, window light`; });
 
@@ -109,7 +121,15 @@ test("LoRA training: the contract's checks, who may train, a whole run, failures
   assert.equal((await app.inject({ method: "GET", url: "/v1/loras/trainings", headers: IMG })).statusCode, 403);
   assert.equal((await app.inject({ method: "GET", url: "/v1/loras/trainings" })).statusCode, 401);
   const bases = (await app.inject({ method: "GET", url: "/v1/loras/trainings/bases", headers: LISTED })).json().data;
-  assert.deepEqual(bases.map((b: { id: string }) => b.id), ["flux2-klein-4b"]);
+  assert.deepEqual(bases.map((b: { id: string }) => b.id), ["flux2-klein-4b", "flux2-klein-base-4b", "flux2-klein-base-9b"]);
+  assert.deepEqual(bases.map((b: { family: string }) => b.family), ["flux2", "flux2", "flux2-9b"]);
+  assert.deepEqual(bases[1].defaults, { steps: 2000, rank: 32, learning_rate: 1e-4, resolution: 1024, sample_every: 250, checkpoint_every: 250, sample_steps: 50, sample_guidance: 4 });
+  assert.equal(bases[1].serves_on, "flux2-klein-4b-q4");
+  assert.match(bases[2].licence, /Non-Commercial/);
+  assert.equal(await code(OPEN, { ...ok, base: "flux2-klein-base-4b", steps: 6001 }), "400 invalid_request");
+  assert.equal(await code(OPEN, { ...ok, base: "flux2-klein-base-4b", sample_steps: 70 }), "400 invalid_request");
+  assert.equal(await code(OPEN, { ...ok, base: "flux2-klein-base-4b", resolution: 1100 }), "400 invalid_request");
+  assert.equal(await code(OPEN, { ...ok, base: "flux2-klein-base-9b" }), "400 base_unsupported");   // no image-9b route here yet
 
   // A whole run, while the gpu lane is busy first
   gpu = "the gpu lane: deploy/video-magi2.sh (job x)";
@@ -145,7 +165,12 @@ test("LoRA training: the contract's checks, who may train, a whole run, failures
   assert.deepEqual(done.captions, { given: 6, auto: 6, trigger_only: 0 });
   assert.equal(captioned.length, 6);
   assert.equal(done.samples.length, 1);
+  assert.equal(done.samples[0].model, "distilled");
+  assert.equal(done.samples[0].steps, 4);
   assert.match(done.samples[0].prompt, /elinthread woman/);
+  assert.deepEqual(done.checkpoints.map((k: { step: number }) => k.step), [200]);
+  assert.equal(done.checkpoints[0].lora_id, done.lora_id);
+  assert.equal(done.checkpoints[0].final, true);
   assert.equal(done.lora.family, "flux2");
   assert.equal(done.lora.kind, "character");
   assert.deepEqual(done.lora.trigger_words, ["elinthread woman"]);
@@ -163,6 +188,51 @@ test("LoRA training: the contract's checks, who may train, a whole run, failures
   assert.deepEqual(mine, [done.lora_id]);
   assert.deepEqual((await app.inject({ method: "GET", url: "/v1/loras", headers: OPEN })).json().data, []);
   assert.equal((await app.inject({ method: "POST", url: `/v1/loras/trainings/${t0.id}/cancel`, headers: LISTED })).json().error.type, "training_finished");
+
+  // On the Base (4B): checkpoints every 100 steps, samples on the Base (50 steps, CFG 4) and on the distilled model (4)
+  const b4 = (await post(LISTED, { ...ok, name: "Elin base", base: "flux2-klein-base-4b", steps: 300, checkpoint_every: 100, resolution: 1280 })).json();
+  assert.deepEqual(b4.params, { rank: 32, learning_rate: 1e-4, resolution: 1280, sample_every: 100, checkpoint_every: 100, sample_steps: 50, sample_guidance: 4 });
+  await until(async () => (await app.inject({ method: "GET", url: `/v1/loras/trainings/${b4.id}`, headers: LISTED })).json().status === "succeeded", T.tick);
+  assert.ok(broughtIn.includes("flux2-klein-base-4b") && broughtIn.includes("flux2-klein-4b-q4"), "the Base and the served model are brought in from cold storage");
+  const b4done = (await app.inject({ method: "GET", url: `/v1/loras/trainings/${b4.id}`, headers: LISTED })).json();
+  assert.deepEqual(b4done.checkpoints.map((k: { step: number }) => k.step), [100, 200, 300]);
+  assert.deepEqual(b4done.checkpoints.map((k: { final: boolean }) => k.final), [false, false, true]);
+  assert.deepEqual(b4done.samples.map((x: { model: string; step: number }) => `${x.model}@${x.step}`), ["base@100", "distilled@100", "base@200", "distilled@200", "base@300", "distilled@300"]);
+  assert.equal(b4done.samples[0].steps, 50);
+  assert.equal(b4done.samples[0].guidance, 4);
+  assert.equal((await app.inject({ method: "GET", url: b4done.samples[0].url, headers: LISTED })).statusCode, 200);
+  const job = JSON.parse(readFileSync(join(T._test.dirOf(b4.id), "job.json"), "utf8"));
+  assert.equal(job.kind, "base");
+  assert.equal(job.mflux_model, "flux2-klein-base-4b");
+  assert.equal(job.serve.mflux_model, "flux2-klein-4b");
+  assert.equal(b4done.lora.family, "flux2");
+  assert.match(b4done.lora.licence, /Base 4B/);
+  // pick a checkpoint: a LoRA of its own, the same one when picked again, usable on the same routes
+  const pick = async (h: Record<string, string>, step: number | string) => app.inject({ method: "POST", url: `/v1/loras/trainings/${b4.id}/checkpoints/${step}`, headers: h });
+  const p200 = (await pick(LISTED, 200)).json();
+  assert.equal(p200.step, 200);
+  assert.equal(p200.lora.family, "flux2");
+  assert.deepEqual(p200.lora.routes, ["image", "image-edit"]);
+  assert.match(p200.lora.name, /step 200/);
+  assert.match(p200.lora.source_url, /#step-200$/);
+  assert.equal((await pick(LISTED, 200)).json().lora_id, p200.lora_id);
+  assert.equal((await pick(LISTED, 300)).json().lora_id, b4done.lora_id, "the last step is the training's own LoRA");
+  assert.equal((await pick(LISTED, 150)).json().error.type, "checkpoint_not_found");
+  assert.equal((await pick(OPEN, 200)).statusCode, 404);
+  assert.equal((await app.inject({ method: "GET", url: `/v1/loras/trainings/${b4.id}`, headers: LISTED })).json().checkpoints[1].lora_id, p200.lora_id);
+
+  // On the Base 9B: its LoRA is a klein 9B one, for the routes image-9b / image-edit-9b
+  upsertModel({ id: "flux2-klein-9b-q8", backend: "external", kind: "image", base_url: "http://127.0.0.1:9/v1", upstream_model: "flux2-klein-9b-q8" });
+  upsertRoute({ name: "image-9b", kind: "image", strategy: "priority", candidates: ["flux2-klein-9b-q8"] });
+  const b9 = (await post(OPEN, { ...ok, name: "Elin 9B", base: "flux2-klein-base-9b", steps: 200, checkpoint_every: 100 })).json();
+  await until(async () => (await app.inject({ method: "GET", url: `/v1/loras/trainings/${b9.id}`, headers: OPEN })).json().status === "succeeded", T.tick);
+  const b9done = (await app.inject({ method: "GET", url: `/v1/loras/trainings/${b9.id}`, headers: OPEN })).json();
+  assert.equal(b9done.family, "flux2-9b");
+  assert.equal(b9done.lora.family, "flux2-9b");
+  assert.deepEqual(b9done.lora.routes, ["image-9b", "image-edit-9b"]);
+  assert.match(b9done.lora.licence, /Non-Commercial/);
+  const { modelLoraFamily } = await import("../src/loras.js");
+  assert.equal(modelLoraFamily({ id: "flux2-klein-9b-q8", upstream_model: "flux2-klein-9b-q8", caps: null }), "flux2-9b");
 
   // A face estimated as a minor fails the training before anything is trained
   mode = "minor";

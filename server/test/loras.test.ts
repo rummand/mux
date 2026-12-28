@@ -55,7 +55,7 @@ test("header: parsed, never run; malformed files refused", async () => {
   }
 });
 
-test("family: FLUX.2 klein 4B, FLUX 3 Klein and LTX-2.3 told apart; FLUX.1 and other LTX versions refused", async () => {
+test("family: FLUX.2 klein 4B and 9B, FLUX 3 Klein and LTX-2.3 told apart; FLUX.1 and other LTX versions refused", async () => {
   const { parseHeader, detectFamily } = await import("../src/loras.js");
   const fam = (b: Buffer) => detectFamily(parseHeader(b, b.length));
   assert.equal(fam(flux2()), "flux2");
@@ -63,8 +63,13 @@ test("family: FLUX.2 klein 4B, FLUX 3 Klein and LTX-2.3 told apart; FLUX.1 and o
   assert.equal(fam(flux3()), "flux3");
   assert.equal(fam(ltx()), "ltx2");
   assert.equal(fam(ltx({})), "ltx2");   // Lightricks' camera LoRAs carry no model_version
+  // FLUX.2 klein 9B (since 2026-12-28): BFL's names and mflux's own (what mux's trainer writes for the 9B Base)
+  assert.equal(fam(st({ "diffusion_model.double_blocks.0.img_attn.qkv.lora_A.weight": [1, 4096], "diffusion_model.double_blocks.0.img_mlp.0.lora_B.weight": [24576, 1] })), "flux2-9b");
+  assert.equal(fam(st({ "transformer.transformer_blocks.7.attn.to_q.lora_A.weight": [1, 4096], "transformer.single_transformer_blocks.23.attn.to_qkv_mlp_proj.lora_A.weight": [1, 4096] })), "flux2-9b");
   for (const b of [flux1(), ltx({ model_version: "2.5.0" }), st({ "lora_te_text_model.encoder.layers.0.mlp.fc1.lora_down.weight": [1, 768] }),
-    st({ "diffusion_model.double_blocks.0.img_attn.qkv.lora_A.weight": [1, 4096], "diffusion_model.double_blocks.0.img_mlp.0.lora_B.weight": [24576, 1] })]) {
+    // FLUX.2 dev (6144 wide) and a 4096-wide one with more single blocks than klein 9B has
+    st({ "diffusion_model.double_blocks.0.img_attn.qkv.lora_A.weight": [1, 6144], "diffusion_model.double_blocks.0.img_mlp.0.lora_B.weight": [36864, 1] }),
+    st({ "transformer.single_transformer_blocks.30.attn.to_qkv_mlp_proj.lora_A.weight": [1, 4096] })]) {
     assert.throws(() => fam(b), (e: { type?: string }) => e.type === "family_unsupported");
   }
 });

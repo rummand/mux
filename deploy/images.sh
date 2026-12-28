@@ -14,6 +14,9 @@
 # as `flux3-image-klein-q8` on the route `image-edit-hq` (identity edits: Thread's try-on), one model in memory at a
 # time; docs/image-edit.md. When Qwen-Image-2.1's weights and licence are on disk (deploy/qwen-image.sh fetches them),
 # it also serves `qwen-image-2.1-q8` on the routes `image-qwen` and `image-edit-qwen` (docs/qwen-image.md).
+# When FLUX.2 klein 9B's 8-bit weights are on this Mac or its drive (deploy/lora-training.sh --setup-base fetches them),
+# it also serves `flux2-klein-9b-q8` on the routes `image-9b` and `image-edit-9b`, with LoRAs trained on the klein Base 9B
+# (FLUX Non-Commercial License v2.1: allowed, we are research; docs/lora-training.md).
 # The agent is restarted only when the server is idle (no image being made); it waits up to 30 minutes for that.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -90,6 +93,12 @@ QWEN_DIR="$MUX_HOME/models/qwen-image-2.1-mflux-q8"
 QWEN=; [ -f "$QWEN_DIR/transformer/0.safetensors" ] && [ -f "$QWEN_DIR/LICENSE" ] && [ -f "$QWEN_DIR/NOTICE" ] && QWEN=1
 # free memory Qwen-Image-2.1 wants before it loads: its measured peak (docs/qwen-image.md) and a margin
 [ -z "$QWEN" ] || IMAGE_ENV="$IMAGE_ENV MUX_IMAGE_QWEN_MODEL=$QWEN_ID MUX_IMAGE_QWEN_MODEL_PATH=$QWEN_DIR MUX_IMAGE_QWEN_MIN_FREE_GB=${MUX_IMAGE_QWEN_MIN_FREE_GB:-30}"
+K9_ID=flux2-klein-9b-q8
+K9_DIR="$MUX_HOME/models/flux2-klein-9b-mflux-q8"
+K9_COLD="${MUX_COLD_DRIVE:-/Volumes/PortableSSD}/mux-cold/flux2-klein-9b-mflux-q8"
+# on the drive is enough: cold storage brings the folder in on the route's first request (lora-training.sh told it the folder)
+K9=; { ls "$K9_DIR"/.mux-sha-ok-* || ls "$K9_COLD"/.mux-sha-ok-*; } >/dev/null 2>&1 && K9=1
+[ -z "$K9" ] || IMAGE_ENV="$IMAGE_ENV MUX_IMAGE_9B_MODEL=$K9_ID MUX_IMAGE_9B_BASE_MODEL=flux2-klein-9b MUX_IMAGE_9B_MODEL_PATH=$K9_DIR MUX_IMAGE_9B_MIN_FREE_GB=${MUX_IMAGE_9B_MIN_FREE_GB:-24}"
 PLIST_ENV=$(for kv in $IMAGE_ENV; do printf '    <key>%s</key><string>%s</string>\n' "${kv%%=*}" "${kv#*=}"; done)
 
 echo "→ launchd agent com.mux.images on :$PORT"
@@ -141,6 +150,16 @@ if [ -n "$QWEN" ]; then
   api POST /models "$QWEN_MODEL" >/dev/null 2>&1 || api PATCH "/models/$QWEN_ID" "$QWEN_MODEL" >/dev/null
   api PUT /routes/image-qwen '{"kind":"image","strategy":"priority","description":"Text to image with Qwen-Image-2.1 (research licence; docs/qwen-image.md), 6–8 min: POST /v1/images/jobs (async)","candidates":["'$QWEN_ID'"]}' >/dev/null
   api PUT /routes/image-edit-qwen '{"kind":"image","strategy":"priority","description":"Edits from up to 10 references with Qwen-Image-2.1 (research licence; docs/qwen-image.md), 6–8 min: POST /v1/images/jobs with images (async)","candidates":["'$QWEN_ID'"]}' >/dev/null
+fi
+
+if [ -n "$K9" ]; then
+  echo "→ model $K9_ID and routes image-9b, image-edit-9b ($K9_ID only)"
+  K9_NOTES="mflux, FLUX.2 [klein] 9B distilled (Black Forest Labs; FLUX Non-Commercial License v2.1: non-commercial use, we are research) pre-quantised to 8 bits (mflux-community/flux2-klein-9b-mflux-q8 @ 9d2042d, 17.9 GB in $K9_DIR): text to image and edits in 4 steps, with LoRAs trained on the klein Base 9B (docs/lora-training.md); on the same server as $MODEL_ID (one in memory at a time)."
+  K9_MODEL=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"FLUX.2 [klein] 9B Q8 (non-commercial licence)",kind:"image",backend:"external",base_url:"http://127.0.0.1:"+process.argv[2]+"/v1",upstream_model:process.argv[1],size_bytes:18*1024**3,caps:{quality:8.5,speed:7,lora_family:"flux2-9b"},notes:process.argv[3]}))' "$K9_ID" "$PORT" "$K9_NOTES")
+  api POST /models "$K9_MODEL" >/dev/null 2>&1 || api PATCH "/models/$K9_ID" "$K9_MODEL" >/dev/null
+  api PUT /routes/image-9b '{"kind":"image","strategy":"priority","description":"Text to image with FLUX.2 klein 9B (non-commercial licence), 4 steps; takes LoRAs trained on the klein Base 9B","candidates":["'$K9_ID'"]}' >/dev/null
+  api PUT /routes/image-edit-9b '{"kind":"image","strategy":"priority","description":"Edits with FLUX.2 klein 9B (non-commercial licence), 4 steps; takes LoRAs trained on the klein Base 9B","candidates":["'$K9_ID'"]}' >/dev/null
+  api PUT /storage/folders '{"model":"'$K9_ID'","paths":["'$K9_DIR'"]}' >/dev/null || true
 fi
 
 echo "→ a test image, straight from the image server (512x512, the first one loads the model)"

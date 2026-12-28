@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../config.js";
 import { loraCaller, LORA_ADULT_HEADER, LORA_TENANT_HEADER, mayUseAdultLoras } from "../loras.js";
-import { bases, cancelTraining, createTraining, getTraining, LIMITS, listTrainings, mayTrain, samplePath, TRAIN_BASES } from "../lora-training.js";
+import { bases, cancelTraining, createTraining, getTraining, LIMITS, listTrainings, mayTrain, pickCheckpoint, samplePath, TRAIN_BASES } from "../lora-training.js";
 import { MuxError, toMuxError } from "../router/errors.js";
 import { authenticate, type Tenant } from "../tenants.js";
 import { loraNode } from "./loras.js";
@@ -95,6 +95,17 @@ export function registerLoraTraining(app: FastifyInstance) {
         req.raw.resume();
         return cancelTraining(w.caller, (req.params as { id: string }).id);
       } catch (e) { return sendError(reply, e); }
+    });
+    // A checkpoint into the library (POST, optional JSON body {default_scale}): the LoRA it gives is used like any
+    sub.post("/v1/loras/trainings/:id/checkpoints/:step", async (req, reply) => {
+      try {
+        const w = who(req); may(w.tenant);
+        const p = req.params as { id: string; step: string };
+        if (gw) return await toNode(req, reply, `/${id(req)}/checkpoints/${encodeURIComponent(p.step)}`, w.tenant);
+        let body: Record<string, unknown> = {};
+        try { body = await readJson(req); } catch (e) { if ((e as MuxError).type === "too_large") throw e; body = {}; }
+        return pickCheckpoint(w.caller, p.id, p.step, body);
+      } catch (e) { req.raw.resume(); return sendError(reply, e); }
     });
     sub.get("/v1/loras/trainings/:id/samples/:file", async (req, reply) => {
       try {

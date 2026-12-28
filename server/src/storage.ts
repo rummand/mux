@@ -558,8 +558,10 @@ export async function makeRoomFor(targetGb: number, opts: { minIdleH?: number; d
 /** The admin's hand: send a model's folders out now, or bring them in now. */
 export function moveModel(id: string, dir: "in" | "out"): Move[] {
   const m = getModel(id);
-  if (!m) throw new Error(`no model ${id}`);
-  const fs = foldersOf(m);
+  // Weights that are not a served model (a LoRA trainer's Base, docs/lora-training.md) are known by their folders alone
+  const named = folders().filter((f) => f.models.includes(id));
+  if (!m && !named.length) throw new Error(`no model ${id}`);
+  const fs = m ? foldersOf(m) : named;
   if (!fs.length) throw new Error(`mux does not know ${id}'s folders: PUT /api/admin/storage/folders {model, paths}`);
   return fs.filter((f) => (dir === "out" ? f.state === "internal" : f.state === "external")).map((f) => enqueue(f.path, dir, f.bytes));
 }
