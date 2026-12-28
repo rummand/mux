@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-28 · (this commit) · `lora-training.sh --smoke` proves the LoRAs on the base's own route (image for Base 4B, image-9b for `SMOKE_BASE=flux2-klein-base-9b`). **On the Mac:** nothing new.
 - 2026-12-28 · (this commit) · The Base 4B licence's pin was wrong (a bad read on the coding side); now SHA-256 `ca02bc51…af1fe`, checked against the Hub's git blob id `0afa7632`. **On the Mac:** the next `./deploy/lora-training.sh --setup-base` puts it beside the weights.
 - 2026-12-28 · (this commit) · `lora-training.sh --setup-base`: the Base 4B's LICENSE.md came back unlike the Apache-2.0 text that was read on this side; it is fetched with the Hub CLI (curl as fallback), and a mismatch is reported with its size and first line instead of stopping the downloads (the NOTICE names Apache-2.0). **On the Mac:** `./deploy/lora-training.sh --setup-base` again.
 - 2026-12-28 · (this commit) · `lora-training.sh --setup-base`: the folder told to cold storage was the drive's path, because h3_sha_check sets the global `dir` (the real cause of the exit 22 and of "not a folder directly under ~/.mux/models"); fetch() keeps its own names. **On the Mac:** `./deploy/lora-training.sh --setup-base` again (the Base 4B is kept).

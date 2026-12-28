@@ -12,8 +12,8 @@
 #   ./deploy/lora-training.sh --smoke    a short training on the Base 4B through this Mac's mux, of 10 pictures of a
 #                                        teapot made by the image route (no person): 200 steps at 512 px, checkpoints and
 #                                        samples every 100, then checkpoint 100 picked and both LoRAs used on the route
-#                                        image; the samples and pictures printed back (base64). SMOKE_BASE (flux2-klein-
-#                                        base-4b), SMOKE_KEEP=1 keeps its LoRAs.
+#                                        base's route; the samples and pictures printed back (base64). SMOKE_BASE (flux2-
+#                                        klein-base-4b; -9b uses image-9b), SMOKE_KEEP=1 keeps its LoRAs.
 #   ./deploy/lora-training.sh --access   the routes Thread needs: on this Mac, gateway-railway may use lora-training and the
 #                                        image-edit routes; on Railway, thread too (only where a list restricts; adult
 #                                        LoRAs stay off). Prints both lists.
@@ -174,7 +174,9 @@ if [ "$MODE" = smoke ]; then
   H="x-mux-lora-tenant: mux-smoke"
   call() { curl -sf -m "${3:-600}" -H @"$T/auth" -H "$H" -H "content-type: application/json" ${2:+-d @"$2"} "$LOCAL$1"; }
   echo "→ the bases this mux trains"
-  call /v1/loras/trainings/bases | js 'for (const b of j.data) console.log("  " + b.id.padEnd(22) + b.kind.padEnd(10) + b.family.padEnd(9) + " weights " + JSON.stringify(b.weights) + " on " + b.serves_on + " · " + b.licence)'
+  call /v1/loras/trainings/bases > "$T/bases.json"
+  js 'for (const b of j.data) console.log("  " + b.id.padEnd(22) + b.kind.padEnd(10) + b.family.padEnd(9) + " weights " + JSON.stringify(b.weights) + " on " + b.serves_on + " · " + b.licence)' < "$T/bases.json"
+  R=$(js 'const b=j.data.find(b=>b.id===process.argv[1]);if(!b)throw new Error("no base "+process.argv[1]);console.log(b.routes[0])' "$SB" < "$T/bases.json")
   echo "→ 10 pictures of a teapot from the image route (klein 4B, 768 px; no person)"
   i=0
   for scene in "on a wooden kitchen table, morning light" "on a stone windowsill, overcast light" "on a red checked tablecloth, close-up" \
@@ -212,22 +214,22 @@ if [ "$MODE" = smoke ]; then
     echo "FILE step${step}-${model}-${steps}steps-cfg${g}.jpg"; base64 < "$T/s.jpg" | fold -w 160
   done
   echo "SAMPLES-END"
-  echo "→ the LoRAs on the route image (klein 4B, 4 steps): none, checkpoint 100, the last"
+  echo "→ the LoRAs on the route $R (4 steps): none, checkpoint 100, the last"
   echo "PROOF-BEGIN"
   for l in none "$PICK" "$FINAL"; do
-    if [ "$l" = none ]; then printf '{"model":"image","prompt":"muxsmoke teapot on a wooden table, photograph","size":"512x512","seed":7}' > "$T/g.json"
-    else printf '{"model":"image","prompt":"muxsmoke teapot on a wooden table, photograph","size":"512x512","seed":7,"loras":[{"id":"%s","scale":1}]}' "$l" > "$T/g.json"; fi
+    if [ "$l" = none ]; then printf '{"model":"%s","prompt":"muxsmoke teapot on a wooden table, photograph","size":"512x512","seed":7}' "$R" > "$T/g.json"
+    else printf '{"model":"%s","prompt":"muxsmoke teapot on a wooden table, photograph","size":"512x512","seed":7,"loras":[{"id":"%s","scale":1}]}' "$R" "$l" > "$T/g.json"; fi
     call /v1/images/generations "$T/g.json" > "$T/g.out"
     echo "  $l: loras_applied $(js 'console.log(JSON.stringify(j.loras_applied||null))' < "$T/g.out")" >&2
     js 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"))' "$T/g.png" < "$T/g.out"
     sips -s format jpeg -s formatOptions 80 "$T/g.png" --out "$T/g.jpg" >/dev/null 2>&1
-    echo "FILE route-image-$l.jpg"; base64 < "$T/g.jpg" | fold -w 160
+    echo "FILE route-$R-$l.jpg"; base64 < "$T/g.jpg" | fold -w 160
   done
   echo "PROOF-END"
   if [ -z "${SMOKE_KEEP:-}" ]; then
     for l in "$PICK" "$FINAL"; do curl -sf -X DELETE -H @"$T/auth" -H "$H" "$LOCAL/v1/loras/$l" >/dev/null && echo "  deleted the smoke LoRA $l"; done
   fi
-  echo "✓ smoke: $TID trained $SB, kept checkpoints and samples, and its LoRAs applied on the route image"
+  echo "✓ smoke: $TID trained $SB, kept checkpoints and samples, and its LoRAs applied on the route $R"
   exit 0
 fi
 
