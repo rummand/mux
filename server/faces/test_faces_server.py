@@ -7,7 +7,9 @@ in an answer or the log, and one request at a time. What it cannot prove: that b
 that is `deploy/faces.sh --test` (a known pair and an unrelated pair).
 
 The stand-in reads a picture's faces from its colours: each 64×64 tile whose red channel is above 0 is a face; red / 255
-is the identity's angle on a circle (so two tiles of the same red are the same face) and green is its age.
+is the identity's angle on a circle (so two tiles of the same red are the same face) and green is its age. Its AdaFace
+is the same circle at 0.9 of the angle (a second opinion that agrees on "same" and differs a little elsewhere); its 68
+landmarks are one fixed face (`TEMPLATE`), whose nose is wider for OTHER and turned (nose tip off the middle) for TURN.
 """
 import base64, contextlib, http.client, importlib.util, io, json, math, os, sys, threading, time
 
@@ -25,10 +27,29 @@ except ImportError:  # the blur needs OpenCV; the stand-in's faces are flat, so 
     fs.blur_of = lambda bgr, box: 0.0
 
 
+def template():
+    """68 iBUG points of a plain upright face, eyes 100 px apart, centred on (0, 0)."""
+    L = np.zeros((68, 2))
+    L[0:17] = [(-110 + 220 * i / 16, 20 + 100 * math.sin(math.pi * i / 16)) for i in range(17)]   # jaw
+    L[17:22] = [(-90 + 15 * i, -40 - 8 * math.sin(math.pi * i / 4)) for i in range(5)]           # left brow
+    L[22:27] = [(30 + 15 * i, -40 - 8 * math.sin(math.pi * i / 4)) for i in range(5)]            # right brow
+    L[27:31] = [(0, -10 + 15 * i) for i in range(4)]                                               # nose bridge, 30 the tip
+    L[31:36] = [(-20 + 10 * i, 55) for i in range(5)]                                              # nostrils
+    for c, base in ((-50, 36), (50, 42)):                                                          # eyes, 30 wide, 10 open
+        L[base:base + 6] = [(c - 15, 0), (c - 5, -5), (c + 5, -5), (c + 15, 0), (c + 5, 5), (c - 5, 5)]
+    L[48:60] = [(-30 + 60 * i / 6, 90 + 8 * math.sin(math.pi * i / 6)) if i <= 6 else (30 - 60 * (i - 6) / 6, 90 + 12 * math.sin(math.pi * (i - 6) / 6)) for i in range(12)]
+    L[60:68] = [(-20 + 40 * i / 4, 92) if i <= 4 else (20 - 40 * (i - 4) / 4, 94) for i in range(8)]
+    return L
+
+
+TEMPLATE = template()
+
+
 class Stub:
     def __init__(self):
-        self.calls = {"embed": 0, "age": 0}
+        self.calls = {"embed": 0, "age": 0, "ada": 0, "landmarks": 0}
         self.batch_sizes = []
+        self.ada_sizes = []
 
     def detect(self, bgr):
         out = []
@@ -45,6 +66,24 @@ class Stub:
         self.calls["embed"] += 1
         self.batch_sizes.append(len(crops))
         return [fs.unit(np.array([math.cos(k[0] / 255 * math.pi), math.sin(k[0] / 255 * math.pi), 0.0], dtype=np.float32)) for _, k in crops]
+
+    def embed_ada(self, crops):
+        self.calls["ada"] += 1
+        self.ada_sizes.append(len(crops))
+        return [fs.unit(np.array([math.cos(k[0] / 255 * math.pi * 0.9), math.sin(k[0] / 255 * math.pi * 0.9), 0.0], dtype=np.float32)) for _, k in crops]
+
+    def landmarks(self, crops):
+        self.calls["landmarks"] += 1
+        out = []
+        for img, b in crops:
+            red = int(img[int(b[1]) + 32, int(b[0]) + 32, 2])
+            L = TEMPLATE.copy()
+            if red == OTHER:
+                L[31, 0] -= 5; L[35, 0] += 5           # a nose 25 % wider (40 → 50 px)
+            if red == TURN:
+                L[27:36, 0] += 30                      # the nose 0.3 of the eyes' distance off the middle
+            out.append(L * 0.4 + [b[0] + 32, b[1] + 32])
+        return out
 
     def age(self, crops):
         self.calls["age"] += 1
@@ -105,7 +144,7 @@ def check(name, cond):
     passed += 1
 
 
-ELIN, OTHER = 40, 200        # two identities (reds)
+ELIN, OTHER, TURN = 40, 200, 120   # identities (reds); TURN's head is turned
 REF = picture([(1, 1, ELIN, 35, 0)])
 
 # health before anything loads
@@ -140,10 +179,42 @@ check("a 64-px face reads its age with medium confidence", c[0]["age_confidence"
 check("reference stats", j["reference"]["images"] == 1 and j["reference"]["used"] == 1 and j["reference"]["faces"][0]["score"] == 1.0 and j["reference"]["faces"][0]["est_age"] == 35.0)
 check("stats are counts and times", j["stats"]["images"] == 9 and j["stats"]["faces"] == 9 and isinstance(j["stats"]["ms"], int))
 check("faces were embedded in one batch", stub.batch_sizes[-1] == 8)
+check("AdaFace: a second score beside ArcFace's", c[0]["adaface"] == 1.0 and c[1]["adaface"] is not None and c[1]["adaface"] < 0.5 and c[1]["adaface"] != c[1]["score"])
+check("AdaFace only for the references used and each candidate's best face, in one batch", stub.ada_sizes[-1] == 1 + 5)
+check("no face, no AdaFace, no features", c[3]["adaface"] is None and c[3]["features"] is None and c[6]["adaface"] is None and c[6]["features"] is None)
+f0, f1 = c[0]["features"], c[1]["features"]
+check("features: the same shape differs by 0 % everywhere", f0["comparable"] is True and f0["turned"] is False and set(f0["diff_pct"]) == set(fs.FEATURES) and all(v == 0 for v in f0["diff_pct"].values()))
+check("features: a wider nose reads +25 %, the rest 0", f1["diff_pct"]["nose_width"] == 25.0 and all(v == 0 for k, v in f1["diff_pct"].items() if k != "nose_width"))
+check("the reference's own yaw, and the models named", j["reference"]["faces"][0]["yaw"] == 0.0 and j["reference"]["faces"][0]["turned"] is False and j["reference"]["faces"][0]["adaface"] == 1.0
+      and j["models"] == {"score": "arcface-r50-webface600k", "adaface": "adaface-ir101-webface12m", "features": "1k3d68"})
 keys = {k for k, _ in walk(j)}
-check("no embedding in the answer", not any("emb" in k or "kps" in k or "bgr" in k for k in keys))
+check("no embedding or landmark in the answer", not any("emb" in k or "kps" in k or "bgr" in k or k in ("ada", "shape", "ratios", "landmarks") for k in keys))
+check("no list longer than a box in the answer", all(not (isinstance(v, list) and len(v) > 4 and not isinstance(v[0], dict)) for _, v in walk(j)))
 check("no long string in the answer (no picture, no vector)", all(not (isinstance(v, str) and len(v) > 100) for _, v in walk(j)))
 check("the log holds counts only", log.getvalue().strip().splitlines()[-1].startswith("faces compare: 9 pictures, 9 faces,") and "0." not in log.getvalue().split("faces,")[-1].split("ms")[0])
+
+# a turned head: shape not comparable, the scores still are
+s, j = post("/v1/faces/compare", {"reference": [REF], "candidates": [picture([(0, 0, TURN, 30, 0)])]})
+ft = j["candidates"][0]["features"]
+check("a turned head says so and gives no differences", s == 200 and ft["turned"] is True and ft["comparable"] is False and ft["diff_pct"] is None and abs(ft["yaw"] - 0.3) < 1e-6
+      and j["candidates"][0]["score"] is not None and j["candidates"][0]["adaface"] is not None)
+s, j = post("/v1/faces/compare", {"reference": [picture([(0, 0, TURN, 30, 0)])], "candidates": [REF]})
+check("a turned reference: nothing is comparable", j["reference"]["features"] == {"turned": True} and j["candidates"][0]["features"]["comparable"] is False and j["reference"]["faces"][0]["turned"] is True)
+s, j = post("/v1/faces/compare", {"reference": [picture([(0, 0, TURN, 30, 0)]), REF], "candidates": [REF]})
+check("of several references the ones facing forward make the shape", j["reference"]["features"] == {"turned": False} and all(v == 0 for v in j["candidates"][0]["features"]["diff_pct"].values()))
+
+# the shape itself: size and tilt don't change it; each measurement on a known face
+a = fs.shape_of(TEMPLATE)
+th = math.radians(17)
+R = np.array([[math.cos(th), -math.sin(th)], [math.sin(th), math.cos(th)]])
+b = fs.shape_of((TEMPLATE @ R.T) * 2.7 + [400, 300])
+check("shape: a tilted, bigger, moved face measures the same", all(abs(a["ratios"][k] - b["ratios"][k]) < 1e-9 for k in fs.FEATURES) and abs(b["yaw"]) < 1e-9)
+check("shape: known ratios", abs(a["ratios"]["eye_size"] - 0.3) < 1e-9 and abs(a["ratios"]["eye_opening"] - 1 / 3) < 1e-9 and abs(a["ratios"]["nose_width"] - 0.4) < 1e-9
+      and abs(a["ratios"]["face_width"] - fs.math.dist(TEMPLATE[1], TEMPLATE[15]) / 100) < 1e-9 and abs(a["ratios"]["brow_height"] - (40 + 8 * math.sin(math.pi / 2)) / 100) < 1e-9)
+check("shape: no points, or bad ones, is None", fs.shape_of(None) is None and fs.shape_of(np.zeros((68, 2))) is None and fs.shape_of(np.zeros((5, 2))) is None)
+fewer = TEMPLATE.copy(); fewer[17:27, 1] -= 4                      # brows 4 px (0.04 IOD) higher
+d = fs.features_vs(fs.shape_of(fewer), a["ratios"], False)["diff_pct"]
+check("brow_arch is a difference in % of the IOD, brow_height a % difference", d["brow_arch"] == 0.0 and d["brow_height"] == round(4 / 48 * 100, 1))
 
 # the face is old enough only when the age reads sure: confidence rules
 check("confidence: big, sure, steady is high", fs.age_confidence(150, 0.9, 2) == "high")
@@ -198,6 +269,19 @@ s, h = get("/health")
 check("health: loaded, last used", h["data"][0]["loaded"] is True and h["data"][0]["last_used"])
 s, u = post("/admin/unload", {})
 check("unload lets go", s == 200 and u["unloaded"] is True and get("/health")[1]["data"][0]["loaded"] is False)
+
+# a model without the second opinion and the landmarks (an older install): ArcFace and age as before, nulls beside
+class Plain(Stub):
+    embed_ada = None
+    landmarks = None
+
+
+fs.make_model = lambda: Plain()
+post("/admin/unload", {})
+s, j = post("/v1/faces/compare", {"reference": [REF], "candidates": [picture([(0, 0, ELIN, 30, 0)])]})
+check("without AdaFace and landmarks: score as before, adaface and features null", s == 200 and j["candidates"][0]["score"] == 1.0 and j["candidates"][0]["adaface"] is None
+      and j["candidates"][0]["features"] is None and j["models"]["adaface"] is None and j["models"]["features"] is None and j["reference"]["adaface_consistency"] is None)
+fs.make_model = lambda: stub
 
 # a missing model folder is said, and insightface never downloads
 try:

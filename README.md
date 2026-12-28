@@ -44,7 +44,7 @@ SaaS (OpenAI / Anthropic SDK, curl)          Nexus (Railway → Funnel → Caddy
    ├─ /v1/systemone          Jev's System One (Laya / Clef / d3 / d1, or hosted Jev)
    ├─ /v1/search  /v1/read   shared services: web search (SearXNG), the page reader (pages, links, files)
    ├─ /v1/convert            documents to PDF: LibreOffice headless on the Mac, its network denied by the OS
-   ├─ /v1/faces/compare  /v1/faces/analyze   faces vs a reference (ArcFace cosine) and apparent age, opt-in (docs/faces.md)
+   ├─ /v1/faces/compare  /v1/faces/analyze   faces vs a reference (ArcFace + AdaFace cosine, per-feature shape) and apparent age, opt-in (docs/faces.md)
    ├─ keys · tenants · RPM/TPM · monthly budgets · max parallel
    ├─ router: routes (auto · fast · agent · smart · code · multilingual · vision · embed · rerank · systemone),
    │          fallbacks, cooldowns, context/vision pre-checks, forced-tool guard

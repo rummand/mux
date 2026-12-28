@@ -77,6 +77,20 @@ const ageOf = (o: Record<string, unknown>) => ({
 });
 const errorOf = (o: Record<string, unknown>) => { const e = word(o.error, ERRORS); return e ? { error: e } : {}; };
 const stats = (v: unknown) => { const s = (v ?? {}) as Record<string, unknown>; return { images: num(s.images), faces: num(s.faces), ms: num(s.ms), ms_per_face: num(s.ms_per_face) }; };
+/** The per-feature measurements: only these names, only numbers (% differences from the reference), never landmarks. */
+export const FACE_FEATURES = ["face_width", "jaw_width", "face_length", "nose_length", "nose_width", "mouth_width", "lip_thickness", "eye_size", "eye_opening", "brow_height", "brow_arch"] as const;
+const features = (v: unknown) => {
+  if (!v || typeof v !== "object") return null;
+  const f = v as Record<string, unknown>;
+  const d = f.diff_pct && typeof f.diff_pct === "object" ? (f.diff_pct as Record<string, unknown>) : null;
+  const comparable = f.comparable === true && !!d;
+  return { yaw: num(f.yaw), turned: bool(f.turned), comparable, diff_pct: comparable ? Object.fromEntries(FACE_FEATURES.map((k) => [k, num(d![k])])) : null };
+};
+const MODEL_NAMES = ["arcface-r50-webface600k", "adaface-ir101-webface12m", "1k3d68"];
+const models = (v: unknown) => {
+  const m = (v ?? {}) as Record<string, unknown>;
+  return { score: word(m.score, MODEL_NAMES), adaface: word(m.adaface, MODEL_NAMES), features: word(m.features, MODEL_NAMES) };
+};
 const rows = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
 
 export function cleanFaces(op: FacesOp, raw: unknown): Record<string, unknown> {
@@ -89,14 +103,16 @@ export function cleanFaces(op: FacesOp, raw: unknown): Record<string, unknown> {
     })) };
   }
   const r = (j.reference ?? {}) as Record<string, unknown>;
+  const rf = r.features && typeof r.features === "object" ? { turned: bool((r.features as Record<string, unknown>).turned) } : null;
   return {
-    ...head, stats: stats(j.stats),
+    ...head, models: models(j.models), stats: stats(j.stats),
     reference: {
-      images: num(r.images), used: num(r.used), consistency: num(r.consistency), under_age_suspected: r.under_age_suspected === false ? false : true,
-      faces: rows(r.faces).map((f) => ({ faces_found: num(f.faces_found) ?? 0, ...errorOf(f), best_face_box: box(f.best_face_box), face_px: num(f.face_px), score: num(f.score), ...ageOf(f), quality: quality(f.quality) })),
+      images: num(r.images), used: num(r.used), consistency: num(r.consistency), adaface_consistency: num(r.adaface_consistency), features: rf,
+      under_age_suspected: r.under_age_suspected === false ? false : true,
+      faces: rows(r.faces).map((f) => ({ faces_found: num(f.faces_found) ?? 0, ...errorOf(f), best_face_box: box(f.best_face_box), face_px: num(f.face_px), score: num(f.score), adaface: num(f.adaface), yaw: num(f.yaw), turned: bool(f.turned), ...ageOf(f), quality: quality(f.quality) })),
     },
     candidates: rows(j.candidates).map((c, i) => ({
-      index: num(c.index) ?? i, faces_found: num(c.faces_found) ?? 0, score: num(c.score), best_face_box: box(c.best_face_box), face_px: num(c.face_px),
+      index: num(c.index) ?? i, faces_found: num(c.faces_found) ?? 0, score: num(c.score), adaface: num(c.adaface), features: features(c.features), best_face_box: box(c.best_face_box), face_px: num(c.face_px),
       ...ageOf(c), quality: quality(c.quality), ...(c.other_face_under_age === true ? { other_face_under_age: true } : {}), ...errorOf(c),
     })),
   };

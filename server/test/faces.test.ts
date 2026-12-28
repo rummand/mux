@@ -32,11 +32,12 @@ async function fakeFacesServer() {
     if (path === "/v1/faces/compare") {
       if ((b.reference as string[])[0] === "bm8=") return send(422, { error: { message: "no face was found in any reference picture", type: "no_reference_face" } });
       return send(200, {
-        object: "faces.compare", model: "faces-test", min_face_px: b.min_face_px ?? 40, embedding: [0.1, 0.2],
-        reference: { images: 1, used: 1, consistency: null, under_age_suspected: false, mean_embedding: [0.3], faces: [{ faces_found: 1, best_face_box: [1, 2, 3, 4], face_px: 300, est_age: 30, age_confidence: "high", under_age_suspected: false, score: 1, quality: { det_score: 0.9, blur: 400, sharp: true }, embedding: [0.5] }] },
+        object: "faces.compare", model: "faces-test", min_face_px: b.min_face_px ?? 40, embedding: [0.1, 0.2], models: { score: "arcface-r50-webface600k", adaface: "adaface-ir101-webface12m", features: "1k3d68", landmarks: "x" },
+        reference: { images: 1, used: 1, consistency: null, adaface_consistency: null, features: { turned: false, ratios: [1.7] }, under_age_suspected: false, mean_embedding: [0.3], faces: [{ faces_found: 1, best_face_box: [1, 2, 3, 4], face_px: 300, est_age: 30, age_confidence: "high", under_age_suspected: false, score: 1, adaface: 1, yaw: 0.01, turned: false, landmarks: [[1, 2]], quality: { det_score: 0.9, blur: 400, sharp: true }, embedding: [0.5] }] },
         candidates: (b.candidates as string[]).map((_, i) => i === 1
-          ? { index: i, faces_found: 1, score: 0.31, best_face_box: [5, 6, 70, 80], face_px: 64, est_age: 19.5, age_confidence: "medium", under_age_suspected: true, quality: { det_score: 0.8, blur: 120, sharp: true }, normed_embedding: [0.9], crop_b64: CAND }
-          : { index: i, faces_found: 2, score: 0.52, best_face_box: [10, 20, 210, 260], face_px: 200, est_age: 31.2, age_confidence: "high", under_age_suspected: false, quality: { det_score: 0.91, blur: 500, sharp: true }, embedding: [0.7], name: "someone" }),
+          ? { index: i, faces_found: 1, score: 0.31, adaface: 0.4, features: { yaw: 0.3, turned: true, comparable: false, diff_pct: { face_width: 9 } }, best_face_box: [5, 6, 70, 80], face_px: 64, est_age: 19.5, age_confidence: "medium", under_age_suspected: true, quality: { det_score: 0.8, blur: 120, sharp: true }, normed_embedding: [0.9], crop_b64: CAND }
+          : { index: i, faces_found: 2, score: 0.52, adaface: 0.58, features: { yaw: 0.02, turned: false, comparable: true, landmarks: [[1, 2]], diff_pct: { face_width: 2.1, jaw_width: -1, face_length: 0, nose_length: 3.3, nose_width: -4, mouth_width: 1, lip_thickness: 12.5, eye_size: -2, eye_opening: -30, brow_height: 5, brow_arch: 0.4, ratio_face_width: 1.7 } },
+              best_face_box: [10, 20, 210, 260], face_px: 200, est_age: 31.2, age_confidence: "high", under_age_suspected: false, quality: { det_score: 0.91, blur: 500, sharp: true }, embedding: [0.7], name: "someone" }),
         stats: { images: 1 + (b.candidates as string[]).length, faces: 3, ms: 120, ms_per_face: 40 },
       });
     }
@@ -80,11 +81,20 @@ test("faces: opt-in only; compare and analyze as Thread calls them; no embedding
     const j = JSON.parse(c.body);
     assert.equal(j.object, "faces.compare");
     assert.equal(j.candidates.length, 2);
-    assert.deepEqual(j.candidates[0], { index: 0, faces_found: 2, score: 0.52, best_face_box: [10, 20, 210, 260], face_px: 200, est_age: 31.2, age_confidence: "high", under_age_suspected: false, quality: { det_score: 0.91, blur: 500, sharp: true } });
+    assert.deepEqual(j.candidates[0], {
+      index: 0, faces_found: 2, score: 0.52, adaface: 0.58,
+      features: { yaw: 0.02, turned: false, comparable: true, diff_pct: { face_width: 2.1, jaw_width: -1, face_length: 0, nose_length: 3.3, nose_width: -4, mouth_width: 1, lip_thickness: 12.5, eye_size: -2, eye_opening: -30, brow_height: 5, brow_arch: 0.4 } },
+      best_face_box: [10, 20, 210, 260], face_px: 200, est_age: 31.2, age_confidence: "high", under_age_suspected: false, quality: { det_score: 0.91, blur: 500, sharp: true },
+    });
     assert.equal(j.candidates[1].under_age_suspected, true);
+    // a turned head: its differences are not passed on even if a server sent some
+    assert.deepEqual(j.candidates[1].features, { yaw: 0.3, turned: true, comparable: false, diff_pct: null });
     assert.equal(j.reference.faces[0].score, 1);
+    assert.equal(j.reference.faces[0].adaface, 1);
+    assert.deepEqual(j.reference.features, { turned: false });
+    assert.deepEqual(j.models, { score: "arcface-r50-webface600k", adaface: "adaface-ir101-webface12m", features: "1k3d68" });
     const keys = keysIn(j);
-    for (const k of ["embedding", "normed_embedding", "mean_embedding", "crop_b64", "name"]) assert.ok(!keys.includes(k), `${k} never leaves mux`);
+    for (const k of ["embedding", "normed_embedding", "mean_embedding", "crop_b64", "name", "landmarks", "ratios", "ratio_face_width"]) assert.ok(!keys.includes(k), `${k} never leaves mux`);
     assert.ok(!c.body.includes(CAND), "no picture comes back");
     // Only the pictures and min_face_px went on, a data: prefix taken off; the model by its upstream name
     const sent = up.state.bodies.at(-1)!;
