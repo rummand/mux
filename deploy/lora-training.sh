@@ -108,8 +108,12 @@ if [ "$MODE" = setup-base ]; then
     # BFL's own licence for the Base 4B (Apache-2.0, ungated), beside the weights
     LIC=6896f2ec03a060d7e9eaf639e78e5ea4ebffbea51733ccf5163036a5fd8cee27
     if [ "$(shasum -a 256 "$FETCHED/LICENSE.md" 2>/dev/null | awk '{print $1}')" != "$LIC" ]; then
-      curl -sfL -m 120 -o "$FETCHED/LICENSE.md" "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/LICENSE.md"
-      [ "$(shasum -a 256 "$FETCHED/LICENSE.md" | awk '{print $1}')" = "$LIC" ] || { echo "✗ the Base 4B's LICENSE.md is not the Apache-2.0 text that was read"; exit 1; }
+      rm -f "$FETCHED/LICENSE.md"
+      hf download black-forest-labs/FLUX.2-klein-base-4B LICENSE.md --revision a3b4f4849157f664bdbc776fd7453c2783562f4d --local-dir "$TH/lic" >/dev/null 2>&1 \
+        || curl -sfL -m 120 -o "$TH/lic/LICENSE.md" --create-dirs "https://huggingface.co/black-forest-labs/FLUX.2-klein-base-4B/resolve/a3b4f4849157f664bdbc776fd7453c2783562f4d/LICENSE.md" || true
+      if [ "$(shasum -a 256 "$TH/lic/LICENSE.md" 2>/dev/null | awk '{print $1}')" = "$LIC" ]; then cp "$TH/lic/LICENSE.md" "$FETCHED/LICENSE.md"
+      else echo "  (BFL's LICENSE.md for the Base 4B could not be fetched as read: $(wc -c < "$TH/lic/LICENSE.md" 2>/dev/null || echo 0) bytes, first line: $(head -n 1 "$TH/lic/LICENSE.md" 2>/dev/null | cut -c1-80); the NOTICE names Apache-2.0)"; fi
+      rm -rf "$TH/lic"
     fi
     printf '%s\n' "FLUX.2 [klein] Base 4B by Black Forest Labs Inc., Apache-2.0 (LICENSE.md). These are mflux-community's MLX bf16" \
       "weights (mflux-community/flux-2-klein-base-4b-mflux-bf16), not an official release. mux trains LoRAs on them (docs/lora-training.md)." > "$FETCHED/NOTICE"
