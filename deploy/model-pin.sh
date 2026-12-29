@@ -15,7 +15,7 @@ case "$WANT" in
     E=$([ "$WANT" = enable ] && echo true || echo false)
     api GET /models | js 'process.exit(j.some(m=>m.id==="'"$ID"'")?0:1)' || { echo "✗ no model $ID on this Mac"; exit 1; }
     api PATCH "/models/$ID" '{"enabled":'"$E"'}' >/dev/null; echo "  $ID enabled: $E"
-    [ "$E" = false ] && { r=$(api POST "/memory/unload/$ID" '{}' || true); echo "  unload: ${r:-no answer}"; }
+    [ "$E" = false ] && { r=$(api POST "/memory/unload/$ID" '{}' || api POST "/models/$ID/unload" '{}' || true); echo "  unload: ${r:-no answer}"; }
     echo "✓ done"; exit 0 ;;
   *) echo "✗ second argument is on, off, disable or enable"; exit 1 ;;
 esac
