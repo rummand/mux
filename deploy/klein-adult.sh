@@ -101,7 +101,7 @@ case "$MODE" in
   echo "✓ done (pictures only in this log, as small JPEGs; nothing kept on disk)"
   ;;
 --elin)
-  HER="${2:?her LoRA id}"; SEED="${3:-1301}"; N="${4:-1}"; SCALES="${5:-1.0,0.8,0.5}"   # tries per picture; her,party,fixes
+  HER="${2:?her LoRA id}"; SEED="${3:-1301}"; N="${4:-1}"; SCALES="${5:-1.0,0.8,0.5}"; THIRD="${6:-klein-nsfw-fixes}"   # tries; her,party,third; the third LoRA (klein-anatomy-4b too)
   S1=${SCALES%%,*}; R=${SCALES#*,}; S2=${R%%,*}; S3=${R#*,}
   PY="$MUX_HOME/images-venv/bin/python"
   OUT="$MUX_HOME/logs/klein-adult-elin"; mkdir -p "$OUT"; chmod 700 "$OUT"
@@ -112,15 +112,17 @@ case "$MODE" in
   cleanup() {
     for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner"]}' >/dev/null 2>&1 || true; done
     api PATCH "/loras/$HER" "$HER_T" >/dev/null 2>&1 || true
+    case " $IDS " in *" $THIRD "*) ;; *) api PATCH "/loras/$THIRD" '{"tenants":["owner"]}' >/dev/null 2>&1 || true ;; esac
     api DELETE /tenants/klein-adult-elin >/dev/null 2>&1 || true
     rm -rf "$OUT"
   }
   trap cleanup EXIT
   for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner","klein-adult-elin"]}' >/dev/null || { echo "✗ $id is not in the library: run --install"; exit 1; }; done
+  case " $IDS " in *" $THIRD "*) ;; *) api PATCH "/loras/$THIRD" '{"tenants":["owner","klein-adult-elin"]}' >/dev/null || { echo "✗ no LoRA $THIRD"; exit 1; } ;; esac
   # a tenant's own LoRA is seen by its owner only: for this run it is shared (owner none) with the temporary tenant
   api PATCH "/loras/$HER" '{"owner_tenant":null,"tenants":["klein-adult-elin"]}' >/dev/null
-  L='[{"id":"'"$HER"'","scale":'"$S1"'},{"id":"klein-party-time","scale":'"$S2"'},{"id":"klein-nsfw-fixes","scale":'"$S3"'}]'
-  BODY="long slim straight legs with smooth knees and slim ankles, slender hands with five long thin fingers, natural proportions"
+  L='[{"id":"'"$HER"'","scale":'"$S1"'},{"id":"klein-party-time","scale":'"$S2"'},{"id":"'"$THIRD"'","scale":'"$S3"'}]'
+  BODY="anatomically correct, long slim straight legs with smooth knees and slim ankles, slim natural arms, slender hands with five long thin fingers, a very narrow ultra-thin landing strip of pubic hair, natural proportions"
   n=0
   for P in \
     "elinthread woman, a fictional adult woman aged 24, standing nude in a sunlit Scandinavian bedroom, full body, front view, weight on one leg, arms relaxed at her sides, $BODY, soft morning window light, candid photograph, shot on a Canon R5, 50mm, natural skin texture" \
