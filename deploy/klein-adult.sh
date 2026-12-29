@@ -13,8 +13,8 @@
 #                                       Party Time 0.7 and 1.0, Party Time 0.8 + Fixes 0.5 stacked) printed as small
 #                                       JPEGs between ===IMG markers, and the refusals checked; removes what it made
 #   ./deploy/klein-adult.sh --check     only report
-#   EDIT_B64=… ./deploy/klein-adult.sh --edit-nude [SEED] [TRIES] [PARTY]   one approved generated lingerie picture of a fictional
-#                                       adult, the lingerie removed (edit route, Party Time, label burned); JPEGs between ===IMG
+#   EDIT_B64=… ./deploy/klein-adult.sh --edit-nude [SEED] [TRIES] [PARTY]   one approved generated lingerie picture (in parts: EDIT_B64,
+#                                       EDIT_B64_2…20, then args after the fourth) of a fictional adult, the lingerie removed (edit route, Party Time, label burned); JPEGs between ===IMG
 #   ./deploy/klein-adult.sh --elin LORA [SEED] [TRIES] [HER,PARTY,FIXES]   three pictures (TRIES seeds each) of Elin (fictional adult, 24; owner's request 2026-12-29)
 #                                       with her character LoRA (a LoRA id in this Mac's library) + Party Time 0.8 +
 #                                       Fixes 0.5, through a temporary tenant given the three LoRAs for this run only;
@@ -150,11 +150,16 @@ case "$MODE" in
   # from $2 (default 1401), tries $3 (default 2), Party Time scale $4 (default 0.8). JPEGs between ===IMG markers;
   # nothing is kept on disk. The caller age-checks every picture before anyone sees it.
   SEED="${2:-1401}"; N="${3:-2}"; PS="${4:-0.8}"
-  [ -n "${EDIT_B64:-}" ] || { echo "✗ EDIT_B64 (the picture, base64 JPEG) is required"; exit 2; }
+  # A job's env holds at most 20 variables of 2000 characters, so the picture comes in parts: EDIT_B64, EDIT_B64_2 …
+  # EDIT_B64_20, then any args after the fourth, joined in that order.
+  ALL="${EDIT_B64:-}"; for i in $(seq 2 20); do v="EDIT_B64_$i"; ALL="$ALL${!v:-}"; done
+  shift $(( $# < 4 ? $# : 4 )); for a in "$@"; do ALL="$ALL$a"; done
+  EDIT_B64="$ALL"
+  [ -n "$EDIT_B64" ] || { echo "✗ EDIT_B64 (the picture, base64 JPEG) is required"; exit 2; }
   PY="$MUX_HOME/images-venv/bin/python"
   OUT="$MUX_HOME/logs/klein-adult-edit"; mkdir -p "$OUT"; chmod 700 "$OUT"
   printf '%s' "$EDIT_B64" | base64 -d > "$OUT/in.jpg" || { echo "✗ EDIT_B64 is not base64"; exit 2; }
-  W=$("$PY" -c "import sys;from PIL import Image;w,h=Image.open(sys.argv[1]).size;print(f'{w//16*16}x{h//16*16}')" "$OUT/in.jpg")
+  W=$("$PY" -c "import sys;from PIL import Image;w,h=Image.open(sys.argv[1]).size;W=832 if h>=w else 1216;H=round(W*h/w/16)*16;print(f'{W}x{H}')" "$OUT/in.jpg")
   echo "→ a temporary tenant (klein-adult-edit) with a key of its own; Party Time shared to it for this run only ($W)"
   api PUT /tenants/klein-adult-edit '{"name":"Adult edit for the owner (deploy/klein-adult.sh --edit-nude)","allowed":["image","image-edit","+adult-loras"]}' >/dev/null
   KEY=$(api POST /tenants/klein-adult-edit/keys '{"name":"deploy/klein-adult.sh --edit-nude"}' | js 'console.log(j.key)')
