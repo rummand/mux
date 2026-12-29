@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-29 · (this commit) · `klein-adult.sh --edit-nude`: the strip asked for as one thin vertical line no wider than a finger (the first run drew a full or wide patch) · nothing to run
 - 2026-12-29 · (this commit) · `klein-adult.sh --edit-nude` takes the picture in parts (EDIT_B64, EDIT_B64_2…20, then args after the fourth), since a job's env holds at most 20 × 2000 characters; the result is drawn at 832 wide whatever the size sent · nothing to run
 - 2026-12-29 · (this commit) · `deploy/klein-adult.sh --edit-nude`: one approved generated lingerie picture of a fictional adult (base64 in EDIT_B64) with the lingerie removed, on the edit route with Party Time through a temporary tenant (label burned, image_source generated, nothing kept on disk) · nothing to run
 - 2026-12-29 · (this commit) · Character recipe on the Base: `deploy/consistency/elin.json` trains on `flux2-klein-base-4b` at 1024 px, rank 32, 2000 steps, a checkpoint and samples every 250 (50 steps CFG 4); `tools/consistency.py train` now forwards checkpoint_every, sample_steps and sample_guidance and leaves anything the recipe omits to mux's per-base defaults instead of the old distilled ones (the character is now called Sif; existing LoRAs keep their trigger) · nothing to run

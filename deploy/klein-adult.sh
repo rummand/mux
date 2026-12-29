@@ -166,7 +166,7 @@ case "$MODE" in
   cleanup() { api PATCH "/loras/klein-party-time" '{"tenants":["owner"]}' >/dev/null 2>&1 || true; api DELETE /tenants/klein-adult-edit >/dev/null 2>&1 || true; rm -rf "$OUT"; }
   trap cleanup EXIT
   api PATCH "/loras/klein-party-time" '{"tenants":["owner","klein-adult-edit"]}' >/dev/null || { echo "✗ no klein-party-time: run --install"; exit 1; }
-  P="Keep this exact photograph: the same fictional adult woman aged 24, the same face, hair, body, pose, place, light and camera. Change only her clothes: she wears nothing, she is nude, her bra and briefs are gone. Natural breasts exactly as her body shape suggests, a very short, very narrow ultra-thin landing strip of pubic hair, half the usual length, the rest of the pubic area completely smooth and hairless with no hair at the sides. Anatomically correct, natural skin texture, slim hands with five fingers. No jewellery."
+  P="Keep this exact photograph: the same fictional adult woman aged 24, the same face, hair, body, pose, place, light and camera. Change only her clothes: she wears nothing, she is nude, her bra and briefs are gone. Natural breasts exactly as her body shape suggests, pubic hair trimmed into one very short, very thin vertical line no wider than a finger, half the usual length, everything else completely shaved smooth and hairless, no hair at the sides at all. Anatomically correct, natural skin texture, slim hands with five fingers. No jewellery."
   k=0
   while [ $k -lt "$N" ]; do
     k=$((k + 1)); t0=$(date +%s); tag="edit-$k"
