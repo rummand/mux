@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-29 · (this commit) · `klein-adult.sh --elin`: tries per picture and the three LoRA strengths as arguments; prompts ask for hands and legs in plain poses (owner: the hands and legs were wrong).
 - 2026-12-29 · (this commit) · `klein-adult.sh --elin`: a tenant's own LoRA is visible to its owner only, so for the run it is shared (owner none, tenants [the temporary tenant]) and its owner and tenants are put back after.
 - 2026-12-29 · (this commit) · `deploy/klein-adult.sh --elin LORA [SEED]`: three pictures of Elin (fictional adult, 24) with her character LoRA + Party Time 0.8 + Fixes 0.5, through a temporary tenant that holds the three LoRAs for this run only; printed to the job log, sharing put back, nothing kept. Owner's request 2026-12-29; the caller age-checks every picture before the owner sees it. Also: qwen3.6 taken offline today at the owner's word (`./deploy/model-pin.sh qwen3.6-35b-a3b on` to bring it back).
 - 2026-12-29 · (this commit) · `deploy/model-pin.sh <id> on|off [--unload]`: pin or unpin a model on the Mac and unload it now; the governor never unloads a pinned model, so a klein Base 9B training waited for ever behind the pinned qwen3.6 (33 GB). Owner's go to unload qwen for Elin's 9B LoRA (2026-12-29). Run `./deploy/model-pin.sh qwen3.6-35b-a3b off --unload`; afterwards `./deploy/model-pin.sh qwen3.6-35b-a3b on`.

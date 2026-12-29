@@ -13,7 +13,7 @@
 #                                       Party Time 0.7 and 1.0, Party Time 0.8 + Fixes 0.5 stacked) printed as small
 #                                       JPEGs between ===IMG markers, and the refusals checked; removes what it made
 #   ./deploy/klein-adult.sh --check     only report
-#   ./deploy/klein-adult.sh --elin LORA [SEED]   three pictures of Elin (fictional adult, 24; owner's request 2026-12-29)
+#   ./deploy/klein-adult.sh --elin LORA [SEED] [TRIES] [HER,PARTY,FIXES]   three pictures (TRIES seeds each) of Elin (fictional adult, 24; owner's request 2026-12-29)
 #                                       with her character LoRA (a LoRA id in this Mac's library) + Party Time 0.8 +
 #                                       Fixes 0.5, through a temporary tenant given the three LoRAs for this run only;
 #                                       printed as JPEGs between ===IMG markers; the LoRAs' sharing is put back and
@@ -101,7 +101,8 @@ case "$MODE" in
   echo "✓ done (pictures only in this log, as small JPEGs; nothing kept on disk)"
   ;;
 --elin)
-  HER="${2:?her LoRA id}"; SEED="${3:-1301}"
+  HER="${2:?her LoRA id}"; SEED="${3:-1301}"; N="${4:-1}"; SCALES="${5:-1.0,0.8,0.5}"   # tries per picture; her,party,fixes
+  S1=${SCALES%%,*}; R=${SCALES#*,}; S2=${R%%,*}; S3=${R#*,}
   PY="$MUX_HOME/images-venv/bin/python"
   OUT="$MUX_HOME/logs/klein-adult-elin"; mkdir -p "$OUT"; chmod 700 "$OUT"
   HER_T=$(api GET /loras | js 'const l=(j.data||j).find(l=>l.id==="'"$HER"'");if(!l)process.exit(1);console.log(JSON.stringify({owner_tenant:l.owner_tenant??null,tenants:l.tenants??null}))') || { echo "✗ no LoRA $HER on this Mac"; exit 1; }
@@ -118,20 +119,24 @@ case "$MODE" in
   for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner","klein-adult-elin"]}' >/dev/null || { echo "✗ $id is not in the library: run --install"; exit 1; }; done
   # a tenant's own LoRA is seen by its owner only: for this run it is shared (owner none) with the temporary tenant
   api PATCH "/loras/$HER" '{"owner_tenant":null,"tenants":["klein-adult-elin"]}' >/dev/null
-  L='[{"id":"'"$HER"'","scale":1.0},{"id":"klein-party-time","scale":0.8},{"id":"klein-nsfw-fixes","scale":0.5}]'
+  L='[{"id":"'"$HER"'","scale":'"$S1"'},{"id":"klein-party-time","scale":'"$S2"'},{"id":"klein-nsfw-fixes","scale":'"$S3"'}]'
+  BODY="long slim straight legs with smooth knees and slim ankles, slender hands with five long thin fingers, natural proportions"
   n=0
   for P in \
-    "elinthread woman, a fictional adult woman aged 24, standing nude in a sunlit Scandinavian bedroom, full body, natural slim body, relaxed pose, soft morning window light, candid photograph, shot on a Canon R5, 50mm, natural skin texture" \
-    "elinthread woman, a fictional adult woman aged 24, sitting nude on the edge of a bed with white linen, three-quarter body, calm expression, soft daylight, candid photograph, shot on a Leica Q3, natural skin texture" \
-    "elinthread woman, a fictional adult woman aged 24, standing nude by a tall window seen from behind, looking back over her shoulder, full body, natural slim body, warm evening light, candid photograph, natural skin texture"; do
-    n=$((n + 1)); t0=$(date +%s)
-    body=$(OUTP="$P" OUTL="$L" OUTS=$((SEED + n)) node -e 'console.log(JSON.stringify({model:"image",prompt:process.env.OUTP,size:"832x1216",seed:+process.env.OUTS,response_format:"b64_json",loras:JSON.parse(process.env.OUTL)}))')
-    ans=$(curl -sS -m 900 -H "Authorization: Bearer $KEY" -H "content-type: application/json" -d "$body" -w '\n%{http_code}' "$LOCAL/v1/images/generations")
-    code=$(printf '%s' "$ans" | tail -1); res=$(printf '%s' "$ans" | sed '$d')
-    if [ "$code" != 200 ]; then echo "  ✗ elin-$n: HTTP $code $(printf '%s' "$res" | head -c 300)"; continue; fi
-    printf '%s' "$res" | OUTF="$OUT/elin-$n.png" js 'require("fs").writeFileSync(process.env.OUTF,Buffer.from(j.data[0].b64_json,"base64"));console.log("  elin-'"$n"': label_burned "+(j.label_burned===true)+" · loras_applied "+JSON.stringify((j.loras_applied||[]).map(l=>[l.id,l.scale])))'
-    echo "    $(( $(date +%s) - t0 )) s"
-    "$PY" -c "import sys,io,base64;from PIL import Image;im=Image.open(sys.argv[1]);print('    png text AI-generated:',im.text.get('AI-generated'));im=im.convert('RGB');b=io.BytesIO();im.save(b,'JPEG',quality=90);print('===IMG elin-$n');print(base64.b64encode(b.getvalue()).decode());print('===END')" "$OUT/elin-$n.png"
+    "elinthread woman, a fictional adult woman aged 24, standing nude in a sunlit Scandinavian bedroom, full body, front view, weight on one leg, arms relaxed at her sides, $BODY, soft morning window light, candid photograph, shot on a Canon R5, 50mm, natural skin texture" \
+    "elinthread woman, a fictional adult woman aged 24, sitting nude on the edge of a bed with white linen, legs together and angled to one side, hands resting flat on the bed beside her, $BODY, calm expression, soft daylight, candid photograph, shot on a Leica Q3, natural skin texture" \
+    "elinthread woman, a fictional adult woman aged 24, standing nude by a tall window seen from behind, looking back over her shoulder, full body, one hand resting on the window frame, $BODY, warm evening light, candid photograph, natural skin texture"; do
+    n=$((n + 1)); k=0
+    while [ $k -lt "$N" ]; do
+      k=$((k + 1)); t0=$(date +%s); tag="elin-$n-$k"
+      body=$(OUTP="$P" OUTL="$L" OUTS=$((SEED + n * 100 + k)) node -e 'console.log(JSON.stringify({model:"image",prompt:process.env.OUTP,size:"832x1216",seed:+process.env.OUTS,response_format:"b64_json",loras:JSON.parse(process.env.OUTL)}))')
+      ans=$(curl -sS -m 900 -H "Authorization: Bearer $KEY" -H "content-type: application/json" -d "$body" -w '\n%{http_code}' "$LOCAL/v1/images/generations")
+      code=$(printf '%s' "$ans" | tail -1); res=$(printf '%s' "$ans" | sed '$d')
+      if [ "$code" != 200 ]; then echo "  ✗ $tag: HTTP $code $(printf '%s' "$res" | head -c 300)"; continue; fi
+      printf '%s' "$res" | OUTF="$OUT/$tag.png" js 'require("fs").writeFileSync(process.env.OUTF,Buffer.from(j.data[0].b64_json,"base64"));console.log("  '"$tag"': label_burned "+(j.label_burned===true)+" · loras_applied "+JSON.stringify((j.loras_applied||[]).map(l=>[l.id,l.scale])))'
+      echo "    $(( $(date +%s) - t0 )) s"
+      "$PY" -c "import sys,io,base64;from PIL import Image;im=Image.open(sys.argv[1]);print('    png text AI-generated:',im.text.get('AI-generated'));im=im.convert('RGB');b=io.BytesIO();im.save(b,'JPEG',quality=88);print('===IMG $tag');print(base64.b64encode(b.getvalue()).decode());print('===END')" "$OUT/$tag.png"
+    done
   done
   echo "✓ done (pictures only in this log; nothing kept on disk; sharing put back)"
   ;;
