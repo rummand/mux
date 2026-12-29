@@ -15,7 +15,7 @@ MUX="http://127.0.0.1:${MUX_PORT:-7070}/api/admin"
 HER=${1:?her LoRA id}; SEED=${2:-3000}; N=${3:-3}; SCALES=${4:-1.0,0.6,0.7}; STEPS=${5:-50}
 PY="$MUX_HOME/lora-training/venv/bin/python"
 BASE="${MUX_LORA_TRAIN_BASE_4B_PATH:-$M/flux-2-klein-base-4b-mflux-bf16}"
-[ -d "$BASE" ] || h3_in flux-2-klein-base-4b-mflux-bf16 "$BASE"
+[ -d "$BASE" ] || h3_in flux2-klein-base-4b "$BASE"
 L="$MUX_HOME/loras/flux2"
 for f in "$L/$HER.safetensors" "$L/klein-party-time.safetensors" "$L/klein-nsfw-fixes.safetensors"; do
   [ -f "$f" ] || { echo "✗ missing $(basename "$f")"; ls "$L" | head -20; exit 1; }
