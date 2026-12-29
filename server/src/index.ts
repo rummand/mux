@@ -28,6 +28,7 @@ import { moveToGbrain } from "./brain.js";
 import { adoptDownloaded } from "./hf.js";
 import { startCompat } from "./compat.js";
 import { startProviderSync } from "./providers.js";
+import { useAnsweringFunnelIngress } from "./funnel-dns.js";
 import { freeIdle, startRuntime, status, stopAll } from "./runtime/manager.js";
 import { liveAverages, startLive } from "./runtime/live.js";
 import { systemStats } from "./runtime/system.js";
@@ -103,6 +104,7 @@ function samplers() {
   retain();
 }
 
+useAnsweringFunnelIngress();
 const app = Fastify({ logger: false, bodyLimit: 64 * 1024 * 1024, trustProxy: true, keepAliveTimeout: 75_000, requestTimeout: 0 });
 await app.register(cors, { origin: true, exposedHeaders: ["x-mux-request-id", "x-mux-model", "x-mux-route", "x-mux-fallbacks", "x-mux-cold-start", "x-mux-priority", "x-mux-queue-ms", "x-mux-fallback-from", "x-mux-fallback-reason"] });
 
