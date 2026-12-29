@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-29 · (this commit) · `model-pin.sh ID disable|enable`: a model offline for the day (owner: "Just take qwen offline today"; unpinned, it was loaded again on demand). qwen3.6 is disabled today; **on the Mac, to bring it back:** `./deploy/model-pin.sh qwen3.6-35b-a3b enable` then `on`.
 - 2026-12-29 · (this commit) · `elin-base-hq.sh`: cold storage knows the Base as `flux2-klein-base-4b`.
 - 2026-12-29 · (this commit) · `deploy/elin-base-hq.sh LORA [SEED] [TRIES] [SCALES] [STEPS]`: Elin at full quality for the owner: klein Base 4B bf16, 50 steps, CFG 4, her LoRA + Party Time + Fixes, AI label burned, nothing kept (owner: "Is that really the best quality we can do?"). **On the Mac:** nothing new.
 - 2026-12-29 · (this commit) · `klein-adult.sh --elin`: tries per picture and the three LoRA strengths as arguments; prompts ask for hands and legs in plain poses (owner: the hands and legs were wrong).
