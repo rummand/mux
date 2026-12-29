@@ -288,10 +288,15 @@ def cmd_train(a, mux: Mux, recipe: dict, work: Path):
     items = json.loads((work / "dataset.json").read_text())
     images = [{"b64": base64.b64encode((work / "candidates" / it["file"]).read_bytes()).decode(), "caption": it["caption"]} for it in items]
     t = recipe["training"]
-    body = {"base": t.get("base", "flux2-klein-4b"), "name": recipe["name"], "trigger": recipe["trigger"], "subject": t.get("subject", "fictional"),
-            "images": images, "auto_caption": False, "steps": a.steps or t.get("steps", 1200), "rank": t.get("rank", 16),
-            "learning_rate": t.get("learning_rate", 1e-4), "resolution": t.get("resolution", 768), "sample_every": t.get("sample_every", 200),
-            "sample_prompts": t.get("sample_prompts")}
+    # The recipe's settings go through as written; a setting it leaves out takes mux's default for that base (on a
+    # Base: 2000 steps, rank 32, 1024 px, a checkpoint and samples every 250, samples at 50 steps CFG 4).
+    body = {"base": t.get("base", "flux2-klein-base-4b"), "name": recipe["name"], "trigger": recipe["trigger"], "subject": t.get("subject", "fictional"),
+            "images": images, "auto_caption": False}
+    for k in ("steps", "rank", "learning_rate", "resolution", "sample_every", "checkpoint_every", "sample_steps", "sample_guidance", "sample_prompts"):
+        if k == "steps" and a.steps:
+            body[k] = a.steps
+        elif t.get(k) is not None:
+            body[k] = t[k]
     if a.existing:
         tid = a.existing
     else:

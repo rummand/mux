@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-29 · (this commit) · Character recipe on the Base: `deploy/consistency/elin.json` trains on `flux2-klein-base-4b` at 1024 px, rank 32, 2000 steps, a checkpoint and samples every 250 (50 steps CFG 4); `tools/consistency.py train` now forwards checkpoint_every, sample_steps and sample_guidance and leaves anything the recipe omits to mux's per-base defaults instead of the old distilled ones (the character is now called Sif; existing LoRAs keep their trigger) · nothing to run
 - 2026-12-29 · (this commit) · `deploy/images-health.sh [--restart]`: the image server's health, models, launchd state and log end; `--restart` kickstarts it when idle (after the 9B training stall left image-edit-9b answering "no model").
 - 2026-12-29 · (this commit) · `elin-base-hq.sh`: the strip half as long, no hair beside it (owner).
 - 2026-12-29 · (this commit) · `klein-adult.sh --elin … [THIRD]`: the third LoRA can be `klein-anatomy-4b` (shared to the run's tenant for the run, put back after); prompts ask for arms and a narrow landing strip.

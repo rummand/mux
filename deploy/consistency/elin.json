@@ -473,17 +473,20 @@
   }
  ],
  "training": {
-  "base": "flux2-klein-4b",
+  "base": "flux2-klein-base-4b",
   "subject": "fictional",
-  "steps": 1200,
-  "rank": 16,
+  "steps": 2000,
+  "rank": 32,
   "learning_rate": 0.0001,
-  "resolution": 768,
-  "sample_every": 300,
+  "resolution": 1024,
+  "sample_every": 250,
   "sample_prompts": [
    "elinthread woman, three-quarter portrait, cream knit sweater, soft window light",
    "elinthread woman, full-length, walking in a meadow at golden hour, long black shirt dress"
-  ]
+  ],
+  "checkpoint_every": 250,
+  "sample_steps": 50,
+  "sample_guidance": 4
  },
  "plates": {
   "exterior": "https://thread-production-c43ca674.up.railway.app/showcase/img/pavilion-real-low-f35e78ee46-f.webp",
