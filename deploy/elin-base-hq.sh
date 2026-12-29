@@ -43,7 +43,7 @@ s = [float(x) for x in os.environ["SCALES"].split(",")]
 m = Flux2Klein(model_config=ModelConfig.from_name("flux2-klein-base-4b"), model_path=os.environ["BASE"], quantize=None,
                lora_paths=[os.environ["HER_F"], os.environ["PARTY_F"], os.environ["FIX_F"], os.environ["ANAT_F"]][:len(s)], lora_scales=s)
 BODY = ("anatomically correct, long slim straight legs with smooth knees and slim ankles, slim natural arms with "
-        "correct elbows, slender hands with five long thin fingers, a very narrow, ultra-thin landing strip of pubic hair, no more than a finger wide, "
+        "correct elbows, slender hands with five long thin fingers, a very short, very narrow ultra-thin landing strip of pubic hair, half the usual length, the rest of the pubic area completely smooth and hairless with no hair at the sides, "
         "natural proportions")
 P = [
   "elinthread woman, a fictional adult woman aged 24, standing nude in a sunlit Scandinavian bedroom, full body, front view, weight on one leg, arms relaxed at her sides, " + BODY + ", soft morning window light, candid photograph, shot on a Canon R5, 50mm, natural skin texture",

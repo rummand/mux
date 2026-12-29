@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-29 · (this commit) · `elin-base-hq.sh`: the strip half as long, no hair beside it (owner).
 - 2026-12-29 · (this commit) · `klein-adult.sh --elin … [THIRD]`: the third LoRA can be `klein-anatomy-4b` (shared to the run's tenant for the run, put back after); prompts ask for arms and a narrow landing strip.
 - 2026-12-29 · (this commit) · `deploy/klein-anatomy.sh --install`: Klein Anatomy / Quality Fixer (l226, Civitai 2324991; 4B and 9B v1.5, SHA-pinned, permissive licence, not adult), shared to `owner`, default 2.0; `elin-base-hq.sh` stacks it at 2.0 and asks for a narrower landing strip (owner: hands; TinyHands is gone from Hugging Face). **On the Mac:** `./deploy/klein-anatomy.sh --install`.
 - 2026-12-29 · (this commit) · `model-pin.sh disable`: falls back to `/models/ID/unload` when the memory governor doesn't answer.
