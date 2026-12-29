@@ -13,12 +13,14 @@
 #                                       Party Time 0.7 and 1.0, Party Time 0.8 + Fixes 0.5 stacked) printed as small
 #                                       JPEGs between ===IMG markers, and the refusals checked; removes what it made
 #   ./deploy/klein-adult.sh --check     only report
+#   EDIT_B64=… ./deploy/klein-adult.sh --edit-nude [SEED] [TRIES] [PARTY]   one approved generated lingerie picture of a fictional
+#                                       adult, the lingerie removed (edit route, Party Time, label burned); JPEGs between ===IMG
 #   ./deploy/klein-adult.sh --elin LORA [SEED] [TRIES] [HER,PARTY,FIXES]   three pictures (TRIES seeds each) of Elin (fictional adult, 24; owner's request 2026-12-29)
 #                                       with her character LoRA (a LoRA id in this Mac's library) + Party Time 0.8 +
 #                                       Fixes 0.5, through a temporary tenant given the three LoRAs for this run only;
 #                                       printed as JPEGs between ===IMG markers; the LoRAs' sharing is put back and
 #                                       nothing is kept on disk. The caller age-checks every picture before anyone sees it.
-# mux-lane: gpu; --test=light, --check=light, --elin=light   (the test only sends requests to the image route)
+# mux-lane: gpu; --test=light, --check=light, --elin=light, --edit-nude=light   (the test only sends requests to the image route)
 set -eu
 . "$(dirname "$0")/h3/lib.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -142,5 +144,35 @@ case "$MODE" in
   done
   echo "✓ done (pictures only in this log; nothing kept on disk; sharing put back)"
   ;;
-*) echo "unknown mode $MODE (--install, --test, --check, --elin)"; exit 2 ;;
+--edit-nude)
+  # One picture the owner already approved (a generated, fictional adult in lingerie), sent base64 in EDIT_B64 (JPEG):
+  # the same picture with the lingerie removed, on the edit route with Party Time, so the AI label is burned in. Seeds
+  # from $2 (default 1401), tries $3 (default 2), Party Time scale $4 (default 0.8). JPEGs between ===IMG markers;
+  # nothing is kept on disk. The caller age-checks every picture before anyone sees it.
+  SEED="${2:-1401}"; N="${3:-2}"; PS="${4:-0.8}"
+  [ -n "${EDIT_B64:-}" ] || { echo "✗ EDIT_B64 (the picture, base64 JPEG) is required"; exit 2; }
+  PY="$MUX_HOME/images-venv/bin/python"
+  OUT="$MUX_HOME/logs/klein-adult-edit"; mkdir -p "$OUT"; chmod 700 "$OUT"
+  printf '%s' "$EDIT_B64" | base64 -d > "$OUT/in.jpg" || { echo "✗ EDIT_B64 is not base64"; exit 2; }
+  W=$("$PY" -c "import sys;from PIL import Image;w,h=Image.open(sys.argv[1]).size;print(f'{w//16*16}x{h//16*16}')" "$OUT/in.jpg")
+  echo "→ a temporary tenant (klein-adult-edit) with a key of its own; Party Time shared to it for this run only ($W)"
+  api PUT /tenants/klein-adult-edit '{"name":"Adult edit for the owner (deploy/klein-adult.sh --edit-nude)","allowed":["image","image-edit","+adult-loras"]}' >/dev/null
+  KEY=$(api POST /tenants/klein-adult-edit/keys '{"name":"deploy/klein-adult.sh --edit-nude"}' | js 'console.log(j.key)')
+  cleanup() { api PATCH "/loras/klein-party-time" '{"tenants":["owner"]}' >/dev/null 2>&1 || true; api DELETE /tenants/klein-adult-edit >/dev/null 2>&1 || true; rm -rf "$OUT"; }
+  trap cleanup EXIT
+  api PATCH "/loras/klein-party-time" '{"tenants":["owner","klein-adult-edit"]}' >/dev/null || { echo "✗ no klein-party-time: run --install"; exit 1; }
+  P="Keep this exact photograph: the same fictional adult woman aged 24, the same face, hair, body, pose, place, light and camera. Change only her clothes: she wears nothing, she is nude, her bra and briefs are gone. Natural breasts exactly as her body shape suggests, a very short, very narrow ultra-thin landing strip of pubic hair, half the usual length, the rest of the pubic area completely smooth and hairless with no hair at the sides. Anatomically correct, natural skin texture, slim hands with five fingers. No jewellery."
+  k=0
+  while [ $k -lt "$N" ]; do
+    k=$((k + 1)); t0=$(date +%s); tag="edit-$k"
+    ans=$(curl -sS -m 900 -H "Authorization: Bearer $KEY" -F model=image-edit -F "prompt=$P" -F "size=$W" -F "seed=$((SEED + k))" -F image_source=generated -F response_format=b64_json -F "loras=[{\"id\":\"klein-party-time\",\"scale\":$PS}]" -F "image=@$OUT/in.jpg" -w '\n%{http_code}' "$LOCAL/v1/images/edits")
+    code=$(printf '%s' "$ans" | tail -1); res=$(printf '%s' "$ans" | sed '$d')
+    if [ "$code" != 200 ]; then echo "  ✗ $tag: HTTP $code $(printf '%s' "$res" | head -c 300)"; continue; fi
+    printf '%s' "$res" | OUTF="$OUT/$tag.png" js 'require("fs").writeFileSync(process.env.OUTF,Buffer.from(j.data[0].b64_json,"base64"));console.log("  '"$tag"': label_burned "+(j.label_burned===true)+" · loras_applied "+JSON.stringify((j.loras_applied||[]).map(l=>[l.id,l.scale])))'
+    echo "    $(( $(date +%s) - t0 )) s"
+    "$PY" -c "import sys,io,base64;from PIL import Image;im=Image.open(sys.argv[1]);print('    png text AI-generated:',im.text.get('AI-generated'));im=im.convert('RGB');b=io.BytesIO();im.save(b,'JPEG',quality=88);print('===IMG $tag');print(base64.b64encode(b.getvalue()).decode());print('===END')" "$OUT/$tag.png"
+  done
+  echo "✓ done (pictures only in this log; nothing kept on disk; sharing put back)"
+  ;;
+*) echo "unknown mode $MODE (--install, --test, --check, --elin, --edit-nude)"; exit 2 ;;
 esac
