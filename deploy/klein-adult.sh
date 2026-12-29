@@ -104,20 +104,20 @@ case "$MODE" in
   HER="${2:?her LoRA id}"; SEED="${3:-1301}"
   PY="$MUX_HOME/images-venv/bin/python"
   OUT="$MUX_HOME/logs/klein-adult-elin"; mkdir -p "$OUT"; chmod 700 "$OUT"
-  HER_T=$(api GET /loras | js 'const l=(j.data||j).find(l=>l.id==="'"$HER"'");if(!l)process.exit(1);console.log(JSON.stringify(l.tenants??null))') || { echo "✗ no LoRA $HER on this Mac"; exit 1; }
-  echo "→ a temporary tenant (klein-adult-elin) with a key of its own; her LoRA is shared with $HER_T and goes back to that"
+  HER_T=$(api GET /loras | js 'const l=(j.data||j).find(l=>l.id==="'"$HER"'");if(!l)process.exit(1);console.log(JSON.stringify({owner_tenant:l.owner_tenant??null,tenants:l.tenants??null}))') || { echo "✗ no LoRA $HER on this Mac"; exit 1; }
+  echo "→ a temporary tenant (klein-adult-elin) with a key of its own; her LoRA goes back to $HER_T afterwards"
   api PUT /tenants/klein-adult-elin '{"name":"Elin, adult pictures for the owner (deploy/klein-adult.sh --elin)","allowed":["image","image-edit","+adult-loras"]}' >/dev/null
   KEY=$(api POST /tenants/klein-adult-elin/keys '{"name":"deploy/klein-adult.sh --elin"}' | js 'console.log(j.key)')
   cleanup() {
     for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner"]}' >/dev/null 2>&1 || true; done
-    api PATCH "/loras/$HER" "{\"tenants\":$HER_T}" >/dev/null 2>&1 || true
+    api PATCH "/loras/$HER" "$HER_T" >/dev/null 2>&1 || true
     api DELETE /tenants/klein-adult-elin >/dev/null 2>&1 || true
     rm -rf "$OUT"
   }
   trap cleanup EXIT
   for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner","klein-adult-elin"]}' >/dev/null || { echo "✗ $id is not in the library: run --install"; exit 1; }; done
-  T2=$(printf '%s' "$HER_T" | js 'console.log(JSON.stringify([...new Set([...(j||[]),"klein-adult-elin"])]))')
-  api PATCH "/loras/$HER" "{\"tenants\":$T2}" >/dev/null
+  # a tenant's own LoRA is seen by its owner only: for this run it is shared (owner none) with the temporary tenant
+  api PATCH "/loras/$HER" '{"owner_tenant":null,"tenants":["klein-adult-elin"]}' >/dev/null
   L='[{"id":"'"$HER"'","scale":1.0},{"id":"klein-party-time","scale":0.8},{"id":"klein-nsfw-fixes","scale":0.5}]'
   n=0
   for P in \
