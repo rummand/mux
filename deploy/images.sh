@@ -17,6 +17,9 @@
 # When FLUX.2 klein 9B's 8-bit weights are on this Mac or its drive (deploy/lora-training.sh --setup-base fetches them),
 # it also serves `flux2-klein-9b-q8` on the routes `image-9b` and `image-edit-9b`, with LoRAs trained on the klein Base 9B
 # (FLUX Non-Commercial License v2.1: allowed, we are research; docs/lora-training.md).
+# When FLUX.2 klein Base 4B's bf16 weights are on this Mac or its drive (the LoRA trainer's own copy, deploy/lora-training.sh
+# --setup-base), it also serves `flux2-klein-base-4b` on the route `image-base`: text to image on the undistilled model,
+# 50 steps with CFG 4, with the flux2 LoRAs trained on it (Apache-2.0; docs/lora-training.md). Nothing is downloaded for it.
 # The agent is restarted only when the server is idle (no image being made); it waits up to 30 minutes for that.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -99,6 +102,12 @@ K9_COLD="${MUX_COLD_DRIVE:-/Volumes/PortableSSD}/mux-cold/flux2-klein-9b-mflux-q
 # on the drive is enough: cold storage brings the folder in on the route's first request (lora-training.sh told it the folder)
 K9=; { ls "$K9_DIR"/.mux-sha-ok-* || ls "$K9_COLD"/.mux-sha-ok-*; } >/dev/null 2>&1 && K9=1
 [ -z "$K9" ] || IMAGE_ENV="$IMAGE_ENV MUX_IMAGE_9B_MODEL=$K9_ID MUX_IMAGE_9B_BASE_MODEL=flux2-klein-9b MUX_IMAGE_9B_MODEL_PATH=$K9_DIR MUX_IMAGE_9B_MIN_FREE_GB=${MUX_IMAGE_9B_MIN_FREE_GB:-24}"
+B4_ID=flux2-klein-base-4b
+B4_DIR="$MUX_HOME/models/flux-2-klein-base-4b-mflux-bf16"
+B4_COLD="${MUX_COLD_DRIVE:-/Volumes/PortableSSD}/mux-cold/flux-2-klein-base-4b-mflux-bf16"
+# the trainer's checked copy, in or on the drive: cold storage brings it in on the route's first request
+B4=; { ls "$B4_DIR"/.mux-sha-ok-* || ls "$B4_COLD"/.mux-sha-ok-*; } >/dev/null 2>&1 && B4=1
+[ -z "$B4" ] || IMAGE_ENV="$IMAGE_ENV MUX_IMAGE_BASE4B_MODEL=$B4_ID MUX_IMAGE_BASE4B_MODEL_PATH=$B4_DIR MUX_IMAGE_BASE4B_MIN_FREE_GB=${MUX_IMAGE_BASE4B_MIN_FREE_GB:-22}"
 PLIST_ENV=$(for kv in $IMAGE_ENV; do printf '    <key>%s</key><string>%s</string>\n' "${kv%%=*}" "${kv#*=}"; done)
 
 echo "→ launchd agent com.mux.images on :$PORT"
@@ -160,6 +169,15 @@ if [ -n "$K9" ]; then
   api PUT /routes/image-9b '{"kind":"image","strategy":"priority","description":"Text to image with FLUX.2 klein 9B (non-commercial licence), 4 steps; takes LoRAs trained on the klein Base 9B","candidates":["'$K9_ID'"]}' >/dev/null
   api PUT /routes/image-edit-9b '{"kind":"image","strategy":"priority","description":"Edits with FLUX.2 klein 9B (non-commercial licence), 4 steps; takes LoRAs trained on the klein Base 9B","candidates":["'$K9_ID'"]}' >/dev/null
   api PUT /storage/folders '{"model":"'$K9_ID'","paths":["'$K9_DIR'"]}' >/dev/null || true
+fi
+
+if [ -n "$B4" ]; then
+  echo "→ model $B4_ID and route image-base ($B4_ID only)"
+  B4_NOTES="mflux, FLUX.2 [klein] Base 4B (Black Forest Labs, Apache-2.0; undistilled) in bf16 (mflux-community/flux-2-klein-base-4b-mflux-bf16 @ 4bd9507, ~16 GB in $B4_DIR, the LoRA trainer's own copy, LICENSE.md and NOTICE beside it): text to image in 50 steps with CFG 4 (guidance 1–10 per request), with the flux2 LoRAs trained on it (docs/lora-training.md); on the same server as $MODEL_ID (one in memory at a time). ~1–2 min a 1024 px picture."
+  B4_MODEL=$(node -e 'console.log(JSON.stringify({id:process.argv[1],display_name:"FLUX.2 [klein] Base 4B (undistilled, CFG)",kind:"image",backend:"external",base_url:"http://127.0.0.1:"+process.argv[2]+"/v1",upstream_model:process.argv[1],size_bytes:16*1024**3,caps:{quality:8,speed:3,lora_family:"flux2"},notes:process.argv[3]}))' "$B4_ID" "$PORT" "$B4_NOTES")
+  api POST /models "$B4_MODEL" >/dev/null 2>&1 || api PATCH "/models/$B4_ID" "$B4_MODEL" >/dev/null
+  api PUT /routes/image-base '{"kind":"image","strategy":"priority","description":"Text to image on FLUX.2 klein Base 4B (Apache-2.0, undistilled): 50 steps, CFG 4 (guidance 1–10), ~1–2 min; takes LoRAs trained on the Base 4B","candidates":["'$B4_ID'"]}' >/dev/null
+  api PUT /storage/folders '{"model":"'$B4_ID'","paths":["'$B4_DIR'"]}' >/dev/null || true
 fi
 
 echo "→ a test image, straight from the image server (512x512, the first one loads the model)"

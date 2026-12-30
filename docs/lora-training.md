@@ -15,6 +15,28 @@ Elin (Thread's invented model) was the first LoRA trained this way (docs/consist
 face came out generic (ArcFace 0.35–0.45 against her reference). Training on a 4-step distilled, 4-bit copy is what BFL
 and the trainers advise against, so on 2026-12-28 (owner: "Go") the Base models were added.
 
+## Drawing on the Base 4B: route `image-base` (2026-12-30)
+
+Owner, 2026-12-30: *"Add the model then"*. A LoRA trained on `flux2-klein-base-4b` can also be drawn on the Base itself,
+not only on the distilled 4-bit klein 4B: the route **`image-base`** runs the model **`flux2-klein-base-4b`** on the image
+server (server/images/image_server.py, the fifth model; one in memory at a time), on this Mac and, as
+`mac-studio/flux2-klein-base-4b`, on Railway's gateway (deploy/klein-base-railway.sh).
+
+- **Weights:** the trainer's own bf16 copy, `~/.mux/models/flux-2-klein-base-4b-mflux-bf16` (mflux-community/
+  flux-2-klein-base-4b-mflux-bf16 @ 4bd9507, ~16 GB, SHA-256 checked by `lora-training.sh --setup-base`); nothing is
+  downloaded twice. Cold storage keeps it on the drive when unused and brings it in on the route's first request
+  (the folder is registered under the model's id, the same id the trainer uses).
+- **Licence:** FLUX.2 [klein] Base 4B by Black Forest Labs, **Apache-2.0** (BFL's LICENSE.md and a NOTICE beside the
+  weights; the bf16 MLX copy is mflux-community's, not an official release). Credit BFL.
+- **Defaults:** 50 steps, CFG 4: mflux's own default steps for the Base and what the trainer's Base samples use. A
+  request may set `steps` (1–50) and `guidance` or `guidance_scale` (1–10); CFG is a second pass a step against an
+  empty negative prompt, so a picture costs about twice a step of the distilled model's. The distilled routes ignore
+  `guidance` as before.
+- **LoRAs:** the flux2 family (`caps.lora_family: "flux2"`), the same as `image`'s: `{"model": "image-base", "loras":
+  [{"id": "lora_…"}]}`.
+- **Text to image only:** an edit on the Base is refused (400); edits stay on `image-edit` and `image-edit-9b`.
+- **Memory:** bf16, ~16 GB of weights; the server wants 22 GB free before it loads it (`MUX_IMAGE_BASE4B_MIN_FREE_GB`).
+
 ## Base: why, and the settings (2026-12-28)
 
 Research read for this (BFL's own training guide, docs.bfl.ai/flux_2/flux2_klein_training; BFL's and Hugging Face's

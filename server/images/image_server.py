@@ -37,6 +37,16 @@ same lock, cache cap and idle let-go): MUX_IMAGE_9B_MODEL (the name it answers a
 MUX_IMAGE_9B_MODEL_PATH (mflux-community's pre-quantised 8-bit weights, deploy/lora-training.sh --setup-base),
 MUX_IMAGE_9B_STEPS (4). A request whose `model` is that name, `image-9b` or `image-edit-9b` gets it.
 
+A fifth, FLUX.2 [klein] Base 4B (Black Forest Labs, Apache-2.0; the undistilled model mux's LoRA trainer trains on,
+docs/lora-training.md), text to image only, so that a LoRA trained on it can be drawn on the model it was trained on:
+more steps and real CFG (a second pass a step with an empty negative prompt). On the same terms (one model in memory,
+the same lock, cache cap and idle let-go): MUX_IMAGE_BASE4B_MODEL (the name it answers as, flux2-klein-base-4b),
+MUX_IMAGE_BASE4B_MODEL_PATH (mflux-community's bf16 weights, the trainer's own copy: deploy/lora-training.sh
+--setup-base), MUX_IMAGE_BASE4B_STEPS (50) and MUX_IMAGE_BASE4B_GUIDANCE (4): mflux's own default steps for the Base and
+the trainer's Base samples (BFL judges a Base LoRA at ~50 steps, CFG ~4). A request may set `guidance` (or
+`guidance_scale`), 1–10, on this model only. It takes the same flux2 LoRAs as the fast 4B (the same layers). A request
+whose `model` is that name or `image-base` gets it; an edit on it is refused (no images: the distilled models edit).
+
 A pre-quantised local copy instead of the Hugging Face cache: MUX_IMAGE_MODEL_PATH (a directory of mflux weights, e.g.
 ~/.mux/models/flux2-klein-4b-mflux-q4, 4.6 GB, from deploy/images.sh --q4), MUX_IMAGE_BASE_MODEL the architecture it
 is (flux2-klein-4b), MUX_IMAGE_MODEL the name it answers as (flux2-klein-4b-q4). Its quantisation is in the weights.
@@ -111,6 +121,17 @@ K9_NAMES = {"image-9b", "image-edit-9b"} | ({K9_MODEL} if K9_MODEL else set())
 # Free memory klein 9B at 8 bits needs before it loads (~18 GB of weights and a margin; once loaded, MIN_FREE_GB)
 K9_MIN_FREE_GB = float(os.environ.get("MUX_IMAGE_9B_MIN_FREE_GB", "24"))
 
+# The fifth model (none unless MUX_IMAGE_BASE4B_MODEL is set): FLUX.2 klein Base 4B, undistilled, 50 steps with CFG 4.
+B4_MODEL = os.environ.get("MUX_IMAGE_BASE4B_MODEL", "").strip()
+B4_BASE_MODEL = os.environ.get("MUX_IMAGE_BASE4B_BASE_MODEL", "flux2-klein-base-4b")
+B4_MODEL_PATH = os.path.expanduser(os.environ.get("MUX_IMAGE_BASE4B_MODEL_PATH", "")) or None
+B4_QUANTIZE = int(os.environ.get("MUX_IMAGE_BASE4B_QUANTIZE", "0")) or None   # bf16 as trained on, unless asked
+B4_STEPS = int(os.environ.get("MUX_IMAGE_BASE4B_STEPS", "50"))
+B4_GUIDANCE = float(os.environ.get("MUX_IMAGE_BASE4B_GUIDANCE", "4"))
+B4_NAMES = {"image-base"} | ({B4_MODEL} if B4_MODEL else set())
+# Free memory the Base 4B in bf16 needs before it loads (~16 GB of weights and a margin; once loaded, MIN_FREE_GB)
+B4_MIN_FREE_GB = float(os.environ.get("MUX_IMAGE_BASE4B_MIN_FREE_GB", "22"))
+
 
 def family(base):
     """mflux's model family for an architecture name: qwen21 (Qwen-Image-2.1), flux3 (FLUX 3 Image Klein) or flux2."""
@@ -127,9 +148,12 @@ if QWEN_MODEL:
     SPECS[QWEN_MODEL] = {"base": QWEN_BASE_MODEL, "path": QWEN_MODEL_PATH, "quantize": None if QWEN_MODEL_PATH else 8, "steps": QWEN_STEPS}
 if K9_MODEL:
     SPECS[K9_MODEL] = {"base": K9_BASE_MODEL, "path": K9_MODEL_PATH, "quantize": None if K9_MODEL_PATH else 8, "steps": K9_STEPS}
+if B4_MODEL:
+    SPECS[B4_MODEL] = {"base": B4_BASE_MODEL, "path": B4_MODEL_PATH, "quantize": B4_QUANTIZE, "steps": B4_STEPS, "guidance": B4_GUIDANCE,
+                       "txt2img_only": True}
 # Free memory each slow model needs before it loads (once loaded, MIN_FREE_GB as for the fast one).
 NEED_GB = {**({HQ_MODEL: HQ_MIN_FREE_GB} if HQ_MODEL else {}), **({QWEN_MODEL: QWEN_MIN_FREE_GB} if QWEN_MODEL else {}),
-           **({K9_MODEL: K9_MIN_FREE_GB} if K9_MODEL else {})}
+           **({K9_MODEL: K9_MIN_FREE_GB} if K9_MODEL else {}), **({B4_MODEL: B4_MIN_FREE_GB} if B4_MODEL else {})}
 
 
 def pick(requested):
@@ -141,6 +165,8 @@ def pick(requested):
         return QWEN_MODEL
     if K9_MODEL and r in K9_NAMES:
         return K9_MODEL
+    if B4_MODEL and r in B4_NAMES:
+        return B4_MODEL
     return MODEL
 
 
@@ -399,7 +425,24 @@ def shrink_refs(paths, max_mp):
         small.save(p, format="PNG")
 
 
-def _generate_on_mlx(prompt, size, n, seed, steps, images, name=None, loras=()):
+def guidance_of(b, name):
+    """The CFG a request gets: the Base's default, or its `guidance` / `guidance_scale` (1–10); None for every other
+    model, whatever was sent (they run as before: callers that send a guidance_scale to the distilled models were never
+    refused). ValueError in words for a bad value on the Base."""
+    g = b.get("guidance", b.get("guidance_scale"))
+    default = SPECS.get(name, {}).get("guidance")
+    if default is None or g in (None, ""):
+        return default
+    try:
+        g = float(g)
+    except (TypeError, ValueError):
+        raise ValueError("guidance must be a number from 1 to 10") from None
+    if not 1 <= g <= 10:
+        raise ValueError("guidance must be a number from 1 to 10")
+    return g
+
+
+def _generate_on_mlx(prompt, size, n, seed, steps, images, name=None, loras=(), guidance=None):
     out = []
     if images and name == HQ_MODEL and HQ_REF_MP > 0:
         shrink_refs(images, HQ_REF_MP)
@@ -413,6 +456,8 @@ def _generate_on_mlx(prompt, size, n, seed, steps, images, name=None, loras=()):
     for i in range(n):
         s = (seed + i) if seed is not None else random.randrange(2**31)
         extra = {"image_paths": images} if images else {}
+        if guidance is not None:
+            extra["guidance"] = guidance
         if images and qwen:
             extra["output_resolution"] = QWEN_REF_RES
         img = m.generate_image(seed=s, prompt=prompt, num_inference_steps=steps, width=w, height=h, **extra)
@@ -445,18 +490,18 @@ def read_fast(b, name):
     return ((QWEN_FAST_LORA, 1.0),), steps
 
 
-def generate(prompt, size, n, seed, steps, images=None, name=None, loras=()):
+def generate(prompt, size, n, seed, steps, images=None, name=None, loras=(), guidance=None):
     global _last_used, _busy_since
     with _gpu:
         t = _busy_since = time.time()
         try:
-            out = on_mlx(_generate_on_mlx, prompt, size, n, seed, steps, images, name, loras)
+            out = on_mlx(_generate_on_mlx, prompt, size, n, seed, steps, images, name, loras, guidance)
         finally:
             seen = on_mlx(_after_request)
             _last_used = time.time()
             _busy_since = None
             if seen:  # sizes only; never a prompt or an image
-                print(f"request done ({name or MODEL}, {len(images or [])} images, {steps} steps, {time.time() - t:.1f} s): active {seen[0]:.1f} GB, "
+                print(f"request done ({name or MODEL}, {len(images or [])} images, {steps} steps{f', CFG {guidance:g}' if guidance is not None else ''}, {time.time() - t:.1f} s): active {seen[0]:.1f} GB, "
                       f"cache {seen[1]:.1f} GB emptied, peak {seen[2]:.1f} GB", file=sys.stderr, flush=True)
     return out
 
@@ -547,7 +592,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.rstrip("/") in ("", "/health", "/v1/models"):
             return self._send(200, {"object": "list", "data": [
-                {"id": n, "object": "model", "loaded": _model is not None and _model_name == n, "steps": SPECS[n]["steps"], "busy": _busy_since is not None,
+                {"id": n, "object": "model", "loaded": _model is not None and _model_name == n, "steps": SPECS[n]["steps"], **({"guidance": SPECS[n]["guidance"]} if "guidance" in SPECS[n] else {}), "busy": _busy_since is not None,
                  **({"need_gb": NEED_GB[n]} if n in NEED_GB and _model_name != n else {}), **mux_governed.health(_last_used, active_jobs())} for n in SPECS]})
         jm = re.match(r"^/v1/images/jobs/([\w-]+)(/content)?$", self.path.split("?")[0].rstrip("/"))
         if jm:
@@ -607,6 +652,12 @@ class Handler(BaseHTTPRequestHandler):
             if not prompt:
                 return self._error(400, "prompt is required")
             name = pick(b.get("model") or (self.path.split("model=", 1)[1].split("&")[0] if "model=" in self.path else ""))
+            if images and SPECS[name].get("txt2img_only"):
+                return self._error(400, f"{name} draws from text only: edits run on image-edit (or image-edit-9b)")
+            try:
+                guidance = guidance_of(b, name)
+            except ValueError as e:
+                return self._error(400, str(e)[:300])
             need = NEED_GB[name] if name in NEED_GB and _model_name != name else MIN_FREE_GB
             have = available_gb() if need else None
             if have is not None and have < need:
@@ -631,11 +682,12 @@ class Handler(BaseHTTPRequestHandler):
             if fast:
                 loras, steps = fast, fast_steps
             adult = adult_loras(b.get("loras"))
-            data = generate(prompt, b.get("size"), n, seed, steps, images, name, loras)
+            data = generate(prompt, b.get("size"), n, seed, steps, images, name, loras, guidance)
             if adult:   # an adult LoRA: the AI label always, as on every adult route (it cannot be turned off here)
                 data = [{**d, "b64_json": burn_label(d["b64_json"])} for d in data]
             self._send(200, {"created": int(time.time()), "model": name, "data": data, **({"loras_applied": applied} if applied else {}),
-                             **({"fast": True, "steps": steps} if fast else {}), **({"label_burned": True} if adult else {})})
+                             **({"fast": True, "steps": steps} if fast else {}), **({"label_burned": True} if adult else {}),
+                             **({"steps": steps, "guidance": guidance} if guidance is not None else {})})
         except Exception as e:  # noqa: BLE001 – the caller gets the reason, mux falls through to the next model
             self._error(500, str(e)[:300])
         finally:
@@ -720,5 +772,6 @@ if __name__ == "__main__":
         sys.exit(0)
     hq = f"; {HQ_MODEL} ({HQ_BASE_MODEL}) {HQ_STEPS} steps on image-edit-hq" if HQ_MODEL else ""
     hq += f"; {QWEN_MODEL} ({QWEN_BASE_MODEL}) {QWEN_STEPS} steps on image-qwen and image-edit-qwen" if QWEN_MODEL else ""
+    hq += f"; {B4_MODEL} ({B4_BASE_MODEL}) {B4_STEPS} steps CFG {B4_GUIDANCE:g} on image-base" if B4_MODEL else ""
     print(f"mflux images on 127.0.0.1:{PORT}: {MODEL} {MODEL_PATH or f'q{QUANTIZE or 'bf16'}'}, {STEPS} steps{hq}, idle {IDLE_MIN:g} min", file=sys.stderr, flush=True)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
