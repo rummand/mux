@@ -139,8 +139,13 @@ case "$MODE" in
     while [ $k -lt "$N" ]; do
       k=$((k + 1)); t0=$(date +%s); tag="elin-$n-$k"
       body=$(OUTP="$P" OUTL="$L" OUTM="$IMG" OUTS=$((SEED + n * 100 + k)) node -e 'console.log(JSON.stringify({model:process.env.OUTM,prompt:process.env.OUTP,size:"832x1216",seed:+process.env.OUTS,response_format:"b64_json",loras:JSON.parse(process.env.OUTL)}))')
-      ans=$(curl -sS -m 900 -H "Authorization: Bearer $KEY" -H "content-type: application/json" -d "$body" -w '\n%{http_code}' "$LOCAL/v1/images/generations")
-      code=$(printf '%s' "$ans" | tail -1); res=$(printf '%s' "$ans" | sed '$d')
+      w=0   # a model coming in from the external drive answers 503 for a minute or two: wait for it (up to 10 min)
+      while :; do
+        ans=$(curl -sS -m 900 -H "Authorization: Bearer $KEY" -H "content-type: application/json" -d "$body" -w '\n%{http_code}' "$LOCAL/v1/images/generations")
+        code=$(printf '%s' "$ans" | tail -1); res=$(printf '%s' "$ans" | sed '$d')
+        [ "$code" = 503 ] && [ $w -lt 600 ] || break
+        echo "    (503: $(printf '%s' "$res" | head -c 120)… waiting 30 s)"; sleep 30; w=$((w + 30))
+      done
       if [ "$code" != 200 ]; then echo "  ✗ $tag: HTTP $code $(printf '%s' "$res" | head -c 300)"; continue; fi
       printf '%s' "$res" | OUTF="$OUT/$tag.png" js 'require("fs").writeFileSync(process.env.OUTF,Buffer.from(j.data[0].b64_json,"base64"));console.log("  '"$tag"': label_burned "+(j.label_burned===true)+" · loras_applied "+JSON.stringify((j.loras_applied||[]).map(l=>[l.id,l.scale])))'
       echo "    $(( $(date +%s) - t0 )) s"
