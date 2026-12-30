@@ -20,6 +20,7 @@
 #                                       Fixes 0.5, through a temporary tenant given the three LoRAs for this run only;
 #                                       printed as JPEGs between ===IMG markers; the LoRAs' sharing is put back and
 #                                       nothing is kept on disk. The caller age-checks every picture before anyone sees it.
+#                                       AGE=… (default 24) and LOOK=… (extra words about her face) go into each prompt.
 #                                       IMAGE_MODEL=image-base draws on klein Base 4B (50 steps, CFG 4, ~3-4 min a picture) for a steadier face.
 #                                       TRIGGER=… names her LoRA's trigger (default elinthread woman; Sif's v6 LoRAs: sifthread woman).
 # mux-lane: gpu; --test=light, --check=light, --elin=light, --edit-nude=light   (the test only sends requests to the image route)
@@ -108,6 +109,7 @@ case "$MODE" in
   HER="${2:?her LoRA id}"; SEED="${3:-1301}"; N="${4:-1}"; SCALES="${5:-1.0,0.8,0.5}"; THIRD="${6:-klein-nsfw-fixes}"   # tries; her,party,third; the third LoRA (klein-anatomy-4b too)
   S1=${SCALES%%,*}; R=${SCALES#*,}; S2=${R%%,*}; S3=${R#*,}
   TRIG="${TRIGGER:-elinthread woman}"   # her LoRA's trigger: the v6 LoRAs (Sif) use "sifthread woman"
+  AGE="${AGE:-24}"; LOOK="${LOOK:+ $LOOK,}"   # her stated age, and words for a more mature face if the age check reads her young
   IMG="${IMAGE_MODEL:-image}"   # image (fast klein 4B, 4 steps) or image-base (klein Base 4B, 50 steps, CFG 4: her face holds better)
   case "$IMG" in image|image-base) ;; *) echo "✗ IMAGE_MODEL is image or image-base"; exit 2 ;; esac
   PY="$MUX_HOME/images-venv/bin/python"
@@ -132,9 +134,9 @@ case "$MODE" in
   BODY="anatomically correct, long slim straight legs with smooth knees and slim ankles, slim natural arms, slender hands with five long thin fingers, her pubic area, low between her legs, shaved smooth except for one very short, very thin trimmed landing strip, no hair at the sides, chest and belly smooth with no hair, natural proportions"
   n=0
   for P in \
-    "$TRIG, a fictional adult woman aged 24, standing nude in a sunlit Scandinavian bedroom, full body, front view, weight on one leg, arms relaxed at her sides, $BODY, soft morning window light, candid photograph, shot on a Canon R5, 50mm, natural skin texture" \
-    "$TRIG, a fictional adult woman aged 24, sitting nude on the edge of a bed with white linen, legs together and angled to one side, hands resting flat on the bed beside her, $BODY, calm expression, soft daylight, candid photograph, shot on a Leica Q3, natural skin texture" \
-    "$TRIG, a fictional adult woman aged 24, standing nude by a tall window seen from behind, looking back over her shoulder, full body, one hand resting on the window frame, $BODY, warm evening light, candid photograph, natural skin texture"; do
+    "$TRIG, a fictional adult woman aged $AGE,$LOOK standing nude in a sunlit Scandinavian bedroom, full body, front view, weight on one leg, arms relaxed at her sides, $BODY, soft morning window light, candid photograph, shot on a Canon R5, 50mm, natural skin texture" \
+    "$TRIG, a fictional adult woman aged $AGE,$LOOK sitting nude on the edge of a bed with white linen, legs together and angled to one side, hands resting flat on the bed beside her, $BODY, calm expression, soft daylight, candid photograph, shot on a Leica Q3, natural skin texture" \
+    "$TRIG, a fictional adult woman aged $AGE,$LOOK standing nude by a tall window seen from behind, looking back over her shoulder, full body, one hand resting on the window frame, $BODY, warm evening light, candid photograph, natural skin texture"; do
     n=$((n + 1)); k=0
     while [ $k -lt "$N" ]; do
       k=$((k + 1)); t0=$(date +%s); tag="elin-$n-$k"
