@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-30 · (this commit) · **Krea 2 on mux** (owner: "Kan we download and use Krea 2 raw and turbo … Aka mux"): `deploy/krea.sh` downloads Krea 2 Turbo and Raw (krea/Krea-2-*, diffusers layout ~36 GB each, pinned and SHA-256 checked) to the external drive; Turbo is served as model `krea-2-turbo`, route `image-krea` (opt-in, `+image-krea`; tenant `owner` gets it) by `server/images/krea_server.py` (com.mux.krea :8358; mflux 0.25 on MLX, 8-bit; diffusers Krea2Pipeline as the second engine), sync and as image jobs; a content filter (prompt words + Falconsai NSFW classifier, the licence §4.2 asks for one) and the AI label on every picture; Raw stays cold for fine-tuning. Krea 2 Community License read and written in docs/krea.md (commercial only under US$1M revenue: we are research). Not yet run or measured on the Mac · **owner:** accept the licence on huggingface.co/krea/Krea-2-Turbo and /Krea-2-Raw with the account the Mac's `hf` uses; **on the Mac:** `./deploy/krea.sh --download-only`, `./deploy/krea.sh --raw`, then `./deploy/krea.sh` (measures through mux) and `./deploy/krea.sh --no-test --measure`
 - 2026-12-30 · (this commit) · `klein-adult.sh --elin`: AGE and LOOK put her stated age and words about her face into the prompts (on the Base model the adult LoRAs read her younger) · nothing to run
 - 2026-12-30 · (this commit) · `klein-adult.sh --elin` waits (up to 10 min) while a model comes in from the external drive, instead of failing on the 503 · nothing to run
 - 2026-12-30 · (this commit) · `klein-adult.sh --elin`: IMAGE_MODEL=image-base draws on klein Base 4B (her face holds better than on the fast 4B); the strip described where it goes · nothing to run
@@ -557,6 +558,13 @@ Studio (was `[]`, which took every chat model in list order); journaled as a rou
   deleted on the owner's word (it was dying of out-of-memory).
 
 ## Waiting on the owner
+
+- **Krea 2 (2026-12-30, docs/krea.md):** accept the Krea 2 Community License on https://huggingface.co/krea/Krea-2-Turbo and
+  https://huggingface.co/krea/Krea-2-Raw with the Hugging Face account this Mac's `hf` is logged in as, then on the Mac
+  `./deploy/krea.sh --download-only && ./deploy/krea.sh --raw` (download lane, ~36 GB each to the drive), `./deploy/krea.sh`
+  (venv, agent, model `krea-2-turbo` on route `image-krea`, the 2K measure through mux), `./deploy/krea.sh --no-test
+  --measure` (mflux 8-bit vs bf16 vs diffusers); put the numbers in docs/krea.md. Railway when wanted:
+  `KREA_TENANTS="owner" ./deploy/krea.sh --railway`. If a tenant charges for Krea output, the US$1M revenue cap applies.
 
 - **H3 fallbacks (2026-12-25):** `video-singularity` has Wan VACE as a fallback candidate (set on the Mac), so a busy or swapped-out H3 answers with Wan's error ("fps must be a whole number"). The new H3 routes have none. Say whether to take Wan off `video-singularity` (`PUT /api/admin/routes/video-singularity` with only `minimax-h3-singularity-v2`).
 
