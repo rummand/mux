@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-30 · (this commit) · `klein-adult.sh --elin`: IMAGE_MODEL=image-base draws on klein Base 4B (her face holds better than on the fast 4B); the strip described where it goes · nothing to run
 - 2026-12-30 · (this commit) · FLUX.2 klein **Base 4B** served on the route `image-base` (model `flux2-klein-base-4b`, Apache-2.0, the trainer's bf16 weights, 50 steps CFG 4, flux2 LoRAs; text to image only), on this Mac and on Railway's gateway; docs/lora-training.md · run `./deploy/images.sh --q4 --keep` then `./deploy/klein-base-railway.sh`
 - 2026-12-30 · (this commit) · `klein-adult.sh --elin` takes her LoRA's trigger from TRIGGER (default elinthread woman), for the v6 LoRAs trained on `sifthread woman` · nothing to run
 - 2026-12-29 · (this commit) · `klein-adult.sh --edit-nude`: the strip's place is said in the prompt (low between her legs), and chest and belly are smooth: the last wording drew a line of hair on the sternum or the navel · nothing to run

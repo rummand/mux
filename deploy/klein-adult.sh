@@ -20,6 +20,7 @@
 #                                       Fixes 0.5, through a temporary tenant given the three LoRAs for this run only;
 #                                       printed as JPEGs between ===IMG markers; the LoRAs' sharing is put back and
 #                                       nothing is kept on disk. The caller age-checks every picture before anyone sees it.
+#                                       IMAGE_MODEL=image-base draws on klein Base 4B (50 steps, CFG 4, ~3-4 min a picture) for a steadier face.
 #                                       TRIGGER=… names her LoRA's trigger (default elinthread woman; Sif's v6 LoRAs: sifthread woman).
 # mux-lane: gpu; --test=light, --check=light, --elin=light, --edit-nude=light   (the test only sends requests to the image route)
 set -eu
@@ -107,11 +108,13 @@ case "$MODE" in
   HER="${2:?her LoRA id}"; SEED="${3:-1301}"; N="${4:-1}"; SCALES="${5:-1.0,0.8,0.5}"; THIRD="${6:-klein-nsfw-fixes}"   # tries; her,party,third; the third LoRA (klein-anatomy-4b too)
   S1=${SCALES%%,*}; R=${SCALES#*,}; S2=${R%%,*}; S3=${R#*,}
   TRIG="${TRIGGER:-elinthread woman}"   # her LoRA's trigger: the v6 LoRAs (Sif) use "sifthread woman"
+  IMG="${IMAGE_MODEL:-image}"   # image (fast klein 4B, 4 steps) or image-base (klein Base 4B, 50 steps, CFG 4: her face holds better)
+  case "$IMG" in image|image-base) ;; *) echo "✗ IMAGE_MODEL is image or image-base"; exit 2 ;; esac
   PY="$MUX_HOME/images-venv/bin/python"
   OUT="$MUX_HOME/logs/klein-adult-elin"; mkdir -p "$OUT"; chmod 700 "$OUT"
   HER_T=$(api GET /loras | js 'const l=(j.data||j).find(l=>l.id==="'"$HER"'");if(!l)process.exit(1);console.log(JSON.stringify({owner_tenant:l.owner_tenant??null,tenants:l.tenants??null}))') || { echo "✗ no LoRA $HER on this Mac"; exit 1; }
   echo "→ a temporary tenant (klein-adult-elin) with a key of its own; her LoRA goes back to $HER_T afterwards"
-  api PUT /tenants/klein-adult-elin '{"name":"Elin, adult pictures for the owner (deploy/klein-adult.sh --elin)","allowed":["image","image-edit","+adult-loras"]}' >/dev/null
+  api PUT /tenants/klein-adult-elin '{"name":"Elin, adult pictures for the owner (deploy/klein-adult.sh --elin)","allowed":["image","image-base","image-edit","+adult-loras"]}' >/dev/null
   KEY=$(api POST /tenants/klein-adult-elin/keys '{"name":"deploy/klein-adult.sh --elin"}' | js 'console.log(j.key)')
   cleanup() {
     for id in $IDS; do api PATCH "/loras/$id" '{"tenants":["owner"]}' >/dev/null 2>&1 || true; done
@@ -126,7 +129,7 @@ case "$MODE" in
   # a tenant's own LoRA is seen by its owner only: for this run it is shared (owner none) with the temporary tenant
   api PATCH "/loras/$HER" '{"owner_tenant":null,"tenants":["klein-adult-elin"]}' >/dev/null
   L='[{"id":"'"$HER"'","scale":'"$S1"'},{"id":"klein-party-time","scale":'"$S2"'},{"id":"'"$THIRD"'","scale":'"$S3"'}]'
-  BODY="anatomically correct, long slim straight legs with smooth knees and slim ankles, slim natural arms, slender hands with five long thin fingers, a very narrow ultra-thin landing strip of pubic hair, natural proportions"
+  BODY="anatomically correct, long slim straight legs with smooth knees and slim ankles, slim natural arms, slender hands with five long thin fingers, her pubic area, low between her legs, shaved smooth except for one very short, very thin trimmed landing strip, no hair at the sides, chest and belly smooth with no hair, natural proportions"
   n=0
   for P in \
     "$TRIG, a fictional adult woman aged 24, standing nude in a sunlit Scandinavian bedroom, full body, front view, weight on one leg, arms relaxed at her sides, $BODY, soft morning window light, candid photograph, shot on a Canon R5, 50mm, natural skin texture" \
@@ -135,7 +138,7 @@ case "$MODE" in
     n=$((n + 1)); k=0
     while [ $k -lt "$N" ]; do
       k=$((k + 1)); t0=$(date +%s); tag="elin-$n-$k"
-      body=$(OUTP="$P" OUTL="$L" OUTS=$((SEED + n * 100 + k)) node -e 'console.log(JSON.stringify({model:"image",prompt:process.env.OUTP,size:"832x1216",seed:+process.env.OUTS,response_format:"b64_json",loras:JSON.parse(process.env.OUTL)}))')
+      body=$(OUTP="$P" OUTL="$L" OUTM="$IMG" OUTS=$((SEED + n * 100 + k)) node -e 'console.log(JSON.stringify({model:process.env.OUTM,prompt:process.env.OUTP,size:"832x1216",seed:+process.env.OUTS,response_format:"b64_json",loras:JSON.parse(process.env.OUTL)}))')
       ans=$(curl -sS -m 900 -H "Authorization: Bearer $KEY" -H "content-type: application/json" -d "$body" -w '\n%{http_code}' "$LOCAL/v1/images/generations")
       code=$(printf '%s' "$ans" | tail -1); res=$(printf '%s' "$ans" | sed '$d')
       if [ "$code" != 200 ]; then echo "  ✗ $tag: HTTP $code $(printf '%s' "$res" | head -c 300)"; continue; fi
