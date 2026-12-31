@@ -65,7 +65,7 @@ e606797c9fbfeb820b9a0222823915ac1459d11a27caa84d53aba150c85f2b26  transformer/di
 ab1b61103959913d6c7e628cf793dbb2ca4726a40a3b3ae206c52b8e75bf6f08  vae/diffusion_pytorch_model.safetensors"
 # mflux 0.25.0 (MLX; its Krea2 was read 2026-12-30), and PyTorch with MPS and diffusers 0.44.0 (its Krea2Pipeline was
 # read) for the other engine and the content filter's classifier. Its own venv: the image server keeps mflux 0.24.0.
-PIP_PINS="mflux==0.25.0 torch==2.16.0 torchvision diffusers==0.44.0 transformers==5.27.1 accelerate==1.16.0 safetensors==0.8.0 pillow numpy"
+PIP_PINS="mflux==0.25.0 torch==2.16.0 torchvision diffusers==0.44.0 transformers==5.24.1 accelerate==1.16.0 safetensors==0.8.0 pillow numpy"
 TEST=1 DL_ONLY= RAW= RAILWAY= MEASURE=
 for a in "$@"; do case "$a" in --no-test) TEST= ;; --download-only) DL_ONLY=1 ;; --raw) RAW=1 ;; --railway) RAILWAY=1 ;; --measure) MEASURE=1 ;; *) echo "unknown flag $a"; exit 2 ;; esac; done
 
