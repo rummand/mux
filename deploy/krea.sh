@@ -44,7 +44,7 @@ FILTER_REPO=Falconsai/nsfw_image_detection
 FILTER_REV=96cb0d0342c7afb80cab76ecc58b265fa44da256
 # diffusers' layout only: the single-file turbo.safetensors / raw.safetensors (26 GB, the same weights for ComfyUI) and
 # the card's sample pictures are left on the Hub
-PARTS="--include model_index.json scheduler/* text_encoder/* tokenizer/* transformer/* vae/* LICENSE.pdf README.md"
+PARTS="model_index.json scheduler/* text_encoder/* tokenizer/* transformer/* vae/* LICENSE.pdf README.md"
 # SHA-256 from the Hub's LFS records at the pinned revisions (read 2026-12-30)
 TURBO_SUMS="b82a2805162bde714a4eb27b9063c4fc3345d08a30be055134a6160e5430ba74  LICENSE.pdf
 8434db05292f95e0041589a7c82abeb39385be59c85b54ae11caa7b45e9f4f13  text_encoder/model.safetensors

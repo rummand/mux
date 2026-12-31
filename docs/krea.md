@@ -74,7 +74,7 @@ line, the source, "unchanged", the filter, "not an official Krea product") besid
   | ComfyUI, SGLang | Yes, per Krea's README | CUDA-first; not tried |
 
   Both engines live in `~/.mux/krea-venv` (Python 3.12: mflux 0.25.0 with its MLX 0.32, torch 2.16, diffusers 0.44.0,
-  transformers 5.27.1, accelerate 1.16.0), apart from the image server's venv, which stays on mflux 0.24.0 so klein,
+  transformers 5.24.1, accelerate 1.16.0), apart from the image server's venv, which stays on mflux 0.24.0 so klein,
   FLUX 3 and Qwen-Image are not touched. mflux's Turbo defaults: 8 steps, guidance 1.0 (= off), its `er_sde` sampler.
   `MUX_KREA_QUANTIZE` 8 (default), 4, or 0 for bf16. A pre-quantised copy (`mflux-save -q 8`) would load faster and skip
   the bf16 read; not made yet (it would be a modified copy: its NOTICE must say so, §3.2).
