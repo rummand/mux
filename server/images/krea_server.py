@@ -2,7 +2,7 @@
 mac? ... Aka mux"): text to image on the Mac's GPU. docs/krea.md.
 
 Two engines, one picked per process (MUX_KREA_ENGINE): `mflux` (default; MLX, mflux 0.25's Krea2, quantised on load to
-MUX_KREA_QUANTIZE bits, 8 by default, 0 = bf16) or `diffusers` (diffusers' Krea2Pipeline, bf16, PyTorch MPS). Both read
+MUX_KREA_QUANTIZE bits, 4 by default, 0 = bf16) or `diffusers` (diffusers' Krea2Pipeline, bf16, PyTorch MPS). Both read
 the same diffusers-layout folder. deploy/krea.sh --measure times both on the Mac.
 
 Krea 2 (Krea.ai, released 2026-06-22) is a 12B single-stream MMDiT read by Qwen3-VL-4B, with the Qwen-Image VAE. Turbo
@@ -44,7 +44,7 @@ NAMES = {MODEL_ID, ROUTE, "krea-2", "image-krea-turbo"}
 WEIGHTS = os.path.expanduser(os.environ.get("MUX_KREA_WEIGHTS", f"{HOME}/.mux/models/krea-2-turbo"))
 FILTER_DIR = os.path.expanduser(os.environ.get("MUX_KREA_FILTER", f"{HOME}/.mux/models/krea-2-turbo/safety/nsfw_image_detection"))
 ENGINE = os.environ.get("MUX_KREA_ENGINE", "mflux")
-QUANTIZE = int(os.environ.get("MUX_KREA_QUANTIZE", "8"))  # mflux only: 8 or 4 bits, 0 = bf16
+QUANTIZE = int(os.environ.get("MUX_KREA_QUANTIZE", "4"))  # mflux only: 4 or 8 bits, 0 = bf16; 8 drew black pictures on the Mac (2026-12-31)
 DEVICE = os.environ.get("MUX_KREA_DEVICE", "mps")  # diffusers only
 # diffusers only: the text encoder (Qwen3-VL-4B, 8.9 GB) on "mps" with the rest, or on "cpu" to keep ~9 GB off the GPU
 TE_DEVICE = os.environ.get("MUX_KREA_TE_DEVICE", DEVICE)
@@ -56,7 +56,7 @@ CACHE_GB = float(os.environ.get("MUX_KREA_MLX_CACHE_GB", "2"))
 WARM_NEED_GB = float(os.environ.get("MUX_KREA_WARM_NEED_GB", "8"))
 NSFW_MAX = float(os.environ.get("MUX_KREA_NSFW_MAX", "0.5"))  # the classifier's nsfw score above which a picture is withheld
 STEPS, CFG = 8, 0.0  # the card: "run with 8 steps and CFG disabled" (guidance_scale ≤ 1 is "off" on both engines)
-DEFAULT_SIZE = "2048x2048"  # Turbo's native size
+DEFAULT_SIZE = "1024x1024"  # 2048² takes over 6 minutes on the Mac, past mux's 5-minute wait; ask for it by size
 MAX_N = 1  # one picture a request: a 2K picture is minutes, and a job counts one picture's steps
 MAX_BODY = 1024 * 1024
 JOB_KEEP_S = 3600

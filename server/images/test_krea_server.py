@@ -168,18 +168,18 @@ def picture(c):
 # health: what it is, unloaded, filter and label always on
 s, h = call("GET", "/health")
 m = h["data"][0]
-assert s == 200 and m["id"] == "krea-2-turbo" and m["loaded"] is False and m["need_gb"] == 30 and m["engine"] == "mflux" and m["quantize"] == 8 and m["label"] == "always" and m["content_filter"] == "always", h
+assert s == 200 and m["id"] == "krea-2-turbo" and m["loaded"] is False and m["need_gb"] == 30 and m["engine"] == "mflux" and m["quantize"] == 4 and m["label"] == "always" and m["content_filter"] == "always", h
 
-# text to image, the card's defaults: 2048x2048, 8 steps, CFG 0; loaded once; labelled PNG with AI-generated text
+# text to image, the card's defaults: 1024x1024 (mux default), 8 steps, CFG 0; loaded once; labelled PNG with AI-generated text
 s, c = call("POST", "/v1/images/generations", {"model": "image-krea", "prompt": "a fox walking in the snow", "seed": 7})
 assert s == 200 and c["model"] == "krea-2-turbo" and c["label_burned"] is True and c["seed"] == 7, (s, c.get("error"))
 raw, im = picture(c)
-assert raw.startswith(b"\x89PNG") and im.size == (2048, 2048) and im.text.get("AI-generated") == "true", (im.size, im.text)
-assert im.getpixel((2047, 2047)) != (40, 90, 160) or im.getpixel((10, 10)) == (40, 90, 160), "the label is not in the corner"
-# mflux: CFG off is guidance 1.0 there; quantised to 8 bits from the same folder
-assert asked[-1] == dict(prompt="a fox walking in the snow", w=2048, h=2048, steps=8, cfg=1.0, n=1, seed=7, engine="mflux"), asked[-1]
+assert raw.startswith(b"\x89PNG") and im.size == (1024, 1024) and im.text.get("AI-generated") == "true", (im.size, im.text)
+assert im.getpixel((1023, 1023)) != (40, 90, 160) or im.getpixel((10, 10)) == (40, 90, 160), "the label is not in the corner"
+# mflux: CFG off is guidance 1.0 there; quantised to 4 bits from the same folder
+assert asked[-1] == dict(prompt="a fox walking in the snow", w=1024, h=1024, steps=8, cfg=1.0, n=1, seed=7, engine="mflux"), asked[-1]
 assert c["stats"]["steps"] == 8 and c["stats"]["nsfw_scores"] == [0.01] and c["stats"]["engine"] == "mflux", c["stats"]
-assert loaded == [("mflux", weights, 8)], loaded
+assert loaded == [("mflux", weights, 4)], loaded
 assert srv._pipe.prompt_cache == {}, "the prompt cache grows for ever"
 
 # a second picture does not load again; size and steps from the request

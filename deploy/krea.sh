@@ -128,7 +128,7 @@ railway() {
   echo "  this Mac: gateway-railway may use $MODEL_ID"
   i=0; until gw GET /models | js 'process.exit(j.some(m=>m.id==="mac-studio/'$MODEL_ID'"&&m.enabled&&m.caps&&m.caps.optIn===true)?0:1)' 2>/dev/null; do
     i=$((i + 5)); [ $i -lt 180 ] || { echo "✗ Railway has not synced mac-studio/$MODEL_ID (with optIn) yet: run again in a minute"; exit 1; }; sleep 5; done
-  gw PUT "/routes/$ROUTE" '{"kind":"image","strategy":"priority","candidates":["mac-studio/'$MODEL_ID'"],"description":"Krea 2 Turbo on the Mac Studio (2048x2048 default), content filter and AI label always on. Opt-in (+image-krea). POST /v1/images/jobs (a cold 2K picture can pass 5 minutes). docs/krea.md"}' >/dev/null
+  gw PUT "/routes/$ROUTE" '{"kind":"image","strategy":"priority","candidates":["mac-studio/'$MODEL_ID'"],"description":"Krea 2 Turbo on the Mac Studio (1024x1024 default), content filter and AI label always on. Opt-in (+image-krea). POST /v1/images/jobs (a cold 2K picture can pass 5 minutes). docs/krea.md"}' >/dev/null
   for tenant in ${KREA_TENANTS:-}; do
     T=$(gw GET /tenants | js 'const t=(j.data||j).find(t=>t.id==="'"$tenant"'");if(!t){console.error("  (no tenant '"$tenant"' on Railway: skipped)");return}if(!t.allowed.includes("+'$ROUTE'"))console.log(JSON.stringify({allowed:[...t.allowed,"+'$ROUTE'"]}))')
     if [ -n "$T" ]; then gw PUT "/tenants/$tenant" "$T" >/dev/null; fi
@@ -174,7 +174,7 @@ h3_agent "$LABEL" "$PORT" "$MUX_HOME/logs/krea.log" "$VENV/bin/python" "$ROOT/se
 echo "→ model $MODEL_ID and route $ROUTE in mux (opt-in: no tenant has them until named in its allowed list)"
 body=$(node -e 'console.log(JSON.stringify({id:"krea-2-turbo",display_name:"Krea 2 Turbo (text to image, 1K–2K; opt-in)",kind:"image",backend:"external",base_url:"http://127.0.0.1:'$PORT'/v1",upstream_model:"krea-2-turbo",size_bytes:30e9,caps:{quality:9,speed:3,optIn:true},notes:"krea/Krea-2-Turbo (12B, distilled: 8 steps, CFG off) via mflux 0.25 on MLX, 8-bit (com.mux.krea, :8358). Krea 2 Community License (research; commercial only under US$1M revenue). Content filter (prompt words + Falconsai NSFW classifier) and AI label always on. Sync /v1/images/generations or /v1/images/jobs. docs/krea.md"}))')
 api POST /models "$body" >/dev/null 2>&1 || api PATCH "/models/$MODEL_ID" "$body" >/dev/null
-api PUT "/routes/$ROUTE" '{"kind":"image","strategy":"priority","candidates":["'$MODEL_ID'"],"description":"Krea 2 Turbo text to image (2048x2048 default, 1K–2K), content filter and AI label always on. Opt-in (+image-krea). POST /v1/images/generations, or /v1/images/jobs through Railway. docs/krea.md"}' >/dev/null
+api PUT "/routes/$ROUTE" '{"kind":"image","strategy":"priority","candidates":["'$MODEL_ID'"],"description":"Krea 2 Turbo text to image (1024x1024 default, up to 2048), content filter and AI label always on. Opt-in (+image-krea). POST /v1/images/generations, or /v1/images/jobs through Railway. docs/krea.md"}' >/dev/null
 api GET /models | js 'const m=j.find(m=>m.id==="'$MODEL_ID'");if(!m||!m.caps||m.caps.optIn!==true)throw new Error("'$MODEL_ID' is not opt-in here");console.log("  '$MODEL_ID': opt-in, route '$ROUTE' (no fallback)")'
 T=$(api GET /tenants | js 'const t=(j.data||j).find(t=>t.id==="owner");if(t&&!t.allowed.includes("+'$ROUTE'"))console.log(JSON.stringify({allowed:[...t.allowed,"+'$ROUTE'"]}))' || true)
 if [ -n "$T" ]; then api PUT /tenants/owner "$T" >/dev/null && echo "  tenant owner may use $ROUTE"; fi
@@ -188,7 +188,7 @@ if [ -n "$TEST" ]; then
   trap 'api DELETE /tenants/krea-test >/dev/null 2>&1 || true' EXIT
   curl -sf -X POST "http://127.0.0.1:$PORT/admin/unload" >/dev/null 2>&1 || true   # so the first is a cold start
   P="A small dark cat walking down the middle of a narrow abandoned street at dawn, cracked paving, tall weathered buildings on both sides, soft mist, photographed on 35mm film"
-  for run in "2048x2048 cold" "2048x2048 warm" "1024x1024 warm"; do
+  for run in "1024x1024 cold" "1024x1024 warm"; do
     size=${run% *} what=${run#* }
     out="$MUX_HOME/logs/krea-$size-$what"
     t0=$(date +%s)

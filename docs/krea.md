@@ -4,13 +4,13 @@ The owner, 2026-12-30: *"Kan we download and use Krea 2 raw and turbo and use it
 
 **In short:** model **`krea-2-turbo`**, route **`image-krea`** (opt-in: a tenant needs `+image-krea`), text to image
 on `POST /v1/images/generations` (sync) or `POST /v1/images/jobs` (async, the way through Railway). Krea 2 Turbo on
-**MLX through mflux 0.25, quantised to 8 bits as it loads** (diffusers' `Krea2Pipeline` on PyTorch MPS is the second
-engine, for comparison), behind `server/images/krea_server.py` (launchd `com.mux.krea`, 127.0.0.1:8358). Default 2048×2048, 8 steps, CFG off, as Krea's card says. **A content filter and the
+**MLX through mflux 0.25, quantised to 4 bits as it loads** (8 bits drew all-black pictures on the Mac) (diffusers' `Krea2Pipeline` on PyTorch MPS is the second
+engine, for comparison), behind `server/images/krea_server.py` (launchd `com.mux.krea`, 127.0.0.1:8358). Default 1024×1024 (2048² takes over 6 minutes on the Mac, past mux's 5-minute wait; ask for it by `size`), 8 steps, CFG off, as Krea's card says. **A content filter and the
 AI label are on every picture and can't be turned off** (the licence asks for the first; mux's rule and the licence
 §4.3 for the second). **Krea 2 Raw** is downloaded to the external drive and kept there for fine-tuning; nothing
 serves it. Installed by `deploy/krea.sh`.
 
-**Measured on the Mac:** not yet: see *Waiting on* below. The numbers go in the table under *Speed*.
+**Measured on the Mac (2026-12-31), 1024², 8 steps, one fresh process each:** mflux 4-bit 64 s (25.5 GB peak, served), mflux bf16 64 s (41.6 GB), diffusers bf16 62 s (+27 s load, 43.4 GB); mflux 8-bit gave a black picture. 2048² with mflux 8-bit: ~46 s a step.
 
 ## What Krea 2 is (read on the Hub, the card and Krea's GitHub, 2026-12-30)
 
