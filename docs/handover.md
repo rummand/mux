@@ -9,6 +9,7 @@ it changes. Merge commits skip it. `tools/githooks/pre-commit` enforces it (`git
 the file merges with git's `union` driver (`.gitattributes`), so keep each Log entry on one line.
 
 ## Log
+- 2026-12-31 · (this commit) · `deploy/krea.sh`: the measure writes its pictures through `jsa` (lib.sh's `js` passes no arguments, so the file name was undefined).
 - 2026-12-31 · (this commit) · `deploy/krea.sh`: the measure's printer named its stats `s` inside a callback that already had an `s` (a ReferenceError after a good picture); now `st`.
 - 2026-12-31 · (this commit) · Krea 2 Turbo: mflux 4-bit and 1024×1024 by default (8-bit drew black pictures; 2048² takes over 6 min, past mux's 5-minute wait). Measured 1024²: ~64 s on each engine. `./deploy/krea.sh` then `KREA_TENANTS="owner thread" ./deploy/krea.sh --railway` follow.
 - 2026-12-31 · (this commit) · `deploy/krea.sh`: the download list without `--include` (hf took `model_index.json` as the include and the rest as file names, so model_index.json never came and the server answered 503 model_missing). docs/krea.md: transformers 5.24.1.

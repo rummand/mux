@@ -67,6 +67,8 @@ ab1b61103959913d6c7e628cf793dbb2ca4726a40a3b3ae206c52b8e75bf6f08  vae/diffusion_
 # read) for the other engine and the content filter's classifier. Its own venv: the image server keeps mflux 0.24.0.
 PIP_PINS="mflux==0.25.0 torch==2.16.0 torchvision diffusers==0.44.0 transformers==5.24.1 accelerate==1.16.0 safetensors==0.8.0 pillow numpy"
 TEST=1 DL_ONLY= RAW= RAILWAY= MEASURE=
+# jsa CODE ARGS…: lib.sh's js with arguments (process.argv[1], [2], …)
+jsa() { local c=$1; shift; node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);$c})" "$@"; }
 for a in "$@"; do case "$a" in --no-test) TEST= ;; --download-only) DL_ONLY=1 ;; --raw) RAW=1 ;; --railway) RAILWAY=1 ;; --measure) MEASURE=1 ;; *) echo "unknown flag $a"; exit 2 ;; esac; done
 
 # where a model's folder is now: the internal disk, else its cold folder on the drive ("" when neither)
@@ -199,7 +201,7 @@ if [ -n "$TEST" ]; then
       [ "$code" = 503 ] || break; [ "$try" = 1 ] && echo "  busy or short of memory ($(head -c 200 "$out.json")): trying every 30 s for up to 20 minutes"; sleep 30
     done
     [ "$code" = 200 ] || { echo "✗ $size $what: HTTP $code $(head -c 300 "$out.json") (see $MUX_HOME/logs/krea.log)"; rm -f "$out.json"; exit 1; }
-    js 'if(j.model!=="'$MODEL_ID'"||j.label_burned!==true)throw new Error("answered by "+j.model+", label "+j.label_burned);require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const st=j.stats;console.log("  "+process.argv[2]+": "+st.seconds+" s on the server (load "+st.load_seconds+" s, "+st.steps+" steps "+st.generate_seconds+" s), "+process.argv[3]+" s through mux, peak "+st.peak_gb+" GB, NSFW "+st.nsfw_scores.join(","))' \
+    jsa 'if(j.model!=="'$MODEL_ID'"||j.label_burned!==true)throw new Error("answered by "+j.model+", label "+j.label_burned);require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const st=j.stats;console.log("  "+process.argv[2]+": "+st.seconds+" s on the server (load "+st.load_seconds+" s, "+st.steps+" steps "+st.generate_seconds+" s), "+process.argv[3]+" s through mux, peak "+st.peak_gb+" GB, NSFW "+st.nsfw_scores.join(","))' \
       "$out.png" "$size $what" "$(( $(date +%s) - t0 ))" < "$out.json"
     rm -f "$out.json"
   done
@@ -226,7 +228,7 @@ if [ -n "$MEASURE" ]; then
       code=$(curl -s -m 3600 -o "$out.json" -w '%{http_code}' -H "content-type: application/json" \
         -d "{\"prompt\":\"$P\",\"size\":\"$size\",\"seed\":7}" http://127.0.0.1:8359/v1/images/generations)
       if [ "$code" = 200 ]; then
-        js 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const st=j.stats;console.log("  "+process.argv[2]+": "+st.seconds+" s (load "+st.load_seconds+" s, 8 steps "+st.generate_seconds+" s), peak "+st.peak_gb+" GB")' \
+        jsa 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const st=j.stats;console.log("  "+process.argv[2]+": "+st.seconds+" s (load "+st.load_seconds+" s, 8 steps "+st.generate_seconds+" s), peak "+st.peak_gb+" GB")' \
           "$out.png" "$name $size $what" < "$out.json"
       else
         echo "  $name $size $what: HTTP $code $(head -c 200 "$out.json") (see $log)"
