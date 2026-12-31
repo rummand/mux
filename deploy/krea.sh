@@ -199,7 +199,7 @@ if [ -n "$TEST" ]; then
       [ "$code" = 503 ] || break; [ "$try" = 1 ] && echo "  busy or short of memory ($(head -c 200 "$out.json")): trying every 30 s for up to 20 minutes"; sleep 30
     done
     [ "$code" = 200 ] || { echo "✗ $size $what: HTTP $code $(head -c 300 "$out.json") (see $MUX_HOME/logs/krea.log)"; rm -f "$out.json"; exit 1; }
-    js 'if(j.model!=="'$MODEL_ID'"||j.label_burned!==true)throw new Error("answered by "+j.model+", label "+j.label_burned);require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const s=j.stats;console.log("  "+process.argv[2]+": "+s.seconds+" s on the server (load "+s.load_seconds+" s, "+s.steps+" steps "+s.generate_seconds+" s), "+process.argv[3]+" s through mux, peak "+s.peak_gb+" GB, NSFW "+s.nsfw_scores.join(","))' \
+    js 'if(j.model!=="'$MODEL_ID'"||j.label_burned!==true)throw new Error("answered by "+j.model+", label "+j.label_burned);require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const st=j.stats;console.log("  "+process.argv[2]+": "+st.seconds+" s on the server (load "+st.load_seconds+" s, "+st.steps+" steps "+st.generate_seconds+" s), "+process.argv[3]+" s through mux, peak "+st.peak_gb+" GB, NSFW "+st.nsfw_scores.join(","))' \
       "$out.png" "$size $what" "$(( $(date +%s) - t0 ))" < "$out.json"
     rm -f "$out.json"
   done
@@ -226,7 +226,7 @@ if [ -n "$MEASURE" ]; then
       code=$(curl -s -m 3600 -o "$out.json" -w '%{http_code}' -H "content-type: application/json" \
         -d "{\"prompt\":\"$P\",\"size\":\"$size\",\"seed\":7}" http://127.0.0.1:8359/v1/images/generations)
       if [ "$code" = 200 ]; then
-        js 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const s=j.stats;console.log("  "+process.argv[2]+": "+s.seconds+" s (load "+s.load_seconds+" s, 8 steps "+s.generate_seconds+" s), peak "+s.peak_gb+" GB")' \
+        js 'require("fs").writeFileSync(process.argv[1],Buffer.from(j.data[0].b64_json,"base64"));const st=j.stats;console.log("  "+process.argv[2]+": "+st.seconds+" s (load "+st.load_seconds+" s, 8 steps "+st.generate_seconds+" s), peak "+st.peak_gb+" GB")' \
           "$out.png" "$name $size $what" < "$out.json"
       else
         echo "  $name $size $what: HTTP $code $(head -c 200 "$out.json") (see $log)"
